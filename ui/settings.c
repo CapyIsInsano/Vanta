@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.3"
+#define VERSION "0.3.1"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -574,6 +574,10 @@ page_general(Ui *ui)
 			conf_set("BAR_BOTTOM", v ? "1" : "0");
 			ui_spawn(v ? "dwlb -set-bottom all" : "dwlb -set-top all");
 		}
+	}
+	{
+		static const char *tv[] = { "app", "title" }, *tn[] = { "App", "Título completo" };
+		conf_choice(ui, "Ventana enfocada", "Icono + nombre, o el título entero (al volver a entrar)", "BAR_TITLE", tv, tn, 2);
 	}
 	conf_toggle(ui, "Ocultar tags vacíos", "Al volver a entrar a la sesión", "BAR_HIDE_VACANT", 1);
 	conf_stepper(ui, "Separación de arriba", "Píxeles (al volver a entrar)", "BAR_MARGIN_TOP", 8, 0, 60, 2);

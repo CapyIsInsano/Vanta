@@ -77,6 +77,8 @@
 	"	-no-hidden			bars will not initially be hidden\n" \
 	"	-bottom				bars will initially be drawn at the bottom\n" \
 	"	-no-bottom			bars will initially be drawn at the top\n" \
+	"	-app-title			show the focused app (icon + name from its .desktop) instead of the window title\n" \
+	"	-icon-theme [NAME]		icon theme for -app-title (falls back to hicolor)\n" \
 	"	-hide-vacant-tags		do not display empty and inactive tags\n" \
 	"	-no-hide-vacant-tags		display empty and inactive tags\n" \
 	"	-status-commands		enable in-line commands in status text\n" \
@@ -175,6 +177,7 @@ typedef struct {
 	
 	uint32_t mtags, ctags, urg, sel;
 	char *layout, *window_title;
+	struct AppInfo *app;		/* -app-title: focused app (from the cache) */
 	uint32_t layout_idx, last_layout_idx;
 	CustomText title, status, center;
 
@@ -442,15 +445,228 @@ typedef struct {
 	uint32_t layout_x, layout_w;
 	uint32_t sep_x;			/* 0 = no separator */
 	uint32_t title_x, title_max;
+	uint32_t icon_x;		/* 0 = no app icon */
 	uint32_t center_x, center_w;	/* center_w == 0: no center */
 	uint32_t deco_w, deco_gap;
 	uint32_t status_x, status_w;
 } Layout;
 
+/* ---- -app-title: "icon  Name" from the app_id, resolved once per app ---- */
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_FAILURE_USERMSG
+#include "stb_image.h"
+
+typedef struct AppInfo {
+	char id[128];
+	char text[200];			/* what the bar draws: name, or glyph + name */
+	pixman_image_t *icon;		/* scaled to the font height; NULL = glyph */
+} AppInfo;
+
+static bool app_title;
+static char *icon_theme;
+static AppInfo app_cache[24];
+static unsigned app_next;
+
+static bool
+ends_with_ci(const char *s, const char *suf)
+{
+	size_t a = strlen(s), b = strlen(suf);
+	return a >= b && !strcasecmp(s + a - b, suf);
+}
+
+/* [Desktop Entry] Name / Icon / StartupWMClass */
+static bool
+read_desktop(const char *path, char *name, char *icon, char *wmclass)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return false;
+	char line[512];
+	bool in = false;
+	*name = *icon = *wmclass = 0;
+	while (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (*line == '[') { if (in) break; in = !strcmp(line, "[Desktop Entry]"); continue; }
+		if (!in) continue;
+		if (!strncmp(line, "Name=", 5) && !*name) snprintf(name, 128, "%s", line + 5);
+		else if (!strncmp(line, "Icon=", 5)) snprintf(icon, 256, "%s", line + 5);
+		else if (!strncmp(line, "StartupWMClass=", 15)) snprintf(wmclass, 128, "%s", line + 15);
+	}
+	fclose(f);
+	return *name;
+}
+
+static int
+app_dirs(char dirs[][256], int max)
+{
+	int n = 0;
+	const char *home = getenv("HOME"), *dh = getenv("XDG_DATA_HOME"), *dd = getenv("XDG_DATA_DIRS");
+	if (dh && *dh) snprintf(dirs[n++], 256, "%s/applications", dh);
+	else if (home) snprintf(dirs[n++], 256, "%s/.local/share/applications", home);
+	if (home) snprintf(dirs[n++], 256, "%s/.local/share/flatpak/exports/share/applications", home);
+	snprintf(dirs[n++], 256, "/var/lib/flatpak/exports/share/applications");
+	char buf[1024];
+	snprintf(buf, sizeof buf, "%s", dd && *dd ? dd : "/usr/local/share:/usr/share");
+	for (char *t = strtok(buf, ":"); t && n < max; t = strtok(NULL, ":"))
+		snprintf(dirs[n++], 256, "%s/applications", t);
+	return n;
+}
+
+static bool
+find_desktop(const char *id, char *name, char *icon)
+{
+	char dirs[12][256], path[600], wm[128];
+	int n = app_dirs(dirs, 12);
+	/* 1) id.desktop as is, then lowercase */
+	char low[128];
+	size_t i;
+	for (i = 0; id[i] && i < sizeof low - 1; i++) low[i] = tolower((unsigned char)id[i]);
+	low[i] = 0;
+	for (int d = 0; d < n; d++) {
+		snprintf(path, sizeof path, "%s/%s.desktop", dirs[d], id);
+		if (read_desktop(path, name, icon, wm)) return true;
+		snprintf(path, sizeof path, "%s/%s.desktop", dirs[d], low);
+		if (read_desktop(path, name, icon, wm)) return true;
+	}
+	/* 2) reverse-DNS files (org.foo.Id.desktop) or a matching StartupWMClass */
+	char dotted[140];
+	snprintf(dotted, sizeof dotted, ".%s.desktop", id);
+	for (int d = 0; d < n; d++) {
+		DIR *dir = opendir(dirs[d]);
+		struct dirent *e;
+		bool found = false;
+		while (dir && !found && (e = readdir(dir))) {
+			if (!ends_with_ci(e->d_name, ".desktop")) continue;
+			snprintf(path, sizeof path, "%s/%s", dirs[d], e->d_name);
+			if (ends_with_ci(e->d_name, dotted)) { found = read_desktop(path, name, icon, wm); continue; }
+			if (read_desktop(path, name, icon, wm) && *wm && !strcasecmp(wm, id)) found = true;
+		}
+		if (dir) closedir(dir);
+		if (found) return true;
+	}
+	return false;
+}
+
+/* PNG from the icon theme (or hicolor / pixmaps), scaled to `size` px */
+static pixman_image_t *
+load_app_icon(const char *icon, int size)
+{
+	if (!icon || !*icon) return NULL;
+	char path[700] = "";
+	struct stat st;
+	if (*icon == '/') {
+		if (ends_with_ci(icon, ".png")) snprintf(path, sizeof path, "%s", icon);
+	} else {
+		static const char *sizes[] = { "48x48", "64x64", "32x32", "128x128", "256x256", "24x24", "512x512" };
+		const char *home = getenv("HOME");
+		char bases[3][256];
+		snprintf(bases[0], 256, "%s/.local/share/icons", home ? home : "");
+		snprintf(bases[1], 256, "%s/.icons", home ? home : "");
+		snprintf(bases[2], 256, "/usr/share/icons");
+		const char *themes[2] = { icon_theme && *icon_theme ? icon_theme : "hicolor", "hicolor" };
+		for (int t = 0; t < 2 && !*path; t++)
+			for (int b = 0; b < 3 && !*path; b++)
+				for (size_t z = 0; z < LENGTH(sizes) && !*path; z++) {
+					snprintf(path, sizeof path, "%s/%s/%s/apps/%s.png", bases[b], themes[t], sizes[z], icon);
+					if (stat(path, &st)) *path = 0;
+				}
+		if (!*path) {
+			snprintf(path, sizeof path, "/usr/share/pixmaps/%s.png", icon);
+			if (stat(path, &st)) *path = 0;
+		}
+	}
+	if (!*path) return NULL;
+	int w, h, c;
+	unsigned char *px = stbi_load(path, &w, &h, &c, 4);
+	if (!px) return NULL;
+	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8r8g8b8, size, size, NULL, size * 4);
+	uint32_t *out = img ? pixman_image_get_data(img) : NULL;
+	/* box downscale + premultiply */
+	for (int y = 0; out && y < size; y++)
+		for (int x = 0; x < size; x++) {
+			int x0 = x * w / size, x1 = MAX((x + 1) * w / size, x0 + 1);
+			int y0 = y * h / size, y1 = MAX((y + 1) * h / size, y0 + 1);
+			unsigned long r = 0, g = 0, bl = 0, a = 0, n = 0;
+			for (int yy = y0; yy < y1 && yy < h; yy++)
+				for (int xx = x0; xx < x1 && xx < w; xx++) {
+					unsigned char *q = px + 4 * ((size_t)yy * w + xx);
+					r += q[0] * q[3]; g += q[1] * q[3]; bl += q[2] * q[3]; a += q[3]; n++;
+				}
+			if (!n) n = 1;
+			uint32_t A = a / n, R = r / n / 255, G = g / n / 255, B = bl / n / 255;
+			out[y * size + x] = A << 24 | R << 16 | G << 8 | B;
+		}
+	stbi_image_free(px);
+	return img;
+}
+
+static const char *
+app_glyph(const char *id, const char *icon)
+{
+	static const struct { const char *key, *glyph; } map[] = {
+		{ "firefox", "\U000f0239" }, { "librewolf", "\U000f0239" }, { "zen", "\U000f0239" },
+		{ "floorp", "\U000f0239" }, { "waterfox", "\U000f0239" }, { "chrom", "\U000f02af" },
+		{ "brave", "\U000f059f" }, { "kitty", "\U000f018d" }, { "foot", "\U000f018d" },
+		{ "alacritty", "\U000f018d" }, { "term", "\U000f018d" }, { "code", "\U000f0a1e" },
+		{ "discord", "\U000f066f" }, { "vesktop", "\U000f066f" }, { "spotify", "\U000f04c7" },
+		{ "steam", "\U000f04d3" }, { "telegram", "\U000f0501" }, { "mpv", "\U000f040a" },
+		{ "vlc", "\U000f040a" }, { "thunar", "\U000f024b" }, { "pcmanfm", "\U000f024b" },
+		{ "nautilus", "\U000f024b" }, { "dolphin", "\U000f024b" }, { "nemo", "\U000f024b" },
+		{ "gimp", "\U000f03d8" }, { "obs", "\U000f0567" }, { "libreoffice", "\U000f0219" },
+	};
+	char low[300];
+	snprintf(low, sizeof low, "%s %s", id, icon ? icon : "");
+	for (char *p = low; *p; p++) *p = tolower((unsigned char)*p);
+	for (size_t i = 0; i < LENGTH(map); i++)
+		if (strstr(low, map[i].key)) return map[i].glyph;
+	return "\U000f05af";	/* generic window */
+}
+
+static AppInfo *
+app_lookup(const char *id)
+{
+	if (!id || !*id) return NULL;
+	for (size_t i = 0; i < LENGTH(app_cache); i++)
+		if (!strcmp(app_cache[i].id, id)) return &app_cache[i];
+	AppInfo *a = &app_cache[app_next++ % LENGTH(app_cache)];
+	if (a->icon) pixman_image_unref(a->icon);
+	memset(a, 0, sizeof *a);
+	snprintf(a->id, sizeof a->id, "%s", id);
+	char name[128], icon[256];
+	if (!find_desktop(id, name, icon)) {
+		/* org.kde.dolphin -> Dolphin, zen-browser -> Zen Browser */
+		const char *base = strrchr(id, '.');
+		base = base && base[1] ? base + 1 : id;
+		snprintf(name, sizeof name, "%s", base);
+		bool up = true;
+		for (char *p = name; *p; p++) {
+			if (*p == '-' || *p == '_') { *p = ' '; up = true; continue; }
+			if (up) *p = toupper((unsigned char)*p);
+			up = false;
+		}
+		snprintf(icon, sizeof icon, "%s", id);
+	}
+	a->icon = load_app_icon(icon, font->height);
+	if (a->icon) snprintf(a->text, sizeof a->text, "%s", name);
+	else snprintf(a->text, sizeof a->text, "%s  %s", app_glyph(id, icon), name);
+	return a;
+}
+
+static void
+set_appid(Bar *bar, const char *id)
+{
+	AppInfo *a = app_lookup(id);
+	if (a != bar->app) { bar->app = a; bar->redraw = true; }
+}
+
 static char *
 bar_title(Bar *bar)
 {
-	return custom_title ? bar->title.text : bar->window_title;
+	if (custom_title) return bar->title.text;
+	if (app_title) return bar->app ? bar->app->text : NULL;
+	return bar->window_title;
 }
 
 static void
@@ -507,6 +723,11 @@ compute_layout(Bar *bar, Layout *L)
 		L->sep_x = draw_separator ? x + bar->textpadding / 2 : 0;
 		L->title_x = x + (draw_separator ? bar->textpadding * 3 / 2 : bar->textpadding / 2);
 		L->title_max = limit > L->title_x + bar->textpadding ? limit - bar->textpadding : L->title_x;
+		if (app_title && !custom_title && bar->app && bar->app->icon) {
+			L->icon_x = L->title_x;
+			L->title_x += font->height + bar->textpadding / 2;
+			if (L->title_x > L->title_max) L->title_x = L->title_max;
+		}
 	}
 }
 
@@ -579,6 +800,14 @@ draw_frame(Bar *bar)
 		blend_rrect(data, W, H, L.sep_x, (H - sh) / 2, s, sh, 0, &line_color);
 	}
 
+	if (L.icon_x && bar->app && bar->app->icon) {
+		int isz = font->height;
+		pixman_image_composite32(PIXMAN_OP_OVER, bar->app->icon, NULL, foreground, 0, 0, 0, 0,
+					 L.icon_x, (H - isz) / 2, isz, isz);
+		/* foreground is drawn through this mask: give it the icon's alpha */
+		pixman_image_composite32(PIXMAN_OP_OVER, bar->app->icon, NULL, foreground_mask, 0, 0, 0, 0,
+					 L.icon_x, (H - isz) / 2, isz, isz);
+	}
 	if (L.title_x && L.title_max > L.title_x)
 		draw_text(font, bar_title(bar), L.title_x, y, foreground, foreground_mask, background,
 			  (bar->sel && active_color_title) ? &active_fg_color : &title_fg_color,
@@ -1095,6 +1324,8 @@ static void
 dwl_wm_output_appid(void *data, struct zdwl_ipc_output_v2 *dwl_wm_output,
 	const char *appid)
 {
+	if (app_title && !custom_title)
+		set_appid((Bar *)data, appid);
 }
 
 static void
@@ -1365,6 +1596,9 @@ read_stdin(void)
 			if (!(bar->window_title = strdup(wordend)))
 				EDIE("strdup");
 			bar->redraw = true;
+		} else if (!strcmp(wordbeg, "appid")) {
+			if (app_title && !custom_title)
+				set_appid(bar, wordend);
 		} else if (!strcmp(wordbeg, "selmon")) {
 			ADVANCE();
 			if ((val = atoi(wordbeg)) != bar->sel) {
@@ -1982,6 +2216,14 @@ main(int argc, char **argv)
 			ipc = true;
 		} else if (!strcmp(argv[i], "-no-ipc")) {
 			ipc = false;
+		} else if (!strcmp(argv[i], "-app-title")) {
+			app_title = true;
+		} else if (!strcmp(argv[i], "-no-app-title")) {
+			app_title = false;
+		} else if (!strcmp(argv[i], "-icon-theme")) {
+			if (++i >= argc)
+				DIE("Option -icon-theme requires an argument");
+			icon_theme = argv[i];
 		} else if (!strcmp(argv[i], "-hide-vacant-tags")) {
 			hide_vacant = true;
 		} else if (!strcmp(argv[i], "-no-hide-vacant-tags")) {

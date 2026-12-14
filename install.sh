@@ -17,7 +17,7 @@ for pc in wayland-client wayland-cursor wayland-protocols wayland-scanner xkbcom
 done
 if [ -n "$missing" ]; then
 	say "Faltan librerías:$missing"
-	say "Instálalas con: sudo emerge -av dev-libs/wayland dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
+	say "Instálalas con: sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
 	exit 1
 fi
 for bin in fuzzel wpctl swaybg wl-copy wlr-randr; do
@@ -28,7 +28,7 @@ opt=
 for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl; do
 	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo):  sudo emerge -av$opt"
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo):  sudo emerge -av$opt   (lista completa en el README)"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"

@@ -2,6 +2,51 @@
 
 Escritorio ligerísimo para **dwl** en Gentoo (OpenRC). Todo en C o sh POSIX, sin GTK ni Qt.
 
+## Dependencias (Gentoo)
+
+**Obligatorias para compilar** (`install.sh` las revisa con pkg-config):
+
+| Paquete | Para qué |
+|---|---|
+| `dev-libs/wayland`, `dev-util/wayland-scanner`, `dev-libs/wayland-protocols` | Wayland y sus protocolos |
+| `media-libs/fcft` | Texto (barra, ajustes, menús) |
+| `x11-libs/pixman` | Dibujo |
+| `x11-libs/libxkbcommon` | Teclado en ajustes y menús |
+| `virtual/pkgconfig`, gcc y make | Compilar |
+
+```sh
+sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon
+```
+
+**Obligatorias para usarlo:**
+
+| Paquete | Para qué |
+|---|---|
+| `gui-wm/dwl` (con savedconfig) | El compositor |
+| `gui-apps/fuzzel` | Lanzador, emojis, portapapeles, calculadora |
+| `media-video/wireplumber` (wpctl, con PipeWire) | Volumen e icono de sonido |
+| `gui-apps/swaybg` | Fondo de pantalla |
+| `gui-apps/wl-clipboard` | Copiar emojis/capturas e historial del portapapeles |
+| Symbols Nerd Font | Iconos (install.sh la descarga si falta) |
+
+**Opcionales** (si falta alguna, solo se apaga lo suyo):
+
+| Paquete | Qué activa |
+|---|---|
+| `gui-apps/wtype` | Cambiar de tag con clic en la barra (dwl sin parche ipc) |
+| `net-misc/networkmanager` | Menú de Wi-Fi (nmcli) y nmtui |
+| `net-wireless/bluez` | Menú de Bluetooth (bluetoothctl) |
+| `gui-apps/mako` + `x11-libs/libnotify` | Notificaciones y no molestar (sin libnotify usa gdbus de `dev-libs/glib`) |
+| `gui-apps/grim` + `gui-apps/slurp` | Capturas (slurp solo para área) |
+| `app-misc/brightnessctl` | Brillo en el menú de batería y teclas de brillo |
+| `sys-power/power-profiles-daemon` | Perfil de energía en el menú de batería |
+| `gui-apps/wlr-randr` | Pestaña Pantallas |
+| `gui-apps/wlsunset` | Luz nocturna |
+| `gui-apps/swayidle` + `gui-apps/swaylock` | Bloqueo automático |
+| `sys-devel/bc` | Calculadora del lanzador |
+| `dev-vcs/git` | Botón Actualizar |
+| Un tema de cursor (p. ej. `x11-themes/adwaita-icon-theme`) | Cursores en Apariencia |
+
 ## Parte 1: la barra
 
 ![barra](docs/barra-hora-y-distro.png)
@@ -124,6 +169,14 @@ Niri no se entera. Vale al volver a entrar. dwl fija el tamaño en 24.
 
 Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuevos (Impr, Shift+Impr, Mod+Shift+N) si están libres.
 
+## 0.3.1
+
+- La barra muestra la app enfocada como **icono + nombre** ("Zen Browser", "LibreWolf") en vez del título entero de la ventana.
+  El nombre sale del `.desktop` de la app (por `app_id`, archivo `org.algo.App.desktop` o `StartupWMClass`) y el icono
+  del PNG de tu tema de iconos o hicolor. Si no hay PNG usa un icono de Nerd Font; si no hay `.desktop`, arregla el `app_id`
+  (`org.kde.dolphin` → "Dolphin"). Se resuelve una vez por app y queda en caché, así que cambiar de pestaña ya ni redibuja la barra.
+  `BAR_TITLE=title` (o Ajustes > General > Ventana enfocada) vuelve al título completo.
+
 ## Licencia
 
-`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` es dominio público (Sean Barrett). El resto del repo también se distribuye como GPL-3.0.
+`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). El resto del repo también se distribuye como GPL-3.0.
