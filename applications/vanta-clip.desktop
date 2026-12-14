@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Portapapeles
+Comment=Lo que copiaste antes
+Icon=edit-paste
+Exec=vanta-launcher clip
+OnlyShowIn=dwl;
+Categories=Utility;

@@ -1,0 +1,32 @@
+#!/bin/sh
+# vanta-bar: arranca dwlb (parcheado) con la config de Vanta y el script de estado.
+# Va al final de autostart.sh con `exec`, porque dwlb lee el estado de dwl por stdin.
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+BAR_FONT='sans:size=11,Symbols Nerd Font:size=11'
+BAR_CENTER_FONT='sans:size=14:weight=bold,Symbols Nerd Font:size=14'
+BAR_MARGIN_TOP=8 BAR_MARGIN_SIDE=10 BAR_RADIUS=12 BAR_CENTER_LINES=140
+BAR_HIDE_VACANT=1 BAR_BOTTOM=0
+BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_ACCENT_FG=17131f BAR_WARN=f0a2b4
+[ -r "$CONF" ] && . "$CONF"
+
+set -- -font "$BAR_FONT" -center-font "$BAR_CENTER_FONT" \
+	-margin "$BAR_MARGIN_TOP" "$BAR_MARGIN_SIDE" -radius "$BAR_RADIUS" \
+	-center-lines "$BAR_CENTER_LINES" -tag-cmd 'vanta-action tag' \
+	-bar-bg-color "$BAR_BG" -title-fg-color "$BAR_FG" -status-fg-color "$BAR_FG" \
+	-center-fg-color "$BAR_FG" -occupied-fg-color "$BAR_FG" -inactive-fg-color "$BAR_DIM" \
+	-line-color "${BAR_DIM}66" -active-bg-color "$BAR_ACCENT" -active-fg-color "$BAR_ACCENT_FG" \
+	-urgent-bg-color "$BAR_WARN" -urgent-fg-color "$BAR_ACCENT_FG"
+[ "$BAR_HIDE_VACANT" = 1 ] && set -- "$@" -hide-vacant-tags
+[ "$BAR_BOTTOM" = 1 ] && set -- "$@" -bottom
+
+# el estado arranca cuando el socket de dwlb ya existe
+(
+	pkill -u "$(id -u)" -f '/vanta-status$' 2>/dev/null
+	i=0
+	while [ $i -lt 50 ] && ! ls "${XDG_RUNTIME_DIR:-/tmp}"/dwlb/dwlb-* >/dev/null 2>&1; do
+		sleep 0.2; i=$((i + 1))
+	done
+	exec vanta-status
+) &
+
+exec dwlb "$@"

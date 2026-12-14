@@ -1,0 +1,90 @@
+#!/bin/sh
+# Vanta installer (Gentoo, OpenRC). Idempotente: se puede correr de nuevo
+# para actualizar (lo usará el botón "Actualizar" del menú de ajustes).
+set -eu
+
+REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+PREFIX=${PREFIX:-/usr/local}
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
+SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=
+
+say() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
+
+# --- dependencias -------------------------------------------------------
+missing=
+for pc in wayland-client wayland-cursor wayland-protocols wayland-scanner xkbcommon fcft pixman-1; do
+	pkg-config --exists "$pc" 2>/dev/null || missing="$missing $pc"
+done
+if [ -n "$missing" ]; then
+	say "Faltan librerías:$missing"
+	say "Instálalas con: sudo emerge -av dev-libs/wayland dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
+	exit 1
+fi
+for bin in fuzzel wpctl swaybg wl-copy wlr-randr; do
+	command -v "$bin" >/dev/null || say "Aviso: no encuentro '$bin' (se usa en la barra)."
+done
+command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
+
+# --- barra (dwlb parcheado) --------------------------------------------
+say "Compilando la barra (dwlb + parche Vanta)"
+make -C "$REPO_DIR/bar/dwlb" clean >/dev/null
+rm -f "$REPO_DIR/bar/dwlb/config.h"  # la config va por flags desde vanta.conf
+make -C "$REPO_DIR/bar/dwlb" >/dev/null
+if [ -x "$PREFIX/bin/dwlb" ] && [ ! -e "$PREFIX/bin/dwlb.orig" ]; then
+	$SUDO cp "$PREFIX/bin/dwlb" "$PREFIX/bin/dwlb.orig"
+	say "Tu dwlb anterior quedó en $PREFIX/bin/dwlb.orig"
+fi
+$SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
+
+# --- ventanas en C (ajustes y fondos) --------------------------------
+say "Compilando vanta-settings y vanta-wall"
+make -C "$REPO_DIR/ui" clean >/dev/null
+make -C "$REPO_DIR/ui" >/dev/null
+$SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null
+
+# --- scripts ------------------------------------------------------------
+say "Instalando scripts en $PREFIX/bin"
+for f in "$REPO_DIR"/bin/*; do
+	$SUDO install -m 0755 "$f" "$PREFIX/bin/"
+done
+
+$SUDO install -D -m 0644 "$REPO_DIR/share/emoji.txt" "$PREFIX/share/vanta/emoji.txt"
+
+# entradas del lanzador (solo se ven en dwl: OnlyShowIn=dwl)
+APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+mkdir -p "$APPS"
+cp "$REPO_DIR"/applications/vanta-*.desktop "$APPS/"
+
+# --- config -------------------------------------------------------------
+mkdir -p "$CONF_DIR"
+if [ ! -e "$CONF_DIR/vanta.conf" ]; then
+	cp "$REPO_DIR/config/vanta.conf" "$CONF_DIR/vanta.conf"
+	say "Config creada: $CONF_DIR/vanta.conf"
+else
+	say "Config existente respetada: $CONF_DIR/vanta.conf"
+fi
+
+# --- iconos (Symbols Nerd Font, ~2 MB, solo glifos) ---------------------
+if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
+	say "Descargando Symbols Nerd Font"
+	fdir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts
+	tmp=$(mktemp -d)
+	if curl -fsSL -o "$tmp/s.tar.xz" \
+		https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz; then
+		mkdir -p "$fdir"
+		tar -xJf "$tmp/s.tar.xz" -C "$tmp"
+		cp "$tmp"/SymbolsNerdFont*.ttf "$fdir/"
+		fc-cache -f "$fdir" >/dev/null
+	else
+		say "No pude descargarla; los iconos se verán como cuadros."
+	fi
+	rm -rf "$tmp"
+fi
+
+# atajos: importa los de tu config.h de dwl a keys.conf (no toca config.h)
+vanta-keys init || true
+
+say "Listo. Pasos que faltan (una sola vez):"
+say "  1) ~/.config/dwl/autostart.sh: usa vanta-autostart y exec vanta-bar (ejemplo en $REPO_DIR/dwl/autostart.sh)"
+say "  2) Atajos Mod+P, Mod+W, Mod+, : vanta-keys apply  (o Ajustes > Atajos > Aplicar); recompila dwl"
+say "  3) Cierra sesión y entra de nuevo a dwl"

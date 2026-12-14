@@ -1,0 +1,888 @@
+diff --git a/Makefile b/Makefile
+index 52d2f2d..991650e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -50,6 +50,6 @@ dwlb: xdg-shell-protocol.o xdg-output-unstable-v1-protocol.o wlr-layer-shell-uns
+ 
+ # Library dependencies
+ dwlb: CFLAGS+=$(shell pkg-config --cflags wayland-client wayland-cursor fcft pixman-1)
+-dwlb: LDLIBS+=$(shell pkg-config --libs wayland-client wayland-cursor fcft pixman-1) -lrt
++dwlb: LDLIBS+=$(shell pkg-config --libs wayland-client wayland-cursor fcft pixman-1) -lrt -lm
+ 
+ .PHONY: all clean install
+diff --git a/config.def.h b/config.def.h
+index 131a857..4dba6d8 100644
+--- a/config.def.h
++++ b/config.def.h
+@@ -4,6 +4,8 @@
+ 	  .blue  = ((hex >> 8) & 0xff) * 257,	\
+ 	  .alpha = (hex & 0xff) * 257 }
+ 
++/* ---- Vanta defaults ----------------------------------------------- */
++
+ // use ipc functionality
+ static bool ipc = false;
+ // initially hide all bars
+@@ -13,31 +15,49 @@ static bool bottom = false;
+ // hide vacant tags
+ static bool hide_vacant = false;
+ // vertical pixel padding above and below text
+-static uint32_t vertical_padding = 1;
++static uint32_t vertical_padding = 7;
+ // allow in-line color commands in status text
+ static bool status_commands = true;
+-// center title text
++// center title text (unused by the Vanta layout, kept for compatibility)
+ static bool center_title = false;
+ // use title space as status text element
+ static bool custom_title = false;
+ // title color use active colors
+-static bool active_color_title = true;
++static bool active_color_title = false;
+ // scale
+ static uint32_t buffer_scale = 1;
+-// font
+-static char *fontstr = "monospace:size=16";
++// font (second entry is the icon fallback)
++static char *fontstr = "sans:size=11,Symbols Nerd Font:size=11";
++// big centered text font ("" disables the center element)
++static char *center_fontstr = "sans:size=14:weight=bold,Symbols Nerd Font:size=14";
+ // tag names
+ static char *tags_names[] = { "1", "2", "3", "4", "5", "6", "7", "8", "9" };
+ 
+-// set 16-bit colors for bar
+-// use either pixman_color_t struct or HEX_COLOR macro for 8-bit colors
+-static pixman_color_t active_fg_color = HEX_COLOR(0xeeeeeeff);
+-static pixman_color_t active_bg_color = HEX_COLOR(0x005577ff);
+-static pixman_color_t occupied_fg_color = HEX_COLOR(0xeeeeeeff);
+-static pixman_color_t occupied_bg_color = HEX_COLOR(0x005577ff);
+-static pixman_color_t inactive_fg_color = HEX_COLOR(0xbbbbbbff);
+-static pixman_color_t inactive_bg_color = HEX_COLOR(0x222222ff);
+-static pixman_color_t urgent_fg_color = HEX_COLOR(0x222222ff);
+-static pixman_color_t urgent_bg_color = HEX_COLOR(0xeeeeeeff);
+-static pixman_color_t middle_bg_color = HEX_COLOR(0x222222ff);
+-static pixman_color_t middle_bg_color_selected = HEX_COLOR(0x005577ff);
++// floating bar geometry (logical pixels)
++static int32_t margin_top = 8;        // gap above the bar
++static int32_t margin_side = 10;      // gap left/right of the bar
++static uint32_t corner_radius = 12;   // bar corners
++static uint32_t pill_radius = 7;      // active tag pill
++static uint32_t side_padding = 6;     // inner padding at both ends
++static uint32_t center_lines = 140;   // decorative lines around center text, 0 = off
++static bool show_layout = false;      // layout symbol ([]=, ><> ...)
++static bool draw_separator = true;    // thin line between tags and title
++// without ipc: run "tag_cmd N" when tag N is clicked (NULL = nothing)
++static char *tag_cmd = NULL;
++
++// colors: 0xRRGGBBAA
++static pixman_color_t bar_bg_color       = HEX_COLOR(0x13111ce6);
++static pixman_color_t active_fg_color    = HEX_COLOR(0x17131fff);
++static pixman_color_t active_bg_color    = HEX_COLOR(0xb4a2f0ff);
++static pixman_color_t occupied_fg_color  = HEX_COLOR(0xe6e1f5ff);
++static pixman_color_t occupied_bg_color  = HEX_COLOR(0x00000000);
++static pixman_color_t inactive_fg_color  = HEX_COLOR(0x8f89a8ff);
++static pixman_color_t inactive_bg_color  = HEX_COLOR(0x00000000);
++static pixman_color_t urgent_fg_color    = HEX_COLOR(0x17131fff);
++static pixman_color_t urgent_bg_color    = HEX_COLOR(0xf0a2b4ff);
++static pixman_color_t middle_bg_color    = HEX_COLOR(0x00000000);
++static pixman_color_t middle_bg_color_selected = HEX_COLOR(0x00000000);
++static pixman_color_t title_fg_color     = HEX_COLOR(0xe6e1f5ff);
++static pixman_color_t status_fg_color    = HEX_COLOR(0xe6e1f5ff);
++static pixman_color_t center_fg_color    = HEX_COLOR(0xf2eefcff);
++static pixman_color_t line_color         = HEX_COLOR(0x8f89a866);
+diff --git a/dwlb.c b/dwlb.c
+index faab2d9..46b6e79 100644
+--- a/dwlb.c
++++ b/dwlb.c
+@@ -5,6 +5,7 @@
+ #include <fcft/fcft.h>
+ #include <fcntl.h>
+ #include <linux/input-event-codes.h>
++#include <math.h>
+ #include <pixman-1/pixman.h>
+ #include <signal.h>
+ #include <stdbool.h>
+@@ -80,6 +81,20 @@
+ 	"	-no-hide-vacant-tags		display empty and inactive tags\n" \
+ 	"	-status-commands		enable in-line commands in status text\n" \
+ 	"	-no-status-commands		disable in-line commands in status text\n" \
++	"	-margin [TOP] [SIDE]		gap between bar and screen edges (floating bar)\n" \
++	"	-radius [PX]			bar corner radius\n" \
++	"	-pill-radius [PX]		active tag pill radius\n" \
++	"	-side-padding [PX]		inner padding at both bar ends\n" \
++	"	-center-font [FONT]		font for the center text\n" \
++	"	-center-lines [PX]		length of decorative lines around center text (0 = off)\n" \
++	"	-tag-cmd [CMD]			without ipc, run 'CMD N' when tag N is clicked\n" \
++	"	-no-layout / -layout		hide/show the layout symbol\n" \
++	"	-no-separator			no line between tags and title\n" \
++	"	-bar-bg-color [COLOR]		bar body color (alpha allowed)\n" \
++	"	-title-fg-color [COLOR]		window title color\n" \
++	"	-status-fg-color [COLOR]	status text color\n" \
++	"	-center-fg-color [COLOR]	center text color\n" \
++	"	-line-color [COLOR]		separator/decoration color\n" \
+ 	"	-center-title			center title text on bar\n" \
+ 	"	-no-center-title		do not center title text on bar\n" \
+ 	"	-custom-title			do not display window title and treat the area as another status text element; see -title command\n" \
+@@ -103,6 +118,7 @@
+ 	"Commands\n"							\
+ 	"	-target-socket [SOCKET-NAME]	set the socket to send command to. Sockets can be found in `$XDG_RUNTIME_DIR/dwlb/`\n"\
+ 	"	-status	[OUTPUT] [TEXT]		set status text\n"	\
++	"	-center	[OUTPUT] [TEXT]		set the big centered text (clock, distro...)\n"	\
+ 	"	-status-stdin	[OUTPUT]		set status text from stdin\n"	\
+ 	"	-title	[OUTPUT] [TEXT]		set title text, if -custom-title is enabled\n"	\
+ 	"	-show [OUTPUT]			show bar\n"		\
+@@ -158,7 +174,7 @@ typedef struct {
+ 	uint32_t mtags, ctags, urg, sel;
+ 	char *layout, *window_title;
+ 	uint32_t layout_idx, last_layout_idx;
+-	CustomText title, status;
++	CustomText title, status, center;
+ 
+ 	bool hidden, bottom;
+ 	bool redraw;
+@@ -203,7 +219,7 @@ static uint32_t tags_l, tags_c;
+ static char **layouts;
+ static uint32_t layouts_l, layouts_c;
+ 
+-static struct fcft_font *font;
++static struct fcft_font *font, *cfont;
+ static uint32_t height, textpadding, buffer_scale;
+ 
+ static bool run_display;
+@@ -240,7 +256,8 @@ allocate_shm_file(size_t size)
+ }
+ 
+ static uint32_t
+-draw_text(char *text,
++draw_text(struct fcft_font *fnt,
++	  char *text,
+ 	  uint32_t x,
+ 	  uint32_t y,
+ 	  pixman_image_t *foreground,
+@@ -297,14 +314,14 @@ draw_text(char *text,
+ 
+ 		/* Turn off subpixel rendering, which complicates things when
+ 		 * mixed with alpha channels */
+-		const struct fcft_glyph *glyph = fcft_rasterize_char_utf32(font, codepoint, FCFT_SUBPIXEL_NONE);
++		const struct fcft_glyph *glyph = fcft_rasterize_char_utf32(fnt, codepoint, FCFT_SUBPIXEL_NONE);
+ 		if (!glyph)
+ 			continue;
+ 
+ 		/* Adjust x position based on kerning with previous glyph */
+ 		long kern = 0;
+ 		if (last_cp)
+-			fcft_kerning(font, last_cp, codepoint, &kern, NULL);
++			fcft_kerning(fnt, last_cp, codepoint, &kern, NULL);
+ 		if ((nx = x + kern + glyph->advance.x) + padding > max_x)
+ 			break;
+ 		last_cp = codepoint;
+@@ -363,14 +380,139 @@ draw_text(char *text,
+ 	return nx;
+ }
+ 
++#define TEXT_WIDTH_F(fnt, text, maxwidth, padding)			\
++	draw_text(fnt, text, 0, 0, NULL, NULL, NULL, NULL, NULL, maxwidth, 0, padding, NULL, 0)
+ #define TEXT_WIDTH(text, maxwidth, padding)				\
+-	draw_text(text, 0, 0, NULL, NULL, NULL, NULL, NULL, maxwidth, 0, padding, NULL, 0)
++	draw_text(font, text, 0, 0, NULL, NULL, NULL, NULL, NULL, maxwidth, 0, padding, NULL, 0)
++
++/* ---- Vanta: rounded shapes, floating layout ------------------------- */
++
++static pixman_color_t transparent_color = { 0 };
++
++/* Blend an anti-aliased rounded rectangle straight into a premultiplied
++ * ARGB8888 buffer. Only corner pixels pay for a sqrtf. */
++static void
++blend_rrect(uint32_t *data, int bw, int bh, int x, int y, int w, int h, int r,
++	    const pixman_color_t *c)
++{
++	if (w <= 0 || h <= 0 || !c->alpha)
++		return;
++	if (r * 2 > w) r = w / 2;
++	if (r * 2 > h) r = h / 2;
++	const float ca = (c->alpha >> 8) / 255.0f;
++	const float cr = (c->red >> 8) * ca, cg = (c->green >> 8) * ca, cb = (c->blue >> 8) * ca;
++	int y0 = MAX(y, 0), y1 = MIN(y + h, bh);
++	int x0 = MAX(x, 0), x1 = MIN(x + w, bw);
++	for (int py = y0; py < y1; py++) {
++		float fy = py + 0.5f, dy = 0;
++		if (fy < y + r) dy = y + r - fy;
++		else if (fy > y + h - r) dy = fy - (y + h - r);
++		uint32_t *row = data + (size_t)py * bw;
++		for (int px = x0; px < x1; px++) {
++			float cov = 1.0f;
++			if (dy > 0) {
++				float fx = px + 0.5f, dx = 0;
++				if (fx < x + r) dx = x + r - fx;
++				else if (fx > x + w - r) dx = fx - (x + w - r);
++				if (dx > 0) {
++					cov = r + 0.5f - sqrtf(dx * dx + dy * dy);
++					if (cov <= 0) continue;
++					if (cov > 1) cov = 1;
++				}
++			}
++			uint32_t d = row[px];
++			float sa = ca * cov, inv = 1.0f - sa;
++			uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
++			uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
++			uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
++			uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
++			row[px] = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
++		}
++	}
++}
++
++#define MAX_TAGS 32
++
++typedef struct {
++	bool tag_shown[MAX_TAGS];
++	uint32_t tag_x[MAX_TAGS], tag_w[MAX_TAGS];
++	uint32_t tags_end;
++	uint32_t layout_x, layout_w;
++	uint32_t sep_x;			/* 0 = no separator */
++	uint32_t title_x, title_max;
++	uint32_t center_x, center_w;	/* center_w == 0: no center */
++	uint32_t deco_w, deco_gap;
++	uint32_t status_x, status_w;
++} Layout;
++
++static char *
++bar_title(Bar *bar)
++{
++	return custom_title ? bar->title.text : bar->window_title;
++}
++
++static void
++compute_layout(Bar *bar, Layout *L)
++{
++	memset(L, 0, sizeof *L);
++	const uint32_t pad = side_padding * buffer_scale;
++	const uint32_t right = bar->width > pad ? bar->width - pad : bar->width;
++	uint32_t x = pad;
++
++	for (uint32_t i = 0; i < tags_l && i < MAX_TAGS; i++) {
++		const bool active = bar->mtags & 1 << i;
++		const bool occupied = bar->ctags & 1 << i;
++		const bool urgent = bar->urg & 1 << i;
++		if (hide_vacant && !active && !occupied && !urgent)
++			continue;
++		uint32_t w = TEXT_WIDTH(tags[i], right - x, bar->textpadding);
++		L->tag_shown[i] = true;
++		L->tag_x[i] = x;
++		L->tag_w[i] = w;
++		x += w;
++	}
++	L->tags_end = x;
++
++	if (show_layout && bar->layout && *bar->layout) {
++		L->layout_x = x;
++		L->layout_w = TEXT_WIDTH(bar->layout, right - x, bar->textpadding);
++		x += L->layout_w;
++	}
++
++	L->status_w = TEXT_WIDTH(bar->status.text, right > x ? right - x : 0, bar->textpadding);
++	L->status_x = right - L->status_w;
++
++	uint32_t limit = L->status_x;
++	if (*bar->center.text && cfont) {
++		uint32_t cw = TEXT_WIDTH_F(cfont, bar->center.text, bar->width, bar->textpadding);
++		uint32_t cx = bar->width > cw ? (bar->width - cw) / 2 : 0;
++		uint32_t deco = center_lines * buffer_scale;
++		uint32_t gap = deco ? bar->textpadding : 0;
++		/* drop the decoration first, then the whole center, if it does not fit */
++		if (deco && (cx < x + deco + gap + bar->textpadding * 4 || cx + cw + deco + gap > L->status_x))
++			deco = gap = 0;
++		if (cx > x + bar->textpadding && cx + cw < L->status_x) {
++			L->center_x = cx;
++			L->center_w = cw;
++			L->deco_w = deco;
++			L->deco_gap = gap;
++			limit = cx - deco - gap;
++		}
++	}
++
++	char *t = bar_title(bar);
++	if (t && *t) {
++		L->sep_x = draw_separator ? x + bar->textpadding / 2 : 0;
++		L->title_x = x + (draw_separator ? bar->textpadding * 3 / 2 : bar->textpadding / 2);
++		L->title_max = limit > L->title_x + bar->textpadding ? limit - bar->textpadding : L->title_x;
++	}
++}
+ 
+ static int
+ draw_frame(Bar *bar)
+ {
+ 	/* Allocate buffer to be attached to the surface */
+-        int fd = allocate_shm_file(bar->bufsize);
++	int fd = allocate_shm_file(bar->bufsize);
+ 	if (fd == -1)
+ 		return -1;
+ 
+@@ -386,119 +528,93 @@ draw_frame(Bar *bar)
+ 	wl_shm_pool_destroy(pool);
+ 	close(fd);
+ 
+-	/* Pixman image corresponding to main buffer */
+-	pixman_image_t *final = pixman_image_create_bits(PIXMAN_a8r8g8b8, bar->width, bar->height, data, bar->width * 4);
+-	
+-	/* Text background and foreground layers */
+-	pixman_image_t *foreground = pixman_image_create_bits(PIXMAN_a8r8g8b8, bar->width, bar->height, NULL, bar->width * 4);
+-	pixman_image_t *foreground_mask = pixman_image_create_bits(PIXMAN_a8, bar->width, bar->height, NULL, bar->width * 4);
+-	pixman_image_t *background = pixman_image_create_bits(PIXMAN_a8r8g8b8, bar->width, bar->height, NULL, bar->width * 4);
+-	
+-	/* Draw on images */
+-	uint32_t x = 0;
+-	uint32_t y = (bar->height + font->ascent - font->descent) / 2;
+-	uint32_t boxs = font->height / 9;
+-	uint32_t boxw = font->height / 6 + 2;
++	const int W = bar->width, H = bar->height;
++	const int s = buffer_scale;
++
++	/* Bar body: one rounded, translucent rectangle */
++	memset(data, 0, bar->bufsize);
++	blend_rrect(data, W, H, 0, 0, W, H, corner_radius * s, &bar_bg_color);
++
++	pixman_image_t *final = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, data, W * 4);
++	pixman_image_t *foreground = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
++	pixman_image_t *foreground_mask = pixman_image_create_bits(PIXMAN_a8, W, H, NULL, W * 4);
++	pixman_image_t *background = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
++
++	Layout L;
++	compute_layout(bar, &L);
+ 
+-	for (uint32_t i = 0; i < tags_l; i++) {
++	const uint32_t y = (H + font->ascent - font->descent) / 2;
++	const int pill_h = MIN(H - 2 * s * 3, (int)font->height + 6 * s);
++	const int pill_y = (H - pill_h) / 2;
++
++	/* Tags: pill behind the active one, dot under occupied ones */
++	for (uint32_t i = 0; i < tags_l && i < MAX_TAGS; i++) {
++		if (!L.tag_shown[i])
++			continue;
+ 		const bool active = bar->mtags & 1 << i;
+ 		const bool occupied = bar->ctags & 1 << i;
+ 		const bool urgent = bar->urg & 1 << i;
+-		
+-		if (hide_vacant && !active && !occupied && !urgent)
+-			continue;
++		pixman_color_t *fg = urgent ? &urgent_fg_color : (active ? &active_fg_color : (occupied ? &occupied_fg_color : &inactive_fg_color));
++
++		if (urgent || active) {
++			pixman_color_t *bg = urgent ? &urgent_bg_color : &active_bg_color;
++			blend_rrect(data, W, H, L.tag_x[i] + s, pill_y, L.tag_w[i] - 2 * s, pill_h, pill_radius * s, bg);
++		} else if (occupied) {
++			int d = MAX(2, 3 * s);
++			int dy = MIN(H - d - 2 * s, (H + (int)font->height) / 2);
++			blend_rrect(data, W, H, L.tag_x[i] + (L.tag_w[i] - d) / 2, dy, d, d, d, &occupied_fg_color);
++		}
++		draw_text(font, tags[i], L.tag_x[i], y, foreground, foreground_mask, background,
++			  fg, NULL, W, H, bar->textpadding, NULL, 0);
++	}
+ 
+-		pixman_color_t *fg_color = urgent ? &urgent_fg_color : (active ? &active_fg_color : (occupied ? &occupied_fg_color : &inactive_fg_color));
+-		pixman_color_t *bg_color = urgent ? &urgent_bg_color : (active ? &active_bg_color : (occupied ? &occupied_bg_color : &inactive_bg_color));
+-		
+-		if (!hide_vacant && occupied) {
+-			pixman_image_fill_boxes(PIXMAN_OP_SRC, foreground,
+-						fg_color, 1, &(pixman_box32_t){
+-							.x1 = x + boxs, .x2 = x + boxs + boxw,
+-							.y1 = boxs, .y2 = boxs + boxw
+-						});
+-			pixman_image_fill_boxes(PIXMAN_OP_SRC, foreground_mask,
+-						&(pixman_color_t){0xFFFF,0xFFFF,0xFFFF,0xFFFF},
+-						1, &(pixman_box32_t){
+-							.x1 = x + boxs, .x2 = x + boxs + boxw,
+-							.y1 = boxs, .y2 = boxs + boxw
+-						});
+-			if ((!bar->sel || !active) && boxw >= 3) {
+-				/* Make box hollow */
+-				pixman_image_fill_boxes(PIXMAN_OP_SRC, foreground,
+-							&(pixman_color_t){ 0 },
+-							1, &(pixman_box32_t){
+-								.x1 = x + boxs + 1, .x2 = x + boxs + boxw - 1,
+-								.y1 = boxs + 1, .y2 = boxs + boxw - 1
+-							});
+-				pixman_image_fill_boxes(PIXMAN_OP_SRC, foreground_mask,
+-							&(pixman_color_t){ 0 },
+-							1, &(pixman_box32_t){
+-								.x1 = x + boxs + 1, .x2 = x + boxs + boxw - 1,
+-								.y1 = boxs + 1, .y2 = boxs + boxw - 1
+-							});
+-			}
++	if (L.layout_w)
++		draw_text(font, bar->layout, L.layout_x, y, foreground, foreground_mask, background,
++			  &inactive_fg_color, NULL, W, H, bar->textpadding, NULL, 0);
++
++	if (L.sep_x) {
++		int sh = font->height * 3 / 4;
++		blend_rrect(data, W, H, L.sep_x, (H - sh) / 2, s, sh, 0, &line_color);
++	}
++
++	if (L.title_x && L.title_max > L.title_x)
++		draw_text(font, bar_title(bar), L.title_x, y, foreground, foreground_mask, background,
++			  (bar->sel && active_color_title) ? &active_fg_color : &title_fg_color,
++			  &transparent_color, L.title_max, H, 0,
++			  custom_title ? bar->title.colors : NULL,
++			  custom_title ? bar->title.colors_l : 0);
++
++	if (L.center_w) {
++		const uint32_t cy = (H + cfont->ascent - cfont->descent) / 2;
++		draw_text(cfont, bar->center.text, L.center_x, cy, foreground, foreground_mask, background,
++			  &center_fg_color, &transparent_color, L.center_x + L.center_w, H, bar->textpadding,
++			  bar->center.colors, bar->center.colors_l);
++		if (L.deco_w) {
++			int ly = H / 2;
++			blend_rrect(data, W, H, L.center_x - L.deco_gap - L.deco_w, ly, L.deco_w, s, 0, &line_color);
++			blend_rrect(data, W, H, L.center_x + L.center_w + L.deco_gap, ly, L.deco_w, s, 0, &line_color);
+ 		}
+-		
+-		x = draw_text(tags[i], x, y, foreground, foreground_mask, background, fg_color, bg_color,
+-			      bar->width, bar->height, bar->textpadding, NULL, 0);
+ 	}
+-	
+-	x = draw_text(bar->layout, x, y, foreground, foreground_mask, background,
+-		      &inactive_fg_color, &inactive_bg_color, bar->width,
+-		      bar->height, bar->textpadding, NULL, 0);
+-	
+-	uint32_t status_width = TEXT_WIDTH(bar->status.text, bar->width - x, bar->textpadding);
+-	draw_text(bar->status.text, bar->width - status_width, y, foreground, foreground_mask,
+-		  background, &inactive_fg_color, &inactive_bg_color,
+-		  bar->width, bar->height, bar->textpadding,
++
++	draw_text(font, bar->status.text, L.status_x, y, foreground, foreground_mask, background,
++		  &status_fg_color, &transparent_color, L.status_x + L.status_w, H, bar->textpadding,
+ 		  bar->status.colors, bar->status.colors_l);
+ 
+-	uint32_t nx;
+-	if (center_title) {
+-		uint32_t title_width = TEXT_WIDTH(custom_title ? bar->title.text : bar->window_title, bar->width - status_width - x, 0);
+-		nx = MAX(x, MIN((bar->width - title_width) / 2, bar->width - status_width - title_width));
+-	} else {
+-		nx = MIN(x + bar->textpadding, bar->width - status_width);
+-	}
+-	pixman_image_fill_boxes(PIXMAN_OP_SRC, background,
+-				bar->sel ? &middle_bg_color_selected : &middle_bg_color, 1,
+-				&(pixman_box32_t){
+-					.x1 = x, .x2 = nx,
+-					.y1 = 0, .y2 = bar->height
+-				});
+-	x = nx;
+-	
+-	x = draw_text(custom_title ? bar->title.text : bar->window_title,
+-		      x, y, foreground, foreground_mask, background,
+-		      (bar->sel && active_color_title) ? &active_fg_color : &inactive_fg_color,
+-		      (bar->sel && active_color_title) ? &active_bg_color : &inactive_bg_color,
+-		      bar->width - status_width, bar->height, 0,
+-		      custom_title ? bar->title.colors : NULL,
+-		      custom_title ? bar->title.colors_l : 0);
+-
+-	pixman_image_fill_boxes(PIXMAN_OP_SRC, background,
+-				bar->sel ? &middle_bg_color_selected : &middle_bg_color, 1,
+-				&(pixman_box32_t){
+-					.x1 = x, .x2 = bar->width - status_width,
+-					.y1 = 0, .y2 = bar->height
+-				});
+-
+-	/* Draw background and foreground on bar */
+-	pixman_image_composite32(PIXMAN_OP_OVER, background, NULL, final, 0, 0, 0, 0, 0, 0, bar->width, bar->height);
++	/* Inline ^bg() colors, then text */
++	pixman_image_composite32(PIXMAN_OP_OVER, background, NULL, final, 0, 0, 0, 0, 0, 0, W, H);
+ 	pixman_image_set_alpha_map(foreground, foreground_mask, 0, 0);
+-	pixman_image_composite32(PIXMAN_OP_OVER, foreground, foreground_mask, final, 0, 0, 0, 0, 0, 0, bar->width, bar->height);
++	pixman_image_composite32(PIXMAN_OP_OVER, foreground, foreground_mask, final, 0, 0, 0, 0, 0, 0, W, H);
+ 
+ 	pixman_image_unref(foreground);
+ 	pixman_image_unref(foreground_mask);
+ 	pixman_image_unref(background);
+ 	pixman_image_unref(final);
+-	
++
+ 	munmap(data, bar->bufsize);
+ 
+ 	wl_surface_set_buffer_scale(bar->wl_surface, buffer_scale);
+ 	wl_surface_attach(bar->wl_surface, buffer, 0, 0);
+-	wl_surface_damage_buffer(bar->wl_surface, 0, 0, bar->width, bar->height);
++	wl_surface_damage_buffer(bar->wl_surface, 0, 0, W, H);
+ 	wl_surface_commit(bar->wl_surface);
+ 
+ 	return 0;
+@@ -659,77 +775,77 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+ }
+ 
+ static void
+-pointer_frame(void *data, struct wl_pointer *pointer)
++run_buttons(CustomText *ct, uint32_t btn, int64_t rel, bool any_x)
+ {
+-	Seat *seat = (Seat *)data;
+-
+-	if (!seat->pointer_button || !seat->bar)
+-		return;
+-
+-	uint32_t x = 0, i = 0;
+-	do {
+-		if (hide_vacant) {
+-			const bool active = seat->bar->mtags & 1 << i;
+-			const bool occupied = seat->bar->ctags & 1 << i;
+-			const bool urgent = seat->bar->urg & 1 << i;
+-			if (!active && !occupied && !urgent)
+-				continue;
++	for (uint32_t i = 0; i < ct->buttons_l; i++) {
++		Button *b = &ct->buttons[i];
++		if (b->btn == btn && (any_x || (rel >= b->x1 && rel < b->x2))) {
++			shell_command(b->command);
++			return;
+ 		}
+-		x += TEXT_WIDTH(tags[i], seat->bar->width - x, seat->bar->textpadding) / buffer_scale;
+-	} while (seat->pointer_x >= x && ++i < tags_l);
++	}
++}
++
++/* Dispatch a click or wheel "button" at buffer coordinate px */
++static void
++bar_click(Bar *bar, uint32_t btn, uint32_t px)
++{
++	Layout L;
++	compute_layout(bar, &L);
+ 
+-	if (i < tags_l) {
+-		/* Clicked on tags */
++	for (uint32_t i = 0; i < tags_l && i < MAX_TAGS; i++) {
++		if (!L.tag_shown[i] || px < L.tag_x[i] || px >= L.tag_x[i] + L.tag_w[i])
++			continue;
+ 		if (ipc) {
+-			if (seat->pointer_button == BTN_LEFT)
+-				zdwl_ipc_output_v2_set_tags(seat->bar->dwl_wm_output, 1 << i, 1);
+-			else if (seat->pointer_button == BTN_MIDDLE)
+-				zdwl_ipc_output_v2_set_tags(seat->bar->dwl_wm_output, ~0, 1);
+-			else if (seat->pointer_button == BTN_RIGHT)
+-				zdwl_ipc_output_v2_set_tags(seat->bar->dwl_wm_output, seat->bar->mtags ^ (1 << i), 0);
++			if (btn == BTN_LEFT)
++				zdwl_ipc_output_v2_set_tags(bar->dwl_wm_output, 1 << i, 1);
++			else if (btn == BTN_MIDDLE)
++				zdwl_ipc_output_v2_set_tags(bar->dwl_wm_output, ~0, 1);
++			else if (btn == BTN_RIGHT)
++				zdwl_ipc_output_v2_set_tags(bar->dwl_wm_output, bar->mtags ^ (1 << i), 0);
++		} else if (tag_cmd && btn == BTN_LEFT) {
++			char cmd[256];
++			snprintf(cmd, sizeof cmd, "%s %u", tag_cmd, i + 1);
++			shell_command(cmd);
+ 		}
+-	} else if (seat->pointer_x < (x += TEXT_WIDTH(seat->bar->layout, seat->bar->width - x, seat->bar->textpadding))) {
+-		/* Clicked on layout */
++		return;
++	}
++
++	if (L.layout_w && px >= L.layout_x && px < L.layout_x + L.layout_w) {
+ 		if (ipc) {
+-			if (seat->pointer_button == BTN_LEFT)
+-				zdwl_ipc_output_v2_set_layout(seat->bar->dwl_wm_output, seat->bar->last_layout_idx);
+-			else if (seat->pointer_button == BTN_RIGHT)
+-				zdwl_ipc_output_v2_set_layout(seat->bar->dwl_wm_output, 2);
+-		}
+-	} else {
+-		uint32_t status_x = seat->bar->width / buffer_scale - TEXT_WIDTH(seat->bar->status.text, seat->bar->width - x, seat->bar->textpadding) / buffer_scale;
+-		if (seat->pointer_x < status_x) {
+-			/* Clicked on title */
+-			if (custom_title) {
+-				if (center_title) {
+-					uint32_t title_width = TEXT_WIDTH(seat->bar->title.text, status_x - x, 0);
+-					x = MAX(x, MIN((seat->bar->width - title_width) / 2, status_x - title_width));
+-				} else {
+-					x = MIN(x + seat->bar->textpadding, status_x);
+-				}
+-				for (i = 0; i < seat->bar->title.buttons_l; i++) {
+-					if (seat->pointer_button == seat->bar->title.buttons[i].btn
+-					    && seat->pointer_x >= x + seat->bar->title.buttons[i].x1
+-					    && seat->pointer_x < x + seat->bar->title.buttons[i].x2) {
+-						shell_command(seat->bar->title.buttons[i].command);
+-						break;
+-					}
+-				}
+-			}
+-		} else {
+-			/* Clicked on status */
+-			for (i = 0; i < seat->bar->status.buttons_l; i++) {
+-			
+-				if (seat->pointer_button == seat->bar->status.buttons[i].btn
+-				    && seat->pointer_x >= status_x + seat->bar->textpadding + seat->bar->status.buttons[i].x1 / buffer_scale
+-				    && seat->pointer_x < status_x + seat->bar->textpadding + seat->bar->status.buttons[i].x2 / buffer_scale) {
+-					shell_command(seat->bar->status.buttons[i].command);
+-					break;
+-				}
+-			}
++			if (btn == BTN_LEFT)
++				zdwl_ipc_output_v2_set_layout(bar->dwl_wm_output, bar->last_layout_idx);
++			else if (btn == BTN_RIGHT)
++				zdwl_ipc_output_v2_set_layout(bar->dwl_wm_output, 2);
+ 		}
++		return;
+ 	}
+-	
++
++	if (L.status_w && px >= L.status_x) {
++		run_buttons(&bar->status, btn, (int64_t)px - L.status_x - bar->textpadding, false);
++		return;
++	}
++
++	if (L.center_w && px + L.deco_w + L.deco_gap >= L.center_x
++	    && px < L.center_x + L.center_w + L.deco_gap + L.deco_w) {
++		/* center uses a bigger font: any matching button fires */
++		run_buttons(&bar->center, btn, 0, true);
++		return;
++	}
++
++	if (custom_title && L.title_x && px >= L.title_x && px < L.title_max)
++		run_buttons(&bar->title, btn, (int64_t)px - L.title_x, false);
++}
++
++static void
++pointer_frame(void *data, struct wl_pointer *pointer)
++{
++	Seat *seat = (Seat *)data;
++
++	if (!seat->pointer_button || !seat->bar)
++		return;
++
++	bar_click(seat->bar, seat->pointer_button, seat->pointer_x * buffer_scale);
+ 	seat->pointer_button = 0;
+ }
+ 
+@@ -743,25 +859,12 @@ static void
+ pointer_axis_discrete(void *data, struct wl_pointer *pointer,
+ 		      uint32_t axis, int32_t discrete)
+ {
+-	uint32_t i;
+-	uint32_t btn = discrete < 0 ? WheelUp : WheelDown;
+ 	Seat *seat = (Seat *)data;
+ 
+-	if (!seat->bar)
++	if (!seat->bar || axis != WL_POINTER_AXIS_VERTICAL_SCROLL)
+ 		return;
+ 
+-	uint32_t status_x = seat->bar->width / buffer_scale - TEXT_WIDTH(seat->bar->status.text, seat->bar->width, seat->bar->textpadding) / buffer_scale;
+-	if (seat->pointer_x > status_x) {
+-		/* Clicked on status */
+-		for (i = 0; i < seat->bar->status.buttons_l; i++) {
+-			if (btn == seat->bar->status.buttons[i].btn
+-			    && seat->pointer_x >= status_x + seat->bar->textpadding + seat->bar->status.buttons[i].x1 / buffer_scale
+-			    && seat->pointer_x < status_x + seat->bar->textpadding + seat->bar->status.buttons[i].x2 / buffer_scale) {
+-				shell_command(seat->bar->status.buttons[i].command);
+-				break;
+-			}
+-		}
+-	}
++	bar_click(seat->bar, discrete < 0 ? WheelUp : WheelDown, seat->pointer_x * buffer_scale);
+ }
+ 
+ static void
+@@ -821,6 +924,16 @@ static const struct wl_seat_listener seat_listener = {
+ 	.name = seat_name,
+ };
+ 
++/* Floating bar: the compositor adds the margin to the exclusive zone */
++static void
++set_margins(Bar *bar)
++{
++	if (bar->bottom)
++		zwlr_layer_surface_v1_set_margin(bar->layer_surface, 0, margin_side, margin_top, margin_side);
++	else
++		zwlr_layer_surface_v1_set_margin(bar->layer_surface, margin_top, margin_side, 0, margin_side);
++}
++
+ static void
+ show_bar(Bar *bar)
+ {
+@@ -839,6 +952,7 @@ show_bar(Bar *bar)
+ 					 (bar->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP)
+ 					 | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+ 					 | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
++	set_margins(bar);
+ 	zwlr_layer_surface_v1_set_exclusive_zone(bar->layer_surface, bar->height / buffer_scale);
+ 	wl_surface_commit(bar->wl_surface);
+ 
+@@ -1072,6 +1186,10 @@ teardown_bar(Bar *bar)
+ 		free(bar->title.colors);
+ 	if (bar->title.buttons)
+ 		free(bar->title.buttons);
++	if (bar->center.colors)
++		free(bar->center.colors);
++	if (bar->center.buttons)
++		free(bar->center.buttons);
+ 	if (bar->window_title)
+ 		free(bar->window_title);
+ 	if (!ipc && bar->layout)
+@@ -1237,6 +1355,9 @@ set_top(Bar *bar)
+ 						 ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP
+ 						 | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+ 						 | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
++		bar->bottom = false;
++		set_margins(bar);
++		wl_surface_commit(bar->wl_surface);
+ 		bar->redraw = true;
+ 	}
+ 	bar->bottom = false;
+@@ -1250,6 +1371,9 @@ set_bottom(Bar *bar)
+ 						 ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+ 						 | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+ 						 | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
++		bar->bottom = true;
++		set_margins(bar);
++		wl_surface_commit(bar->wl_surface);
+ 		bar->redraw = true;
+ 	}
+ 	bar->bottom = true;
+@@ -1525,6 +1649,22 @@ read_socket(void)
+ 			parse_into_customtext(&bar->title, wordend);
+ 			bar->redraw = true;
+ 		}
++	} else if (!strcmp(wordbeg, "center")) {
++		if (all) {
++			Bar *first = NULL;
++			wl_list_for_each(bar, &bar_list, link) {
++				if (first) {
++					copy_customtext(&first->center, &bar->center);
++				} else {
++					parse_into_customtext(&bar->center, wordend);
++					first = bar;
++				}
++				bar->redraw = true;
++			}
++		} else {
++			parse_into_customtext(&bar->center, wordend);
++			bar->redraw = true;
++		}
+ 	} else if (!strcmp(wordbeg, "show")) {
+ 		if (all) {
+ 			wl_list_for_each(bar, &bar_list, link)
+@@ -1673,6 +1813,26 @@ client_send_command(struct sockaddr_un *sock_address, const char *output,
+ 	closedir(dir);
+ }
+ 
++/* "Main:size=11,Fallback:size=11" -> primary font plus fallbacks */
++static struct fcft_font *
++load_font(const char *spec, const char *attrs)
++{
++	char *copy = strdup(spec), *save = NULL;
++	const char *names[8];
++	size_t n = 0;
++	if (!copy)
++		EDIE("strdup");
++	for (char *tok = strtok_r(copy, ",", &save); tok && n < LENGTH(names); tok = strtok_r(NULL, ",", &save)) {
++		while (*tok == ' ')
++			tok++;
++		if (*tok)
++			names[n++] = tok;
++	}
++	struct fcft_font *f = n ? fcft_from_name(n, names, attrs) : NULL;
++	free(copy);
++	return f;
++}
++
+ void
+ sig_handler(int sig)
+ {
+@@ -1728,6 +1888,11 @@ main(int argc, char **argv)
+ 				DIE("Option -title requires two arguments");
+ 			client_send_command(&sock_address, argv[i], "title", argv[i + 1], target_socket);
+ 			return 0;
++		} else if (!strcmp(argv[i], "-center")) {
++			if (++i + 1 >= argc)
++				DIE("Option -center requires two arguments");
++			client_send_command(&sock_address, argv[i], "center", argv[i + 1], target_socket);
++			return 0;
+ 		} else if (!strcmp(argv[i], "-show")) {
+ 			if (++i >= argc)
+ 				DIE("Option -show requires an argument");
+@@ -1848,6 +2013,67 @@ main(int argc, char **argv)
+ 				DIE("Option -middle-bg-color requires an argument");
+ 			if (parse_color(argv[i], &middle_bg_color) == -1)
+ 				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-bar-bg-color")) {
++			if (++i >= argc)
++				DIE("Option -bar-bg-color requires an argument");
++			if (parse_color(argv[i], &bar_bg_color) == -1)
++				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-title-fg-color")) {
++			if (++i >= argc)
++				DIE("Option -title-fg-color requires an argument");
++			if (parse_color(argv[i], &title_fg_color) == -1)
++				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-status-fg-color")) {
++			if (++i >= argc)
++				DIE("Option -status-fg-color requires an argument");
++			if (parse_color(argv[i], &status_fg_color) == -1)
++				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-center-fg-color")) {
++			if (++i >= argc)
++				DIE("Option -center-fg-color requires an argument");
++			if (parse_color(argv[i], &center_fg_color) == -1)
++				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-line-color")) {
++			if (++i >= argc)
++				DIE("Option -line-color requires an argument");
++			if (parse_color(argv[i], &line_color) == -1)
++				DIE("malformed color string");
++		} else if (!strcmp(argv[i], "-center-font")) {
++			if (++i >= argc)
++				DIE("Option -center-font requires an argument");
++			center_fontstr = argv[i];
++		} else if (!strcmp(argv[i], "-margin")) {
++			if (i + 2 >= argc)
++				DIE("Option -margin requires two arguments (top side)");
++			int mt = atoi(argv[++i]), ms = atoi(argv[++i]);
++			margin_top = MAX(MIN(mt, 200), 0);
++			margin_side = MAX(MIN(ms, 2000), 0);
++		} else if (!strcmp(argv[i], "-radius")) {
++			if (++i >= argc)
++				DIE("Option -radius requires an argument");
++			corner_radius = MAX(MIN(atoi(argv[i]), 200), 0);
++		} else if (!strcmp(argv[i], "-pill-radius")) {
++			if (++i >= argc)
++				DIE("Option -pill-radius requires an argument");
++			pill_radius = MAX(MIN(atoi(argv[i]), 200), 0);
++		} else if (!strcmp(argv[i], "-side-padding")) {
++			if (++i >= argc)
++				DIE("Option -side-padding requires an argument");
++			side_padding = MAX(MIN(atoi(argv[i]), 500), 0);
++		} else if (!strcmp(argv[i], "-center-lines")) {
++			if (++i >= argc)
++				DIE("Option -center-lines requires an argument");
++			center_lines = MAX(MIN(atoi(argv[i]), 2000), 0);
++		} else if (!strcmp(argv[i], "-tag-cmd")) {
++			if (++i >= argc)
++				DIE("Option -tag-cmd requires an argument");
++			tag_cmd = argv[i];
++		} else if (!strcmp(argv[i], "-no-layout")) {
++			show_layout = false;
++		} else if (!strcmp(argv[i], "-layout")) {
++			show_layout = true;
++		} else if (!strcmp(argv[i], "-no-separator")) {
++			draw_separator = false;
+ 		} else if (!strcmp(argv[i], "-tags")) {
+ 			if (++i >= argc)
+ 				DIE("Option -tags requires at least one argument");
+@@ -1902,10 +2128,13 @@ main(int argc, char **argv)
+ 	unsigned int dpi = 96 * buffer_scale;
+ 	char buf[10];
+ 	snprintf(buf, sizeof buf, "dpi=%u", dpi);
+-	if (!(font = fcft_from_name(1, (const char *[]) {fontstr}, buf)))
++	if (!(font = load_font(fontstr, buf)))
+ 		DIE("Could not load font");
++	if (center_fontstr && *center_fontstr
++	    && !(cfont = load_font(center_fontstr, buf)))
++		fprintf(stderr, "Could not load center font, center text disabled\n");
+ 	textpadding = font->height / 2;
+-	height = font->height / buffer_scale + vertical_padding * 2;
++	height = MAX(font->height, cfont ? cfont->height : 0) / buffer_scale + vertical_padding * 2;
+ 
+ 	/* Configure tag names */
+ 	if (!ipc && !tags) {
+@@ -1995,6 +2224,8 @@ main(int argc, char **argv)
+ 		zdwl_ipc_manager_v2_destroy(dwl_wm);
+ 	
+ 	fcft_destroy(font);
++	if (cfont)
++		fcft_destroy(cfont);
+ 	fcft_fini();
+ 	
+ 	wl_shm_destroy(shm);

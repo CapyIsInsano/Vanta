@@ -1,0 +1,120 @@
+#!/bin/sh
+# vanta-status: alimenta la barra (dwlb parcheado) con estado y texto central.
+# POSIX sh. Por vuelta solo hace 2 forks (date, wpctl) y solo llama a dwlb si
+# algo cambió. `vanta-status -r` fuerza un refresco instantáneo (lo usan las
+# teclas de volumen y los clics de la barra).
+
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
+STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_WARN=f0a2b4
+[ -r "$CONF" ] && . "$CONF"
+
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+PIDF=$RUN/vanta-status.pid
+
+case $1 in
+	-r|--refresh)
+		[ -r "$PIDF" ] && kill -USR1 "$(cat "$PIDF")" 2>/dev/null
+		exit 0 ;;
+esac
+
+echo $$ > "$PIDF"
+sp=
+trap 'rm -f "$PIDF"; [ -n "$sp" ] && kill "$sp" 2>/dev/null; exit 0' INT TERM HUP
+trap ': refresh' USR1
+
+# --- distro (una sola vez) ---
+NAME=Linux ID=linux
+[ -r /etc/os-release ] && . /etc/os-release
+case $ID in
+	gentoo) dicon='' ;; arch) dicon='' ;; debian) dicon='' ;;
+	ubuntu) dicon='' ;; fedora) dicon='' ;; void) dicon='' ;;
+	nixos) dicon='' ;; alpine) dicon='' ;; *) dicon='' ;;
+esac
+DISTRO="$dicon  $NAME"
+
+SEP="^fg($BAR_DIM)│^fg($BAR_FG)"
+
+battery() {
+	BAT=
+	for b in /sys/class/power_supply/BAT*; do
+		[ -r "$b/capacity" ] || continue
+		read -r cap < "$b/capacity"
+		read -r st < "$b/status"
+		if   [ "$cap" -ge 90 ]; then i=''
+		elif [ "$cap" -ge 65 ]; then i=''
+		elif [ "$cap" -ge 40 ]; then i=''
+		elif [ "$cap" -ge 15 ]; then i=''
+		else i=''; fi
+		case $st in
+			Charging) i='󰂄' ;;
+			Discharging) [ "$cap" -lt 15 ] && { BAT="^fg($BAR_WARN)$i $cap%^fg($BAR_FG)"; return; } ;;
+		esac
+		BAT="$i $cap%"
+		return
+	done
+}
+
+volume() {
+	v=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null) || { VOL='󰖁'; return; }
+	case $v in *MUTED*) VOL='󰖁'; return ;; esac
+	v=${v#Volume: }; v=${v%% *}
+	i=${v%%.*}; f=${v#*.}; f=${f#0}
+	p=$(( i * 100 + ${f:-0} ))
+	if   [ "$p" -ge 66 ]; then VOL='󰕾'
+	elif [ "$p" -ge 33 ]; then VOL='󰖀'
+	else VOL='󰕿'; fi
+}
+
+ssid_tick=0
+network() {
+	NET='󰖪'
+	{ read -r _; read -r _
+	  while read -r ifc _ q _; do
+		q=${q%.}
+		if [ "$q" -ge 25 ]; then NET='󰖩'
+		else NET="^fg($BAR_DIM)󰖩^fg($BAR_FG)"; fi
+		if [ "$WIFI_SSID" = 1 ]; then
+			if [ "$ssid_tick" -le 0 ]; then
+				SSID=$(LC_ALL=C nmcli -t -g GENERAL.CONNECTION dev show "${ifc%:}" 2>/dev/null)
+				ssid_tick=$(( 30 / STATUS_INTERVAL ))
+			fi
+			ssid_tick=$(( ssid_tick - 1 ))
+			[ -n "$SSID" ] && NET="$NET $SSID"
+		fi
+		return
+	  done; } < /proc/net/wireless 2>/dev/null
+	for c in /sys/class/net/e*/carrier; do
+		[ -r "$c" ] && read -r up < "$c" 2>/dev/null && [ "$up" = 1 ] && { NET='󰈀'; return; }
+	done
+}
+
+last_s= last_c= n=0
+while :; do
+	dt=$(date "+$CLOCK_FMT|$DATE_FMT")
+	clock=${dt%%|*} day=${dt#*|}
+	battery; volume; network
+
+	case $BAR_CENTER in
+		clock)  c=$clock; right=$day ;;
+		distro) c=$DISTRO; right="$day  $clock" ;;
+		*)      c=' '; right="$day  $clock" ;;
+	esac
+
+	s=""
+	[ -n "$BAT" ] && s="$BAT   "
+	s="$s^lm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^lm()   "
+	s="$s^lm(vanta-action wifi)$NET^lm()   $SEP   $day"
+	[ "$BAR_CENTER" = clock ] || s="$s  $clock"
+	s="$s   ^lm(vanta-power)^lm()"
+
+	# reenvía todo cada ~minuto por si dwlb se reinició
+	n=$(( n + 1 )); [ $(( n % (60 / STATUS_INTERVAL + 1) )) -eq 0 ] && last_s= last_c=
+	[ "$s" != "$last_s" ] && dwlb -status all "$s" && last_s=$s
+	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-action center)$c^lm()" && last_c=$c
+
+	sleep "$STATUS_INTERVAL" & sp=$!
+	wait "$sp"
+	kill "$sp" 2>/dev/null; sp=
+	[ -r "$CONF" ] && . "$CONF"   # cambios del menú de ajustes sin reiniciar
+done

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Fondos de pantalla
+Comment=Cambiar el wallpaper
+Icon=preferences-desktop-wallpaper
+Exec=vanta-wallpaper pick
+OnlyShowIn=dwl;
+Categories=Settings;

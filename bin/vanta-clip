@@ -1,0 +1,37 @@
+#!/bin/sh
+# vanta-clip: historial del portapapeles en sh puro (solo texto, 50 entradas).
+#   vanta-clip daemon   en autostart: wl-paste --watch guarda cada copia
+#   vanta-clip pick     elegir una entrada (vanta-launcher clip)
+#   vanta-clip clear
+DIR=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/clip
+MAX=50
+mkdir -p "$DIR" && chmod 700 "$DIR"
+
+case $1 in
+	daemon)
+		pkill -u "$(id -u)" -f 'wl-paste --type text --watch vanta-clip store' 2>/dev/null
+		exec wl-paste --type text --watch vanta-clip store ;;
+	store)
+		tmp=$DIR/.new
+		cat > "$tmp"
+		[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
+		last=$(ls -1 "$DIR" | sort -n | tail -n 1)
+		if [ -n "$last" ] && cmp -s "$tmp" "$DIR/$last"; then rm -f "$tmp"; exit 0; fi
+		n=$(( ${last:-0} + 1 ))
+		mv "$tmp" "$DIR/$n"
+		ls -1 "$DIR" | sort -n | head -n "-$MAX" | while read -r f; do rm -f "$DIR/$f"; done ;;
+	pick)
+		list=$(ls -1 "$DIR" | sort -rn | while read -r f; do
+			printf '%s\t%s\n' "$f" "$(head -c 200 "$DIR/$f" | tr '\n\t' '  ')"
+		done)
+		[ -n "$list" ] || { notify-send 'Portapapeles' 'Vacío' 2>/dev/null; exit 0; }
+		# --index devuelve la posición de la línea elegida (0 = primera)
+		sel=$(printf '%s\n' "$list" | cut -f2- | vanta-launcher fz --dmenu --index --prompt '󰅌  ') || exit 0
+		case $sel in ''|*[!0-9]*) exit 0 ;; esac
+		f=$(printf '%s\n' "$list" | sed -n "$((sel + 1))p" | cut -f1)
+		[ -n "$f" ] && [ -e "$DIR/$f" ] || exit 0
+		wl-copy < "$DIR/$f" ;;
+	clear)
+		rm -f "$DIR"/* ;;
+	*) echo "uso: vanta-clip daemon|pick|clear" >&2; exit 1 ;;
+esac

@@ -1,0 +1,19 @@
+#!/bin/sh
+# vanta-power: menú de apagado con fuzzel (OpenRC + elogind -> loginctl).
+lock() { command -v swaylock >/dev/null && swaylock -f -c 13111c; }
+
+choice=$(printf '%s\n' \
+	'  Bloquear' \
+	'󰍃  Cerrar sesión' \
+	'󰤄  Suspender' \
+	'  Reiniciar' \
+	'  Apagar' |
+	fuzzel --dmenu --lines 5 --width 18 --prompt '' 2>/dev/null) || exit 0
+
+case $choice in
+	*Bloquear)  lock ;;
+	*Cerrar*)   pkill -x -u "$USER" dwl ;;
+	*Suspender) lock & sleep 0.3; loginctl suspend ;;
+	*Reiniciar) loginctl reboot ;;
+	*Apagar)    loginctl poweroff ;;
+esac

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Emojis
+Comment=Buscar y copiar emojis
+Icon=face-smile
+Exec=vanta-launcher emoji
+OnlyShowIn=dwl;
+Categories=Utility;

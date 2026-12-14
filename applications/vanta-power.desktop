@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Apagar / Reiniciar
+Comment=Menú de energía
+Icon=system-shutdown
+Exec=vanta-power
+OnlyShowIn=dwl;
+Categories=System;

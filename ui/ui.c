@@ -1,0 +1,1071 @@
+/* vanta-ui: see ui.h */
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <wayland-cursor.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "ui.h"
+#include "wlr-layer-shell-unstable-v1-protocol.h"
+
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#define STBI_NO_STDIO_LOCALE
+#include "stb_image.h"
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+
+typedef struct {
+	struct wl_buffer *buf;
+	uint32_t *data;
+	size_t size;
+	bool busy;
+} Buffer;
+
+struct UiPriv {
+	struct wl_display *dpy;
+	struct wl_registry *reg;
+	struct wl_compositor *comp;
+	struct wl_shm *shm;
+	struct zwlr_layer_shell_v1 *layer_shell;
+	struct wl_seat *seat;
+	struct wl_keyboard *kbd;
+	struct wl_pointer *ptr;
+	struct wl_surface *surf;
+	struct zwlr_layer_surface_v1 *lsurf;
+	struct xkb_context *xkb;
+	struct xkb_keymap *keymap;
+	struct xkb_state *xstate;
+	struct wl_cursor_theme *cursor_theme;
+	struct wl_surface *cursor_surf;
+	Buffer bufs[2];
+	bool configured;
+	int32_t rep_rate, rep_delay;
+	uint32_t rep_code;
+	struct timespec rep_next;
+	Rect clip;
+	bool has_clip;
+	uint32_t *data;		/* current frame pixels */
+	struct { uint32_t sym, mods; char text[16]; } kq[32];	/* keys typed faster than frames */
+	int kq_head, kq_len;
+};
+
+/* ------------------------------------------------------------------ */
+/* drawing                                                             */
+
+static inline float
+rr_cov(float px, float py, float x, float y, float w, float h, float r)
+{
+	if (w <= 0 || h <= 0)
+		return 0;
+	if (r * 2 > w) r = w / 2;
+	if (r * 2 > h) r = h / 2;
+	float dx = 0, dy = 0;
+	if (px < x + r) dx = x + r - px; else if (px > x + w - r) dx = px - (x + w - r);
+	if (py < y + r) dy = y + r - py; else if (py > y + h - r) dy = py - (y + h - r);
+	if (dx > 0 && dy > 0) {
+		float c = r + 0.5f - sqrtf(dx * dx + dy * dy);
+		return c < 0 ? 0 : c > 1 ? 1 : c;
+	}
+	/* straight edges: antialias half pixel */
+	float c = MIN(MIN(px - x, x + w - px), MIN(py - y, y + h - py)) + 0.5f;
+	return c < 0 ? 0 : c > 1 ? 1 : c;
+}
+
+static void
+blend(Ui *ui, Rect r, int radius, uint32_t rgba, int thick)
+{
+	struct UiPriv *p = ui->priv;
+	float ca = (rgba & 0xff) / 255.0f;
+	if (ca <= 0)
+		return;
+	float cr = ((rgba >> 24) & 0xff) * ca, cg = ((rgba >> 16) & 0xff) * ca, cb = ((rgba >> 8) & 0xff) * ca;
+	int x0 = MAX(r.x, 0), y0 = MAX(r.y, 0), x1 = MIN(r.x + r.w, ui->w), y1 = MIN(r.y + r.h, ui->h);
+	if (p->has_clip) {
+		x0 = MAX(x0, p->clip.x); y0 = MAX(y0, p->clip.y);
+		x1 = MIN(x1, p->clip.x + p->clip.w); y1 = MIN(y1, p->clip.y + p->clip.h);
+	}
+	for (int py = y0; py < y1; py++) {
+		uint32_t *row = p->data + (size_t)py * ui->w;
+		for (int px = x0; px < x1; px++) {
+			float fx = px + 0.5f, fy = py + 0.5f;
+			float cov = rr_cov(fx, fy, r.x, r.y, r.w, r.h, radius);
+			if (thick > 0 && cov > 0)
+				cov -= rr_cov(fx, fy, r.x + thick, r.y + thick, r.w - 2 * thick, r.h - 2 * thick, MAX(radius - thick, 0));
+			if (cov <= 0)
+				continue;
+			uint32_t d = row[px];
+			float sa = ca * cov, inv = 1.0f - sa;
+			uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
+			uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
+			uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
+			uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
+			row[px] = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
+		}
+	}
+}
+
+void ui_rect(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, r, radius, rgba, 0); }
+void ui_border(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, r, radius, rgba, 1); }
+
+void
+ui_clip(Ui *ui, Rect *r)
+{
+	struct UiPriv *p = ui->priv;
+	if (r) {
+		p->clip = *r;
+		p->has_clip = true;
+		pixman_region32_t reg;
+		pixman_region32_init_rect(&reg, r->x, r->y, MAX(r->w, 0), MAX(r->h, 0));
+		pixman_image_set_clip_region32(ui->img, &reg);
+		pixman_region32_fini(&reg);
+	} else {
+		p->has_clip = false;
+		pixman_image_set_clip_region32(ui->img, NULL);
+	}
+}
+
+static uint32_t
+utf8_next(const char **s)
+{
+	const unsigned char *p = (const unsigned char *)*s;
+	uint32_t c = *p++;
+	int n = 0;
+	if (c >= 0xf0) { c &= 0x07; n = 3; }
+	else if (c >= 0xe0) { c &= 0x0f; n = 2; }
+	else if (c >= 0xc0) { c &= 0x1f; n = 1; }
+	while (n-- > 0 && (*p & 0xc0) == 0x80)
+		c = c << 6 | (*p++ & 0x3f);
+	*s = (const char *)p;
+	return c;
+}
+
+static pixman_color_t
+pcolor(uint32_t rgba)
+{
+	pixman_color_t c = {
+		.red = ((rgba >> 24) & 0xff) * 257, .green = ((rgba >> 16) & 0xff) * 257,
+		.blue = ((rgba >> 8) & 0xff) * 257, .alpha = (rgba & 0xff) * 257,
+	};
+	/* pixman wants premultiplied */
+	c.red = (uint32_t)c.red * c.alpha / 0xffff;
+	c.green = (uint32_t)c.green * c.alpha / 0xffff;
+	c.blue = (uint32_t)c.blue * c.alpha / 0xffff;
+	return c;
+}
+
+/* draw (or measure when ui == NULL) text; y is the top of the line box */
+static int
+text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgba, int maxw)
+{
+	if (!s || !f)
+		return 0;
+	int pen = 0;
+	pixman_image_t *fill = NULL;
+	if (ui) {
+		pixman_color_t c = pcolor(rgba);
+		fill = pixman_image_create_solid_fill(&c);
+	}
+	int base = y + f->ascent;
+	uint32_t prev = 0;
+	const char *e = NULL;
+	int ew = 0;
+	if (maxw > 0) {
+		const struct fcft_glyph *g = fcft_rasterize_char_utf32(f, 0x2026, FCFT_SUBPIXEL_NONE);
+		ew = g ? g->advance.x : 0;
+	}
+	while (*s) {
+		const char *at = s;
+		uint32_t cp = utf8_next(&s);
+		const struct fcft_glyph *g = fcft_rasterize_char_utf32(f, cp, FCFT_SUBPIXEL_NONE);
+		if (!g)
+			continue;
+		long kern = 0;
+		if (prev)
+			fcft_kerning(f, prev, cp, &kern, NULL);
+		prev = cp;
+		if (maxw > 0 && pen + kern + g->advance.x > maxw - (*s ? ew : 0)) {
+			e = at;
+			break;
+		}
+		pen += kern;
+		if (ui) {
+			if (pixman_image_get_format(g->pix) == PIXMAN_a8r8g8b8)
+				pixman_image_composite32(PIXMAN_OP_OVER, g->pix, NULL, ui->img, 0, 0, 0, 0,
+							 x + pen + g->x, base - g->y, g->width, g->height);
+			else
+				pixman_image_composite32(PIXMAN_OP_OVER, fill, g->pix, ui->img, 0, 0, 0, 0,
+							 x + pen + g->x, base - g->y, g->width, g->height);
+		}
+		pen += g->advance.x;
+	}
+	if (e && ew) {
+		const struct fcft_glyph *g = fcft_rasterize_char_utf32(f, 0x2026, FCFT_SUBPIXEL_NONE);
+		if (ui && g)
+			pixman_image_composite32(PIXMAN_OP_OVER, fill, g->pix, ui->img, 0, 0, 0, 0,
+						 x + pen + g->x, base - g->y, g->width, g->height);
+		pen += ew;
+	}
+	if (fill)
+		pixman_image_unref(fill);
+	return pen;
+}
+
+int ui_text(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgba, int maxw)
+{ return text_impl(ui, f, x, y, s, rgba, maxw); }
+int ui_text_width(struct fcft_font *f, const char *s) { return text_impl(NULL, f, 0, 0, s, 0, 0); }
+
+void
+ui_text_in(Ui *ui, struct fcft_font *f, Rect r, const char *s, uint32_t rgba, int align)
+{
+	int w = MIN(ui_text_width(f, s), r.w);
+	int x = align < 0 ? r.x : align > 0 ? r.x + r.w - w : r.x + (r.w - w) / 2;
+	int y = r.y + (r.h - f->height) / 2;
+	ui_text(ui, f, x, y, s, rgba, r.w);
+}
+
+void
+ui_image(Ui *ui, pixman_image_t *src, Rect r)
+{
+	if (!src)
+		return;
+	int sw = pixman_image_get_width(src), sh = pixman_image_get_height(src);
+	if (sw != r.w || sh != r.h) {
+		pixman_transform_t t;
+		pixman_transform_init_scale(&t, pixman_double_to_fixed((double)sw / r.w),
+					    pixman_double_to_fixed((double)sh / r.h));
+		pixman_image_set_transform(src, &t);
+		pixman_image_set_filter(src, PIXMAN_FILTER_BILINEAR, NULL, 0);
+	}
+	pixman_image_composite32(PIXMAN_OP_OVER, src, NULL, ui->img, 0, 0, 0, 0, r.x, r.y, r.w, r.h);
+	if (sw != r.w || sh != r.h)
+		pixman_image_set_transform(src, NULL);
+}
+
+/* ------------------------------------------------------------------ */
+/* widgets                                                             */
+
+bool
+ui_hover(Ui *ui, Rect r)
+{
+	return ui->mx >= r.x && ui->mx < r.x + r.w && ui->my >= r.y && ui->my < r.y + r.h;
+}
+
+bool
+ui_button(Ui *ui, Rect r, const char *label, bool primary)
+{
+	bool h = ui_hover(ui, r);
+	uint32_t bg = primary ? ui->th.accent : ui->th.card;
+	if (h && !primary) bg = ui->th.line;
+	ui_rect(ui, r, 8, bg);
+	if (h && primary) ui_rect(ui, r, 8, 0xffffff22);
+	ui_text_in(ui, ui->font, r, label, primary ? ui->th.accent_fg : ui->th.fg, 0);
+	return h && ui->clicked;
+}
+
+bool
+ui_toggle(Ui *ui, Rect r, bool *v)
+{
+	Rect t = R(r.x + r.w - 44, r.y + (r.h - 24) / 2, 44, 24);
+	bool hit = ui_hover(ui, r) && ui->clicked;
+	if (hit) *v = !*v;
+	ui_rect(ui, t, 12, *v ? ui->th.accent : ui->th.line);
+	int kx = *v ? t.x + t.w - 21 : t.x + 3;
+	ui_rect(ui, R(kx, t.y + 3, 18, 18), 9, *v ? ui->th.accent_fg : ui->th.dim);
+	return hit;
+}
+
+bool
+ui_stepper(Ui *ui, Rect r, int *v, int min, int max, int step)
+{
+	Rect minus = R(r.x + r.w - 112, r.y + (r.h - 30) / 2, 30, 30);
+	Rect val = R(minus.x + 30, minus.y, 52, 30);
+	Rect plus = R(val.x + 52, minus.y, 30, 30);
+	int old = *v;
+	if (ui_button(ui, minus, "−", false)) *v = MAX(min, *v - step);
+	if (ui_button(ui, plus, "+", false)) *v = MIN(max, *v + step);
+	if (ui_hover(ui, r) && ui->scroll) *v = MAX(min, MIN(max, *v - ui->scroll * step));
+	char b[16];
+	snprintf(b, sizeof b, "%d", *v);
+	ui_text_in(ui, ui->font, val, b, ui->th.fg, 0);
+	return *v != old;
+}
+
+bool
+ui_choice(Ui *ui, Rect r, const char **opts, int n, int *sel)
+{
+	int x = r.x + r.w, old = *sel;
+	int ws[16];
+	for (int i = n - 1; i >= 0; i--) {
+		ws[i] = ui_text_width(ui->font, opts[i]) + 24;
+		x -= ws[i] + (i < n - 1 ? 4 : 0);
+	}
+	int y = r.y + (r.h - 30) / 2;
+	ui_rect(ui, R(x - 4, y - 4, r.x + r.w - x + 8, 38), 10, ui->th.card);
+	for (int i = 0; i < n; i++) {
+		Rect b = R(x, y, ws[i], 30);
+		bool h = ui_hover(ui, b);
+		if (h && ui->clicked) *sel = i;
+		if (*sel == i) ui_rect(ui, b, 7, ui->th.accent);
+		else if (h) ui_rect(ui, b, 7, ui->th.line);
+		ui_text_in(ui, ui->font, b, opts[i], *sel == i ? ui->th.accent_fg : ui->th.fg, 0);
+		x += ws[i] + 4;
+	}
+	return *sel != old;
+}
+
+bool
+ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
+{
+	int id = ++ui->next_id;
+	bool h = ui_hover(ui, r), changed = false;
+	if (ui->clicked)
+		ui->focus = h ? id : (ui->focus == id ? 0 : ui->focus);
+	bool f = ui->focus == id;
+	if (f) {
+		size_t l = strlen(buf);
+		if (ui->key == XKB_KEY_BackSpace && l) {
+			while (l && (buf[l - 1] & 0xc0) == 0x80) l--;
+			if (l) l--;
+			buf[l] = 0;
+			changed = true;
+		} else if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter || ui->key == XKB_KEY_Escape
+			   || ui->key == XKB_KEY_Tab) {
+			ui->focus = 0;
+			ui->key = ui->key == XKB_KEY_Escape ? 0 : ui->key;
+			changed = true;	/* commit */
+		} else if (ui->text[0] && !(ui->mods & (UI_MOD_CTRL | UI_MOD_ALT | UI_MOD_SUPER))
+			   && l + strlen(ui->text) < cap) {
+			strcat(buf, ui->text);
+			changed = true;
+		}
+		if (changed && ui->key != XKB_KEY_Return && ui->key != XKB_KEY_Tab)
+			ui->key = 0;	/* consumed */
+		ui->text[0] = 0;
+	}
+	ui_rect(ui, r, 8, ui->th.card);
+	if (f) ui_border(ui, r, 8, ui->th.accent);
+	else if (h) ui_border(ui, r, 8, ui->th.line);
+	Rect in = R(r.x + 10, r.y, r.w - 20, r.h);
+	int tw = 0;
+	if (*buf) {
+		/* show the tail when it does not fit */
+		const char *s = buf;
+		while (ui_text_width(ui->font, s) > in.w - 4 && *s)
+			utf8_next(&s);
+		tw = ui_text(ui, ui->font, in.x, in.y + (in.h - ui->font->height) / 2, s, ui->th.fg, 0);
+	} else if (placeholder && !f) {
+		ui_text_in(ui, ui->font, in, placeholder, ui->th.dim, -1);
+	}
+	if (f)
+		ui_rect(ui, R(in.x + tw + 1, r.y + 8, 2, r.h - 16), 1, ui->th.accent);
+	return changed;
+}
+
+bool
+ui_swatch(Ui *ui, Rect r, uint32_t rgba, bool selected)
+{
+	bool h = ui_hover(ui, r);
+	ui_rect(ui, r, r.w / 2, rgba | 0xff);
+	if (selected) ui_border(ui, R(r.x - 3, r.y - 3, r.w + 6, r.h + 6), r.w / 2 + 3, ui->th.fg);
+	else if (h) ui_border(ui, R(r.x - 3, r.y - 3, r.w + 6, r.h + 6), r.w / 2 + 3, ui->th.dim);
+	return h && ui->clicked;
+}
+
+/* ------------------------------------------------------------------ */
+/* helpers                                                             */
+
+uint32_t
+ui_hex(const char *s, uint32_t def)
+{
+	if (!s) return def;
+	if (*s == '#') s++;
+	size_t l = strlen(s);
+	char *e;
+	unsigned long v = strtoul(s, &e, 16);
+	if (*e || (l != 6 && l != 8)) return def;
+	return l == 6 ? (uint32_t)(v << 8 | 0xff) : (uint32_t)v;
+}
+
+static void
+free_bits(pixman_image_t *img, void *data)
+{
+	(void)img;
+	free(data);
+}
+
+pixman_image_t *
+ui_load_image(const char *path, int tw, int th)
+{
+	int w, h, n;
+	unsigned char *px = stbi_load(path, &w, &h, &n, 4);
+	if (!px)
+		return NULL;
+	/* cover crop */
+	double sa = (double)w / h, ta = (double)tw / th;
+	int cw = w, ch = h, cx = 0, cy = 0;
+	if (sa > ta) { cw = (int)(h * ta); cx = (w - cw) / 2; }
+	else { ch = (int)(w / ta); cy = (h - ch) / 2; }
+	uint32_t *out = malloc((size_t)tw * th * 4);
+	if (!out) { stbi_image_free(px); return NULL; }
+	/* area average */
+	for (int y = 0; y < th; y++) {
+		int sy0 = cy + y * ch / th, sy1 = MAX(sy0 + 1, cy + (y + 1) * ch / th);
+		for (int x = 0; x < tw; x++) {
+			int sx0 = cx + x * cw / tw, sx1 = MAX(sx0 + 1, cx + (x + 1) * cw / tw);
+			unsigned long r = 0, g = 0, b = 0, cnt = 0;
+			int stepy = MAX(1, (sy1 - sy0) / 4), stepx = MAX(1, (sx1 - sx0) / 4);
+			for (int yy = sy0; yy < sy1; yy += stepy)
+				for (int xx = sx0; xx < sx1; xx += stepx) {
+					unsigned char *q = px + ((size_t)yy * w + xx) * 4;
+					r += q[0]; g += q[1]; b += q[2]; cnt++;
+				}
+			out[(size_t)y * tw + x] = 0xffu << 24 | (uint32_t)(r / cnt) << 16 | (uint32_t)(g / cnt) << 8 | (uint32_t)(b / cnt);
+		}
+	}
+	stbi_image_free(px);
+	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8r8g8b8, tw, th, out, tw * 4);
+	pixman_image_set_destroy_function(img, free_bits, out);
+	return img;
+}
+
+int
+ui_spawn(const char *cmd)
+{
+	pid_t pid = fork();
+	if (pid < 0) return -1;
+	if (pid == 0) {
+		if (fork() == 0) {
+			setsid();
+			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	waitpid(pid, NULL, 0);
+	return 0;
+}
+
+int
+ui_run_cmd(const char *cmd, char *out, size_t cap)
+{
+	FILE *f = popen(cmd, "r");
+	if (!f) { if (cap) out[0] = 0; return -1; }
+	size_t n = cap ? fread(out, 1, cap - 1, f) : 0;
+	if (cap) out[n] = 0;
+	return pclose(f);
+}
+
+/* ------------------------------------------------------------------ */
+/* config                                                              */
+
+typedef struct { char key[48]; char val[256]; } ConfEntry;
+static ConfEntry conf[128];
+static int nconf;
+static char confpath[512];
+
+const char *
+conf_path(void)
+{
+	if (!*confpath) {
+		const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+		if (x && *x) snprintf(confpath, sizeof confpath, "%s/vanta/vanta.conf", x);
+		else snprintf(confpath, sizeof confpath, "%s/.config/vanta/vanta.conf", h ? h : "");
+	}
+	return confpath;
+}
+
+/* parses `KEY=value # comment`; returns pointer past the value */
+static const char *
+parse_line(const char *l, char *key, size_t kcap, char *val, size_t vcap)
+{
+	while (*l == ' ' || *l == '\t') l++;
+	size_t k = 0;
+	while ((*l == '_' || (*l >= 'A' && *l <= 'Z') || (*l >= 'a' && *l <= 'z') || (*l >= '0' && *l <= '9')) && k + 1 < kcap)
+		key[k++] = *l++;
+	key[k] = 0;
+	if (!k || *l != '=') return NULL;
+	l++;
+	size_t v = 0;
+	if (*l == '\'' || *l == '"') {
+		char q = *l++;
+		while (*l && *l != q && v + 1 < vcap) val[v++] = *l++;
+		if (*l == q) l++;
+	} else {
+		while (*l && *l != ' ' && *l != '\t' && *l != '#' && *l != '\n' && v + 1 < vcap) val[v++] = *l++;
+	}
+	val[v] = 0;
+	return l;
+}
+
+void
+conf_load(void)
+{
+	nconf = 0;
+	FILE *f = fopen(conf_path(), "r");
+	if (!f) return;
+	char line[512];
+	while (fgets(line, sizeof line, f) && nconf < (int)(sizeof conf / sizeof *conf)) {
+		ConfEntry e;
+		if (!parse_line(line, e.key, sizeof e.key, e.val, sizeof e.val))
+			continue;
+		int i;
+		for (i = 0; i < nconf && strcmp(conf[i].key, e.key); i++);
+		conf[i] = e;
+		if (i == nconf) nconf++;
+	}
+	fclose(f);
+}
+
+const char *
+conf_get(const char *key, const char *def)
+{
+	for (int i = 0; i < nconf; i++)
+		if (!strcmp(conf[i].key, key))
+			return conf[i].val;
+	return def;
+}
+
+int
+conf_get_int(const char *key, int def)
+{
+	const char *v = conf_get(key, NULL);
+	return v && *v ? atoi(v) : def;
+}
+
+void
+conf_set(const char *key, const char *val)
+{
+	char quoted[600];
+	bool plain = *val != 0;
+	for (const char *c = val; *c; c++)
+		if (!strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,:/%+-@", *c))
+			plain = false;
+	if (plain) snprintf(quoted, sizeof quoted, "%s", val);
+	else {
+		size_t o = 0;
+		quoted[o++] = '\'';
+		for (const char *c = val; *c && o < sizeof quoted - 6; c++) {
+			if (*c == '\'') { memcpy(quoted + o, "'\\''", 4); o += 4; }
+			else quoted[o++] = *c;
+		}
+		quoted[o++] = '\'';
+		quoted[o] = 0;
+	}
+
+	char tmp[600];
+	snprintf(tmp, sizeof tmp, "%s.tmp", conf_path());
+	FILE *in = fopen(conf_path(), "r");
+	FILE *out = fopen(tmp, "w");
+	if (!out) {
+		/* config dir missing: create it */
+		char dir[512];
+		snprintf(dir, sizeof dir, "%s", conf_path());
+		char *s = strrchr(dir, '/');
+		if (s) { *s = 0; char c[600]; snprintf(c, sizeof c, "mkdir -p '%s'", dir); if (system(c)) {} }
+		out = fopen(tmp, "w");
+		if (!out) { if (in) fclose(in); return; }
+	}
+	bool done = false;
+	char line[512];
+	while (in && fgets(line, sizeof line, in)) {
+		char k[48], v[256];
+		const char *rest = parse_line(line, k, sizeof k, v, sizeof v);
+		if (rest && !strcmp(k, key)) {
+			if (!done) {
+				const char *cm = strchr(rest, '#');
+				if (cm) {
+					char pad[64];
+					int n = 24 - (int)(strlen(key) + 1 + strlen(quoted));
+					snprintf(pad, sizeof pad, "%*s", n > 1 ? n : 1, "");
+					fprintf(out, "%s=%s%s%s", key, quoted, pad, cm);
+				} else {
+					fprintf(out, "%s=%s\n", key, quoted);
+				}
+				done = true;
+			}
+			continue;
+		}
+		fputs(line, out);
+	}
+	if (!done)
+		fprintf(out, "%s=%s\n", key, quoted);
+	if (in) fclose(in);
+	fclose(out);
+	rename(tmp, conf_path());
+	conf_load();
+}
+
+/* ------------------------------------------------------------------ */
+/* wayland                                                             */
+
+static void
+buf_release(void *data, struct wl_buffer *b)
+{
+	(void)b;
+	((Buffer *)data)->busy = false;
+}
+static const struct wl_buffer_listener buf_listener = { .release = buf_release };
+
+static Buffer *
+get_buffer(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	size_t size = (size_t)ui->w * ui->h * 4;
+	for (int i = 0; i < 2; i++) {
+		Buffer *b = &p->bufs[i];
+		if (b->busy)
+			continue;
+		if (b->buf && b->size == size)
+			return b;
+		if (b->buf) {
+			wl_buffer_destroy(b->buf);
+			munmap(b->data, b->size);
+			b->buf = NULL;
+		}
+		int fd = memfd_create("vanta-ui", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, size) < 0) { if (fd >= 0) close(fd); return NULL; }
+		b->data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+		if (b->data == MAP_FAILED) { close(fd); return NULL; }
+		struct wl_shm_pool *pool = wl_shm_create_pool(p->shm, fd, size);
+		b->buf = wl_shm_pool_create_buffer(pool, 0, ui->w, ui->h, ui->w * 4, WL_SHM_FORMAT_ARGB8888);
+		wl_buffer_add_listener(b->buf, &buf_listener, b);
+		wl_shm_pool_destroy(pool);
+		close(fd);
+		b->size = size;
+		return b;
+	}
+	return NULL;
+}
+
+static void
+lsurf_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h)
+{
+	Ui *ui = data;
+	zwlr_layer_surface_v1_ack_configure(s, serial);
+	if (w && h) { ui->w = w; ui->h = h; }
+	ui->priv->configured = true;
+	ui->dirty = true;
+}
+static void
+lsurf_closed(void *data, struct zwlr_layer_surface_v1 *s)
+{
+	(void)s;
+	((Ui *)data)->running = false;
+}
+static const struct zwlr_layer_surface_v1_listener lsurf_listener = {
+	.configure = lsurf_configure, .closed = lsurf_closed,
+};
+
+/* keyboard */
+static void
+kb_keymap(void *data, struct wl_keyboard *k, uint32_t fmt, int32_t fd, uint32_t size)
+{
+	(void)k;
+	struct UiPriv *p = ((Ui *)data)->priv;
+	if (fmt != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1) { close(fd); return; }
+	char *m = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+	close(fd);
+	if (m == MAP_FAILED) return;
+	if (p->xstate) xkb_state_unref(p->xstate);
+	if (p->keymap) xkb_keymap_unref(p->keymap);
+	p->keymap = xkb_keymap_new_from_string(p->xkb, m, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+	munmap(m, size);
+	p->xstate = p->keymap ? xkb_state_new(p->keymap) : NULL;
+}
+static void kb_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *f, struct wl_array *a)
+{ (void)d; (void)k; (void)s; (void)f; (void)a; }
+static void kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *f)
+{ (void)k; (void)s; (void)f; ((Ui *)d)->priv->rep_code = 0; }
+
+static void
+handle_key(Ui *ui, uint32_t code)
+{
+	struct UiPriv *p = ui->priv;
+	if (!p->xstate || p->kq_len == (int)(sizeof p->kq / sizeof *p->kq)) return;
+	int slot = (p->kq_head + p->kq_len++) % (int)(sizeof p->kq / sizeof *p->kq);
+	p->kq[slot].sym = xkb_state_key_get_one_sym(p->xstate, code + 8);
+	uint32_t m = 0;
+	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_SHIFT;
+	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_CTRL;
+	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_ALT;
+	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_SUPER;
+	p->kq[slot].mods = m;
+	char t[16];
+	int n = xkb_state_key_get_utf8(p->xstate, code + 8, t, sizeof t);
+	p->kq[slot].text[0] = 0;
+	if (n > 0 && n < 16 && (unsigned char)t[0] >= 0x20 && t[0] != 0x7f)
+		memcpy(p->kq[slot].text, t, (size_t)n + 1);
+	ui->dirty = true;
+}
+
+/* move one queued key into the frame's input */
+static void
+pop_key(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	if (!p->kq_len) return;
+	ui->key = p->kq[p->kq_head].sym;
+	ui->mods = p->kq[p->kq_head].mods;
+	memcpy(ui->text, p->kq[p->kq_head].text, sizeof ui->text);
+	p->kq_head = (p->kq_head + 1) % (int)(sizeof p->kq / sizeof *p->kq);
+	p->kq_len--;
+	if (p->kq_len) ui->dirty = true;
+}
+
+static void
+kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
+{
+	(void)k; (void)serial; (void)time;
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		handle_key(ui, key);
+		if (p->rep_rate > 0 && p->keymap && xkb_keymap_key_repeats(p->keymap, key + 8)) {
+			p->rep_code = key;
+			clock_gettime(CLOCK_MONOTONIC, &p->rep_next);
+			p->rep_next.tv_nsec += (long)p->rep_delay * 1000000L;
+			p->rep_next.tv_sec += p->rep_next.tv_nsec / 1000000000L;
+			p->rep_next.tv_nsec %= 1000000000L;
+		}
+	} else if (p->rep_code == key) {
+		p->rep_code = 0;
+	}
+}
+static void
+kb_mods(void *data, struct wl_keyboard *k, uint32_t s, uint32_t dep, uint32_t lat, uint32_t lock, uint32_t grp)
+{
+	(void)k; (void)s;
+	struct UiPriv *p = ((Ui *)data)->priv;
+	if (p->xstate) xkb_state_update_mask(p->xstate, dep, lat, lock, 0, 0, grp);
+}
+static void
+kb_repeat(void *data, struct wl_keyboard *k, int32_t rate, int32_t delay)
+{
+	(void)k;
+	struct UiPriv *p = ((Ui *)data)->priv;
+	p->rep_rate = rate;
+	p->rep_delay = delay;
+}
+static const struct wl_keyboard_listener kb_listener = {
+	.keymap = kb_keymap, .enter = kb_enter, .leave = kb_leave,
+	.key = kb_key, .modifiers = kb_mods, .repeat_info = kb_repeat,
+};
+
+/* pointer */
+static void
+pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
+{
+	(void)s;
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	ui->mx = wl_fixed_to_int(x);
+	ui->my = wl_fixed_to_int(y);
+	if (p->cursor_theme) {
+		struct wl_cursor *c = wl_cursor_theme_get_cursor(p->cursor_theme, "default");
+		if (!c) c = wl_cursor_theme_get_cursor(p->cursor_theme, "left_ptr");
+		if (c && c->image_count) {
+			struct wl_cursor_image *im = c->images[0];
+			wl_pointer_set_cursor(ptr, serial, p->cursor_surf, im->hotspot_x, im->hotspot_y);
+			wl_surface_attach(p->cursor_surf, wl_cursor_image_get_buffer(im), 0, 0);
+			wl_surface_damage_buffer(p->cursor_surf, 0, 0, im->width, im->height);
+			wl_surface_commit(p->cursor_surf);
+		}
+	}
+	ui->dirty = true;
+}
+static void pt_leave(void *data, struct wl_pointer *p, uint32_t s, struct wl_surface *f)
+{ (void)p; (void)s; (void)f; Ui *ui = data; ui->mx = ui->my = -1; ui->dirty = true; }
+static void
+pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
+{
+	(void)p; (void)t;
+	Ui *ui = data;
+	ui->mx = wl_fixed_to_int(x);
+	ui->my = wl_fixed_to_int(y);
+	ui->dirty = true;
+}
+static void
+pt_button(void *data, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st)
+{
+	(void)p; (void)s; (void)t;
+	Ui *ui = data;
+	bool down = st == WL_POINTER_BUTTON_STATE_PRESSED;
+	if (b == BTN_LEFT) {
+		if (!down && ui->mdown) ui->clicked = true;
+		ui->mdown = down;
+	} else if (b == BTN_RIGHT && !down) {
+		ui->rclicked = true;
+	}
+	ui->dirty = true;
+}
+static void
+pt_axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t v)
+{
+	(void)p; (void)t;
+	Ui *ui = data;
+	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+	ui->scroll += wl_fixed_to_double(v) > 0 ? 1 : -1;
+	ui->dirty = true;
+}
+static void pt_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
+static void pt_src(void *d, struct wl_pointer *p, uint32_t s) { (void)d; (void)p; (void)s; }
+static void pt_stop(void *d, struct wl_pointer *p, uint32_t t, uint32_t a) { (void)d; (void)p; (void)t; (void)a; }
+static void pt_disc(void *d, struct wl_pointer *p, uint32_t a, int32_t v) { (void)d; (void)p; (void)a; (void)v; }
+static const struct wl_pointer_listener pt_listener = {
+	.enter = pt_enter, .leave = pt_leave, .motion = pt_motion, .button = pt_button,
+	.axis = pt_axis, .frame = pt_frame, .axis_source = pt_src, .axis_stop = pt_stop,
+	.axis_discrete = pt_disc,
+};
+
+static void
+seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
+{
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !p->kbd) {
+		p->kbd = wl_seat_get_keyboard(seat);
+		wl_keyboard_add_listener(p->kbd, &kb_listener, ui);
+	}
+	if ((caps & WL_SEAT_CAPABILITY_POINTER) && !p->ptr) {
+		p->ptr = wl_seat_get_pointer(seat);
+		wl_pointer_add_listener(p->ptr, &pt_listener, ui);
+	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && p->ptr) {
+		wl_pointer_release(p->ptr);	/* mouse unplugged: re-bind when it comes back */
+		p->ptr = NULL;
+	}
+	if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && p->kbd) {
+		wl_keyboard_release(p->kbd);
+		p->kbd = NULL;
+		p->rep_code = 0;
+	}
+}
+static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
+static const struct wl_seat_listener seat_listener = { .capabilities = seat_caps, .name = seat_name };
+
+static void
+reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
+{
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	if (!strcmp(iface, wl_compositor_interface.name))
+		p->comp = wl_registry_bind(r, name, &wl_compositor_interface, 4);
+	else if (!strcmp(iface, wl_shm_interface.name))
+		p->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
+	else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name))
+		p->layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, MIN(ver, 4));
+	else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
+		p->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(ver, 5));
+		wl_seat_add_listener(p->seat, &seat_listener, ui);
+	}
+}
+static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
+static const struct wl_registry_listener reg_listener = { .global = reg_global, .global_remove = reg_remove };
+
+static struct fcft_font *
+load_font(const char *spec)
+{
+	char *copy = strdup(spec), *save = NULL;
+	const char *names[6];
+	size_t n = 0;
+	for (char *t = strtok_r(copy, ",", &save); t && n < 6; t = strtok_r(NULL, ",", &save)) {
+		while (*t == ' ') t++;
+		if (*t) names[n++] = t;
+	}
+	struct fcft_font *f = n ? fcft_from_name(n, names, "dpi=96") : NULL;
+	free(copy);
+	return f;
+}
+
+int
+ui_init(Ui *ui, const char *name, int w, int h)
+{
+	memset(ui, 0, sizeof *ui);
+	struct UiPriv *p = calloc(1, sizeof *p);
+	ui->priv = p;
+	ui->w = w;
+	ui->h = h;
+	ui->mx = ui->my = -1;
+
+	conf_load();
+	ui->th.bg = (ui_hex(conf_get("BAR_BG", NULL), 0x13111cff) & ~0xffu) | 0xf4;
+	ui->th.fg = ui_hex(conf_get("BAR_FG", NULL), 0xe6e1f5ff);
+	ui->th.dim = ui_hex(conf_get("BAR_DIM", NULL), 0x8f89a8ff);
+	ui->th.accent = ui_hex(conf_get("BAR_ACCENT", NULL), 0xb4a2f0ff);
+	ui->th.accent_fg = ui_hex(conf_get("BAR_ACCENT_FG", NULL), 0x17131fff);
+	ui->th.warn = ui_hex(conf_get("BAR_WARN", NULL), 0xf0a2b4ff);
+	ui->th.panel = 0xffffff08;
+	ui->th.card = 0xffffff10;
+	ui->th.line = 0xffffff1c;
+
+	p->dpy = wl_display_connect(NULL);
+	if (!p->dpy) { fprintf(stderr, "%s: no wayland display\n", name); return -1; }
+	p->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+	p->reg = wl_display_get_registry(p->dpy);
+	wl_registry_add_listener(p->reg, &reg_listener, ui);
+	wl_display_roundtrip(p->dpy);
+	if (!p->comp || !p->shm || !p->layer_shell) {
+		fprintf(stderr, "%s: compositor lacks wlr-layer-shell\n", name);
+		return -1;
+	}
+	wl_display_roundtrip(p->dpy);
+
+	fcft_init(FCFT_LOG_COLORIZE_NEVER, false, FCFT_LOG_CLASS_ERROR);
+	const char *fam = conf_get("UI_FONT", "sans");
+	char spec[256];
+	snprintf(spec, sizeof spec, "%s:size=11,Symbols Nerd Font:size=11", fam);
+	ui->font = load_font(spec);
+	snprintf(spec, sizeof spec, "%s:size=17:weight=bold,Symbols Nerd Font:size=17", fam);
+	ui->font_big = load_font(spec);
+	snprintf(spec, sizeof spec, "%s:size=9,Symbols Nerd Font:size=9", fam);
+	ui->font_small = load_font(spec);
+	ui->font_icon = load_font("Symbols Nerd Font:size=14");
+	if (!ui->font_icon) ui->font_icon = ui->font;
+	if (!ui->font || !ui->font_big || !ui->font_small) { fprintf(stderr, "%s: cannot load fonts\n", name); return -1; }
+
+	const char *ct = getenv("XCURSOR_THEME");
+	const char *cs = getenv("XCURSOR_SIZE");
+	p->cursor_theme = wl_cursor_theme_load(ct, cs ? atoi(cs) : 24, p->shm);
+	p->cursor_surf = wl_compositor_create_surface(p->comp);
+
+	p->surf = wl_compositor_create_surface(p->comp);
+	p->lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->surf, NULL,
+							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
+	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
+	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, 1);
+	wl_surface_commit(p->surf);
+	ui->running = true;
+	return 0;
+}
+
+static void
+render(Ui *ui, UiFrameFn frame, void *data)
+{
+	struct UiPriv *p = ui->priv;
+	Buffer *b = get_buffer(ui);
+	if (!b) return;
+	memset(b->data, 0, b->size);
+	p->data = b->data;
+	ui->img = pixman_image_create_bits(PIXMAN_a8r8g8b8, ui->w, ui->h, b->data, ui->w * 4);
+	p->has_clip = false;
+	ui->dirty = false;
+	ui->next_id = 0;
+	pop_key(ui);
+	ui_rect(ui, R(0, 0, ui->w, ui->h), 16, ui->th.bg);
+	ui_border(ui, R(0, 0, ui->w, ui->h), 16, 0xffffff14);
+	frame(ui, data);
+	pixman_image_unref(ui->img);
+	ui->img = NULL;
+	wl_surface_attach(p->surf, b->buf, 0, 0);
+	wl_surface_damage_buffer(p->surf, 0, 0, ui->w, ui->h);
+	wl_surface_commit(p->surf);
+	b->busy = true;
+	/* input of this frame is consumed */
+	ui->clicked = ui->rclicked = false;
+	ui->scroll = 0;
+	ui->key = 0;
+	ui->text[0] = 0;
+}
+
+static long
+ms_until(struct timespec *t)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	long ms = (t->tv_sec - now.tv_sec) * 1000 + (t->tv_nsec - now.tv_nsec) / 1000000;
+	return ms < 0 ? 0 : ms;
+}
+
+void
+ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data)
+{
+	struct UiPriv *p = ui->priv;
+	int idle_to = idle ? 0 : -1;
+	while (ui->running) {
+		if (p->configured && ui->dirty)
+			render(ui, frame, data);
+		if (!ui->running) break;
+
+		while (wl_display_prepare_read(p->dpy) != 0)
+			wl_display_dispatch_pending(p->dpy);
+		wl_display_flush(p->dpy);
+
+		int timeout = -1;
+		timeout = idle_to;
+		if (p->rep_code) {
+			long ms = ms_until(&p->rep_next);
+			timeout = timeout < 0 ? (int)ms : MIN(timeout, (int)ms);
+		}
+		struct pollfd pfd = { .fd = wl_display_get_fd(p->dpy), .events = POLLIN };
+		int r = poll(&pfd, 1, timeout);
+		if (r > 0 && (pfd.revents & POLLIN)) wl_display_read_events(p->dpy);
+		else wl_display_cancel_read(p->dpy);
+		if (r > 0 && (pfd.revents & (POLLERR | POLLHUP))) break;
+		wl_display_dispatch_pending(p->dpy);
+
+		if (p->rep_code && ms_until(&p->rep_next) == 0) {
+			handle_key(ui, p->rep_code);
+			int iv = p->rep_rate > 0 ? 1000 / p->rep_rate : 40;
+			p->rep_next.tv_nsec += (long)iv * 1000000L;
+			p->rep_next.tv_sec += p->rep_next.tv_nsec / 1000000000L;
+			p->rep_next.tv_nsec %= 1000000000L;
+		}
+		if (idle)
+			idle_to = idle(ui, data);
+	}
+}
+
+void ui_quit(Ui *ui) { ui->running = false; }
+
+void
+ui_finish(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	if (p->lsurf) zwlr_layer_surface_v1_destroy(p->lsurf);
+	if (p->surf) wl_surface_destroy(p->surf);
+	wl_display_flush(p->dpy);
+	wl_display_disconnect(p->dpy);
+}
+
+/* Same hotkey toggles: if another instance runs, close it and return true. */
+bool
+ui_toggle_instance(const char *name)
+{
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	char path[512], comm[64] = "", procp[64];
+	snprintf(path, sizeof path, "%s/%s.pid", rt && *rt ? rt : "/tmp", name);
+	FILE *f = fopen(path, "r");
+	if (f) {
+		int pid = 0;
+		if (fscanf(f, "%d", &pid) == 1 && pid > 0 && pid != getpid()) {
+			snprintf(procp, sizeof procp, "/proc/%d/comm", pid);
+			FILE *c = fopen(procp, "r");
+			if (c) {
+				if (fgets(comm, sizeof comm, c)) comm[strcspn(comm, "\n")] = 0;
+				fclose(c);
+			}
+			if (!strncmp(comm, name, 15) && kill(pid, SIGTERM) == 0) {
+				fclose(f);
+				return true;
+			}
+		}
+		fclose(f);
+	}
+	f = fopen(path, "w");
+	if (f) { fprintf(f, "%d\n", getpid()); fclose(f); }
+	return false;
+}

@@ -1,0 +1,8 @@
+bar/dwlb/dwlb
+bar/dwlb/*.o
+bar/dwlb/config.h
+bar/dwlb/*-protocol.[ch]
+ui/vanta-wall
+ui/vanta-settings
+ui/*.o
+ui/*-protocol.[ch]

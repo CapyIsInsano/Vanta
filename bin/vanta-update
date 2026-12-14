@@ -1,0 +1,33 @@
+#!/bin/sh
+# vanta-update: actualiza Vanta desde github.com/CapyIsInsano/Vanta
+#   vanta-update         git pull + ./install.sh
+#   vanta-update check   dice si hay cambios nuevos (no toca nada)
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+VANTA_DIR=$HOME/.local/share/vanta
+VANTA_REPO=https://github.com/CapyIsInsano/Vanta.git
+[ -r "$CONF" ] && . "$CONF"
+case $VANTA_DIR in "~"/*) VANTA_DIR=$HOME/${VANTA_DIR#"~/"} ;; esac
+
+if [ ! -d "$VANTA_DIR/.git" ]; then
+	[ "$1" = check ] && { echo "Sin clonar todavía en $VANTA_DIR"; exit 0; }
+	echo ":: Clonando $VANTA_REPO en $VANTA_DIR"
+	git clone --depth 1 "$VANTA_REPO" "$VANTA_DIR" || exit 1
+	cd "$VANTA_DIR" && exec ./install.sh
+fi
+
+cd "$VANTA_DIR" || exit 1
+git fetch --quiet origin || { echo "No pude conectar con GitHub"; exit 1; }
+behind=$(git rev-list --count HEAD..@{u} 2>/dev/null || echo 0)
+if [ "$1" = check ]; then
+	if [ "$behind" -gt 0 ]; then echo "Hay $behind cambio(s) nuevo(s)"; else echo "Vanta está al día ($(git rev-parse --short HEAD))"; fi
+	exit 0
+fi
+if [ "$behind" -eq 0 ]; then
+	echo ":: Vanta ya está al día ($(git rev-parse --short HEAD))"
+	exit 0
+fi
+echo ":: Cambios nuevos:"
+git log --oneline HEAD..@{u}
+git pull --ff-only || { echo "No pude actualizar (¿cambios locales en $VANTA_DIR?)"; exit 1; }
+./install.sh
+echo ":: Listo. La barra y los atajos nuevos se notan al volver a entrar a la sesión."

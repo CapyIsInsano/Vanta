@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Ajustes de Vanta
+Comment=Configuración del escritorio
+Icon=preferences-system
+Exec=vanta-settings
+OnlyShowIn=dwl;
+Categories=Settings;

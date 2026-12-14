@@ -1,0 +1,10 @@
+#!/bin/sh
+# vanta-idle: bloqueo automático con swayidle + swaylock (Ajustes > Complementos)
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+LOCK_MINUTES=10
+[ -r "$CONF" ] && . "$CONF"
+pkill -x -u "$(id -u)" swayidle
+t=$((LOCK_MINUTES * 60))
+exec swayidle -w \
+	timeout "$t" 'swaylock -f -c 13111c' \
+	before-sleep 'swaylock -f -c 13111c'

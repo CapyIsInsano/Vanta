@@ -1,0 +1,44 @@
+#!/bin/sh
+# vanta-wallpaper: pone y recuerda el fondo (swaybg).
+# Uso: vanta-wallpaper set RUTA [fill|fit|center]
+#      vanta-wallpaper restore      (en autostart.sh)
+#      vanta-wallpaper random
+#      vanta-wallpaper pick         (abre el selector, Mod+W)
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+WALL_DIR="$HOME/Pictures/Wallpapers" WALLPAPER= WALL_MODE=fill
+[ -r "$CONF" ] && . "$CONF"
+
+setconf() { # KEY VALUE
+	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		tmp=$CONF.tmp
+		awk -v k="$1" -v v="'$v'" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
+	else
+		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
+	fi
+}
+
+show() { # RUTA MODO
+	[ -r "$1" ] || { echo "vanta-wallpaper: no existe $1" >&2; exit 1; }
+	old=$(pgrep -x -u "$(id -u)" swaybg)
+	swaybg -i "$1" -m "${2:-fill}" >/dev/null 2>&1 &
+	# mata el viejo después, así no se ve un parpadeo negro
+	[ -n "$old" ] && { sleep 0.4; kill $old 2>/dev/null; }
+}
+
+case $1 in
+	set)
+		[ -n "$2" ] || exit 1
+		mode=${3:-$WALL_MODE}
+		show "$2" "$mode"
+		setconf WALLPAPER "$2"; setconf WALL_MODE "$mode" ;;
+	restore)
+		[ -n "$WALLPAPER" ] && [ -r "$WALLPAPER" ] && show "$WALLPAPER" "$WALL_MODE" ;;
+	random)
+		f=$(find "$WALL_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) |
+			awk 'BEGIN { srand() } { l[NR] = $0 } END { if (NR) print l[int(rand() * NR) + 1] }')
+		[ -n "$f" ] && exec "$0" set "$f" ;;
+	pick|'')
+		exec vanta-wall ;;   # la misma tecla lo cierra
+	*) echo "uso: vanta-wallpaper set RUTA [modo] | restore | random | pick" >&2; exit 1 ;;
+esac
