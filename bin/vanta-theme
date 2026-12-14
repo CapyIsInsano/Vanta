@@ -1,0 +1,137 @@
+#!/bin/sh
+# vanta-theme: un solo lugar para los colores de Vanta.
+# Pinta en vivo la barra (dwlb -color), mako y el lanzador (lee el conf al abrir).
+# Los bordes de ventana se compilan en dwl: piden "Aplicar" en Ajustes > Atajos.
+#
+# Uso: vanta-theme list
+#      vanta-theme set NOMBRE        (preset)
+#      vanta-theme custom FONDO TEXTO TENUE ACENTO [TEXTO_ACENTO] [AVISO]
+#      vanta-theme apply             (reaplica lo que diga vanta.conf)
+#      vanta-theme mako              (solo regenera ~/.config/vanta/mako.conf)
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
+CONF=$CONF_DIR/vanta.conf
+BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_ACCENT_FG=17131f
+BAR_WARN=f0a2b4 BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_BOTTOM=0
+[ -r "$CONF" ] && . "$CONF"
+
+# nombre  fondo(+alfa)  texto  tenue  acento  texto-sobre-acento  aviso
+PRESETS='violeta   13111ce6 e6e1f5 8f89a8 b4a2f0 17131f f0a2b4
+noche     0f1420e6 dfe6f5 7f8aa6 8ab4f8 0f1420 f28b82
+catppuccin 1e1e2ee6 cdd6f4 9399b2 cba6f7 1e1e2e f38ba8
+nord      2e3440e6 eceff4 8890a0 88c0d0 2e3440 bf616a
+gruvbox   1d2021e6 ebdbb2 928374 d79921 1d2021 fb4934
+rosa      191724e6 e0def4 908caa ebbcba 191724 eb6f92
+bosque    141a16e6 e3eadf 87978a 8fc89a 101612 e8a07a
+claro     f4f2f8ee 26222f 7a7590 7c5cd6 ffffff d6456b'
+
+setconf() { # KEY VALUE
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+	else
+		mkdir -p "$CONF_DIR" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+	fi
+}
+
+hex() { # valida RRGGBB o RRGGBBAA (acepta #)
+	h=${1#\#}
+	case $h in
+		*[!0-9a-fA-F]*) return 1 ;;
+	esac
+	[ ${#h} -eq 6 ] || [ ${#h} -eq 8 ] || return 1
+	printf '%s' "$h"
+}
+
+rgb() { printf '%s' "$1" | cut -c1-6; }
+
+mako_conf() {
+	bg=$(hex "$BAR_BG") || bg=13111ce6
+	[ ${#bg} -eq 6 ] && bg=${bg}f0
+	top=$(( ${BAR_MARGIN_TOP:-8} + 44 ))
+	anchor=top-right
+	[ "$BAR_BOTTOM" = 1 ] && anchor=bottom-right
+	mkdir -p "$CONF_DIR"
+	cat > "$CONF_DIR/mako.conf" <<EOF
+# generado por vanta-theme: los cambios se pierden al cambiar de tema
+font=$UI_FONT 11
+background-color=#$bg
+text-color=#$(rgb "$BAR_FG")
+border-color=#$(rgb "$BAR_ACCENT")
+progress-color=over #$(rgb "$BAR_ACCENT")55
+border-size=2
+border-radius=12
+padding=12,14
+margin=8
+outer-margin=$top,2,$top,0
+width=360
+height=160
+anchor=$anchor
+max-visible=4
+default-timeout=6000
+max-icon-size=40
+
+[urgency=low]
+border-color=#$(rgb "$BAR_DIM")
+
+[urgency=critical]
+border-color=#$(rgb "$BAR_WARN")
+default-timeout=0
+
+[mode=do-not-disturb]
+invisible=1
+EOF
+}
+
+apply() {
+	# barra en vivo (si no está corriendo, vanta-bar ya lee el conf al arrancar)
+	if command -v dwlb >/dev/null 2>&1; then
+		line=$(rgb "$BAR_DIM")66
+		for pair in "bar-bg $BAR_BG" "fg $BAR_FG" "status-fg $BAR_FG" "center-fg $BAR_FG" \
+			"occupied-fg $BAR_FG" "inactive-fg $BAR_DIM" "line $line" \
+			"active-bg $BAR_ACCENT" "active-fg $BAR_ACCENT_FG" \
+			"urgent-bg $BAR_WARN" "urgent-fg $BAR_ACCENT_FG"; do
+			set -- $pair
+			dwlb -color all "$1" "$2" >/dev/null 2>&1
+		done
+	fi
+	mako_conf
+	if pgrep -x -u "$(id -u)" mako >/dev/null 2>&1; then
+		makoctl reload 2>/dev/null || { pkill -x -u "$(id -u)" mako; vanta-notify daemon; }
+	fi
+	vanta-status -r 2>/dev/null
+}
+
+case $1 in
+	list)
+		[ "$2" = -v ] && { printf "%s\n" "$PRESETS"; exit 0; }
+		printf '%s\n' "$PRESETS" | while read -r n _; do echo "$n"; done ;;
+	set)
+		row=$(printf '%s\n' "$PRESETS" | awk -v n="$2" '$1 == n')
+		[ -n "$row" ] || { echo "vanta-theme: no conozco el tema '$2' (prueba: vanta-theme list)" >&2; exit 1; }
+		set -- $row
+		BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7
+		for k in BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN; do
+			eval "setconf $k \$$k"
+		done
+		setconf THEME "$1"
+		apply ;;
+	custom)
+		shift
+		[ $# -ge 4 ] || { echo "uso: vanta-theme custom FONDO TEXTO TENUE ACENTO [TEXTO_ACENTO] [AVISO]" >&2; exit 1; }
+		n=0
+		for k in BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN; do
+			n=$((n + 1))
+			[ $# -ge 1 ] || break
+			v=$(hex "$1") || { echo "vanta-theme: '$1' no es un color RRGGBB" >&2; exit 1; }
+			eval "$k=\$v"; setconf "$k" "$v"
+			shift
+		done
+		setconf THEME custom
+		apply ;;
+	apply|'')
+		apply ;;
+	mako)
+		mako_conf ;;
+	*)
+		sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac

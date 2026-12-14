@@ -18,6 +18,7 @@
 
 #include "ui.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
+#include "viewporter-protocol.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
@@ -61,6 +62,17 @@ struct UiPriv {
 	uint32_t *data;		/* current frame pixels */
 	struct { uint32_t sym, mods; char text[16]; } kq[32];	/* keys typed faster than frames */
 	int kq_head, kq_len;
+
+	struct { struct wl_output *o; char name[64]; } outs[8];
+	int nouts;
+	struct wp_viewporter *viewporter;
+	/* invisible full-screen surface under a popup: a click on it closes the popup */
+	struct wl_surface *catch_surf;
+	struct zwlr_layer_surface_v1 *catch_lsurf;
+	struct wp_viewport *catch_vp;
+	Buffer catch_buf;
+	int catch_w, catch_h;
+	struct wl_surface *ptr_surf;
 };
 
 /* ------------------------------------------------------------------ */
@@ -373,6 +385,31 @@ ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
 	if (f)
 		ui_rect(ui, R(in.x + tw + 1, r.y + 8, 2, r.h - 16), 1, ui->th.accent);
 	return changed;
+}
+
+bool
+ui_slider(Ui *ui, Rect r, int *v, int min, int max)
+{
+	int old = *v;
+	Rect hit = R(r.x - 8, r.y - 6, r.w + 16, r.h + 12);
+	if (ui_hover(ui, hit)) {
+		if (ui->mdown || ui->clicked) {
+			int nv = min + (int)((long)(ui->mx - r.x) * (max - min) / (r.w ? r.w : 1));
+			*v = nv < min ? min : nv > max ? max : nv;
+		}
+		if (ui->scroll) {
+			int st = (max - min) / 20 ? (max - min) / 20 : 1;
+			*v -= ui->scroll * st;
+			if (*v < min) *v = min;
+			if (*v > max) *v = max;
+		}
+	}
+	int cyy = r.y + r.h / 2;
+	ui_rect(ui, R(r.x, cyy - 3, r.w, 6), 3, ui->th.line);
+	int fx = r.x + (int)((long)(*v - min) * r.w / (max - min ? max - min : 1));
+	ui_rect(ui, R(r.x, cyy - 3, fx - r.x, 6), 3, ui->th.accent);
+	ui_rect(ui, R(fx - 8, cyy - 8, 16, 16), 8, ui->th.fg);
+	return *v != old;
 }
 
 bool
@@ -769,11 +806,11 @@ static const struct wl_keyboard_listener kb_listener = {
 static void
 pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
 {
-	(void)s;
 	Ui *ui = data;
 	struct UiPriv *p = ui->priv;
-	ui->mx = wl_fixed_to_int(x);
-	ui->my = wl_fixed_to_int(y);
+	p->ptr_surf = s;
+	ui->mx = s == p->surf ? wl_fixed_to_int(x) : -1;
+	ui->my = s == p->surf ? wl_fixed_to_int(y) : -1;
 	if (p->cursor_theme) {
 		struct wl_cursor *c = wl_cursor_theme_get_cursor(p->cursor_theme, "default");
 		if (!c) c = wl_cursor_theme_get_cursor(p->cursor_theme, "left_ptr");
@@ -794,6 +831,8 @@ pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t
 {
 	(void)p; (void)t;
 	Ui *ui = data;
+	if (ui->priv->ptr_surf && ui->priv->ptr_surf != ui->priv->surf)
+		return;
 	ui->mx = wl_fixed_to_int(x);
 	ui->my = wl_fixed_to_int(y);
 	ui->dirty = true;
@@ -804,6 +843,10 @@ pt_button(void *data, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, 
 	(void)p; (void)s; (void)t;
 	Ui *ui = data;
 	bool down = st == WL_POINTER_BUTTON_STATE_PRESSED;
+	if (ui->priv->catch_surf && ui->priv->ptr_surf == ui->priv->catch_surf) {
+		if (down) ui->running = false;	/* clicked outside the popup */
+		return;
+	}
 	if (b == BTN_LEFT) {
 		if (!down && ui->mdown) ui->clicked = true;
 		ui->mdown = down;
@@ -856,6 +899,26 @@ seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
 static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (void)s; (void)n; }
 static const struct wl_seat_listener seat_listener = { .capabilities = seat_caps, .name = seat_name };
 
+static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph,
+			 int32_t sp, const char *mk, const char *md, int32_t t)
+{ (void)d; (void)o; (void)x; (void)y; (void)pw; (void)ph; (void)sp; (void)mk; (void)md; (void)t; }
+static void out_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
+{ (void)d; (void)o; (void)f; (void)w; (void)h; (void)r; }
+static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
+static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; (void)f; }
+static void
+out_name(void *d, struct wl_output *o, const char *name)
+{
+	(void)o;
+	char *dst = (char *)d + sizeof(struct wl_output *);
+	snprintf(dst, 64, "%s", name);
+}
+static void out_desc(void *d, struct wl_output *o, const char *s) { (void)d; (void)o; (void)s; }
+static const struct wl_output_listener out_listener = {
+	.geometry = out_geometry, .mode = out_mode, .done = out_done, .scale = out_scale,
+	.name = out_name, .description = out_desc,
+};
+
 static void
 reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
 {
@@ -867,6 +930,12 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 		p->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name))
 		p->layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, MIN(ver, 4));
+	else if (!strcmp(iface, wl_output_interface.name) && p->nouts < 8 && ver >= 4) {
+		p->outs[p->nouts].o = wl_registry_bind(r, name, &wl_output_interface, 4);
+		wl_output_add_listener(p->outs[p->nouts].o, &out_listener, &p->outs[p->nouts]);
+		p->nouts++;
+	} else if (!strcmp(iface, wp_viewporter_interface.name))
+		p->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
 	else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
 		p->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(ver, 5));
 		wl_seat_add_listener(p->seat, &seat_listener, ui);
@@ -890,8 +959,16 @@ load_font(const char *spec)
 	return f;
 }
 
+static const struct zwlr_layer_surface_v1_listener catch_listener;
+
 int
 ui_init(Ui *ui, const char *name, int w, int h)
+{
+	return ui_init_at(ui, name, w, h, NULL);
+}
+
+int
+ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 {
 	memset(ui, 0, sizeof *ui);
 	struct UiPriv *p = calloc(1, sizeof *p);
@@ -901,15 +978,7 @@ ui_init(Ui *ui, const char *name, int w, int h)
 	ui->mx = ui->my = -1;
 
 	conf_load();
-	ui->th.bg = (ui_hex(conf_get("BAR_BG", NULL), 0x13111cff) & ~0xffu) | 0xf4;
-	ui->th.fg = ui_hex(conf_get("BAR_FG", NULL), 0xe6e1f5ff);
-	ui->th.dim = ui_hex(conf_get("BAR_DIM", NULL), 0x8f89a8ff);
-	ui->th.accent = ui_hex(conf_get("BAR_ACCENT", NULL), 0xb4a2f0ff);
-	ui->th.accent_fg = ui_hex(conf_get("BAR_ACCENT_FG", NULL), 0x17131fff);
-	ui->th.warn = ui_hex(conf_get("BAR_WARN", NULL), 0xf0a2b4ff);
-	ui->th.panel = 0xffffff08;
-	ui->th.card = 0xffffff10;
-	ui->th.line = 0xffffff1c;
+	ui_theme_reload(ui);
 
 	p->dpy = wl_display_connect(NULL);
 	if (!p->dpy) { fprintf(stderr, "%s: no wayland display\n", name); return -1; }
@@ -941,15 +1010,136 @@ ui_init(Ui *ui, const char *name, int w, int h)
 	p->cursor_theme = wl_cursor_theme_load(ct, cs ? atoi(cs) : 24, p->shm);
 	p->cursor_surf = wl_compositor_create_surface(p->comp);
 
+	struct wl_output *out = NULL;
+	if (at && at->output)
+		for (int i = 0; i < p->nouts; i++)
+			if (!strcmp(p->outs[i].name, at->output))
+				out = p->outs[i].o;
+
+	if (at && at->close_outside && p->viewporter) {
+		p->catch_surf = wl_compositor_create_surface(p->comp);
+		p->catch_vp = wp_viewporter_get_viewport(p->viewporter, p->catch_surf);
+		p->catch_lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->catch_surf, out,
+								       ZWLR_LAYER_SHELL_V1_LAYER_TOP, "vanta-catch");
+		zwlr_layer_surface_v1_add_listener(p->catch_lsurf, &catch_listener, ui);
+		zwlr_layer_surface_v1_set_anchor(p->catch_lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+		zwlr_layer_surface_v1_set_exclusive_zone(p->catch_lsurf, -1);
+		wl_surface_commit(p->catch_surf);
+		for (int i = 0; i < 20 && !p->catch_w; i++)
+			wl_display_roundtrip(p->dpy);
+	}
+
 	p->surf = wl_compositor_create_surface(p->comp);
-	p->lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->surf, NULL,
+	p->lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->surf, out,
 							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
 	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
 	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
 	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, 1);
+	if (at && at->x >= 0) {
+		/* centered under the clicked icon, kept inside the output */
+		int m = at->margin, x = at->x - w / 2;
+		if (p->catch_w && x + w > p->catch_w - m) x = p->catch_w - m - w;
+		if (x < m) x = m;
+		zwlr_layer_surface_v1_set_anchor(p->lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			(at->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
+		if (at->bottom)
+			zwlr_layer_surface_v1_set_margin(p->lsurf, 0, 0, at->y + 6, x);
+		else
+			zwlr_layer_surface_v1_set_margin(p->lsurf, at->y + 6, 0, 0, x);
+	}
 	wl_surface_commit(p->surf);
 	ui->running = true;
 	return 0;
+}
+
+static void
+catch_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h)
+{
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	zwlr_layer_surface_v1_ack_configure(s, serial);
+	p->catch_w = w;
+	p->catch_h = h;
+	if (!p->catch_buf.buf) {
+		/* 1x1 transparent pixel stretched over the whole output */
+		int fd = memfd_create("vanta-catch", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, 4) < 0) { if (fd >= 0) close(fd); return; }
+		struct wl_shm_pool *pool = wl_shm_create_pool(p->shm, fd, 4);
+		p->catch_buf.buf = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
+		wl_shm_pool_destroy(pool);
+		close(fd);
+	}
+	wl_surface_attach(p->catch_surf, p->catch_buf.buf, 0, 0);
+	wp_viewport_set_destination(p->catch_vp, w, h);
+	wl_surface_commit(p->catch_surf);
+}
+static void
+catch_closed(void *data, struct zwlr_layer_surface_v1 *s)
+{
+	(void)s;
+	((Ui *)data)->running = false;
+}
+static const struct zwlr_layer_surface_v1_listener catch_listener = {
+	.configure = catch_configure, .closed = catch_closed,
+};
+
+void
+ui_theme_reload(Ui *ui)
+{
+	ui->th.bg = (ui_hex(conf_get("BAR_BG", NULL), 0x13111cff) & ~0xffu) | 0xf4;
+	ui->th.fg = ui_hex(conf_get("BAR_FG", NULL), 0xe6e1f5ff);
+	ui->th.dim = ui_hex(conf_get("BAR_DIM", NULL), 0x8f89a8ff);
+	ui->th.accent = ui_hex(conf_get("BAR_ACCENT", NULL), 0xb4a2f0ff);
+	ui->th.accent_fg = ui_hex(conf_get("BAR_ACCENT_FG", NULL), 0x17131fff);
+	ui->th.warn = ui_hex(conf_get("BAR_WARN", NULL), 0xf0a2b4ff);
+	/* surfaces derive from the text color, so light themes work too */
+	ui->th.panel = (ui->th.fg & ~0xffu) | 0x08;
+	ui->th.card = (ui->th.fg & ~0xffu) | 0x12;
+	ui->th.line = (ui->th.fg & ~0xffu) | 0x22;
+	ui->dirty = true;
+}
+
+/* Xcursor file -> image of the size closest to `want` (premultiplied ARGB,
+ * same as pixman a8r8g8b8). Only reads the table of contents and one chunk. */
+pixman_image_t *
+ui_load_xcursor(const char *path, int want)
+{
+	FILE *f = fopen(path, "rb");
+	if (!f) return NULL;
+	uint32_t hd[4], best_pos = 0, best_d = ~0u;
+	pixman_image_t *img = NULL;
+	if (fread(hd, 4, 4, f) != 4 || memcmp(hd, "Xcur", 4) || hd[3] > 4096) goto out;
+	if (fseek(f, hd[1], SEEK_SET)) goto out;
+	for (uint32_t i = 0; i < hd[3]; i++) {
+		uint32_t toc[3];
+		if (fread(toc, 4, 3, f) != 3) goto out;
+		if (toc[0] != 0xfffd0002) continue;
+		uint32_t d = toc[1] > (uint32_t)want ? toc[1] - want : want - toc[1];
+		if (d < best_d) { best_d = d; best_pos = toc[2]; }
+	}
+	if (!best_pos || fseek(f, best_pos, SEEK_SET)) goto out;
+	uint32_t ch[9];	/* header, type, size, version, w, h, xhot, yhot, delay */
+	if (fread(ch, 4, 9, f) != 9 || ch[1] != 0xfffd0002 || !ch[4] || !ch[5] || ch[4] > 512 || ch[5] > 512) goto out;
+	img = pixman_image_create_bits(PIXMAN_a8r8g8b8, ch[4], ch[5], NULL, ch[4] * 4);
+	if (!img) goto out;
+	if (fread(pixman_image_get_data(img), 4, (size_t)ch[4] * ch[5], f) != (size_t)ch[4] * ch[5]) {
+		pixman_image_unref(img);
+		img = NULL;
+	}
+out:
+	fclose(f);
+	return img;
+}
+
+void
+ui_resize(Ui *ui, int w, int h)
+{
+	struct UiPriv *p = ui->priv;
+	if (!p->lsurf || (w == ui->w && h == ui->h)) return;
+	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
+	wl_surface_commit(p->surf);	/* the configure that follows sets ui->w/h and redraws */
 }
 
 static void

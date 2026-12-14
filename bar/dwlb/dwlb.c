@@ -119,6 +119,8 @@
 	"	-target-socket [SOCKET-NAME]	set the socket to send command to. Sockets can be found in `$XDG_RUNTIME_DIR/dwlb/`\n"\
 	"	-status	[OUTPUT] [TEXT]		set status text\n"	\
 	"	-center	[OUTPUT] [TEXT]		set the big centered text (clock, distro...)\n"	\
+	"	-color	[OUTPUT] [NAME] [HEX]	change a color live (bar-bg, fg, status-fg, center-fg, occupied-fg,\n"	\
+	"					inactive-fg, line, active-bg, active-fg, urgent-bg, urgent-fg)\n"	\
 	"	-status-stdin	[OUTPUT]		set status text from stdin\n"	\
 	"	-title	[OUTPUT] [TEXT]		set title text, if -custom-title is enabled\n"	\
 	"	-show [OUTPUT]			show bar\n"		\
@@ -703,11 +705,28 @@ static const struct zxdg_output_v1_listener output_listener = {
 	.description = output_description
 };
 
+/* Vanta: where the click happened, so popups can open right under the icon */
+static int click_x = -1;
+static const char *click_output;
+static Bar *click_bar;
+
 static void
 shell_command(char *command)
 {
 	if (fork() == 0) {
 		setsid();
+		if (click_bar) {
+			char b[32];
+			snprintf(b, sizeof b, "%d", click_x);
+			setenv("VANTA_X", b, 1);
+			snprintf(b, sizeof b, "%u", (unsigned)(margin_top + click_bar->height / buffer_scale));
+			setenv("VANTA_Y", b, 1);
+			setenv("VANTA_BOTTOM", click_bar->bottom ? "1" : "0", 1);
+			snprintf(b, sizeof b, "%d", margin_side);
+			setenv("VANTA_MARGIN", b, 1);
+			if (click_output)
+				setenv("VANTA_OUTPUT", click_output, 1);
+		}
 		execl("/bin/sh", "sh", "-c", command, NULL);
 		exit(EXIT_SUCCESS);
 	}
@@ -728,6 +747,10 @@ pointer_enter(void *data, struct wl_pointer *pointer,
 			break;
 		}
 	}
+	/* the enter event carries the position too: a click right after entering
+	 * (e.g. after a popup closed) must not reuse a stale x */
+	seat->pointer_x = wl_fixed_to_int(surface_x);
+	seat->pointer_y = wl_fixed_to_int(surface_y);
 
 	if (!cursor_image) {
 		const char *size_str = getenv("XCURSOR_SIZE");
@@ -775,12 +798,17 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
 }
 
 static void
-run_buttons(CustomText *ct, uint32_t btn, int64_t rel, bool any_x)
+run_buttons(Bar *bar, CustomText *ct, uint32_t btn, int64_t rel, bool any_x, int64_t origin)
 {
 	for (uint32_t i = 0; i < ct->buttons_l; i++) {
 		Button *b = &ct->buttons[i];
 		if (b->btn == btn && (any_x || (rel >= b->x1 && rel < b->x2))) {
+			/* center of the clicked region, in surface coordinates */
+			click_x = (int)((any_x ? origin : origin + (b->x1 + b->x2) / 2) / buffer_scale) + margin_side;
+			click_output = bar->xdg_output_name;
+			click_bar = bar;
 			shell_command(b->command);
+			click_bar = NULL;
 			return;
 		}
 	}
@@ -822,19 +850,19 @@ bar_click(Bar *bar, uint32_t btn, uint32_t px)
 	}
 
 	if (L.status_w && px >= L.status_x) {
-		run_buttons(&bar->status, btn, (int64_t)px - L.status_x - bar->textpadding, false);
+		run_buttons(bar, &bar->status, btn, (int64_t)px - L.status_x - bar->textpadding, false, L.status_x + bar->textpadding);
 		return;
 	}
 
 	if (L.center_w && px + L.deco_w + L.deco_gap >= L.center_x
 	    && px < L.center_x + L.center_w + L.deco_gap + L.deco_w) {
 		/* center uses a bigger font: any matching button fires */
-		run_buttons(&bar->center, btn, 0, true);
+		run_buttons(bar, &bar->center, btn, 0, true, L.center_x + L.center_w / 2);
 		return;
 	}
 
 	if (custom_title && L.title_x && px >= L.title_x && px < L.title_max)
-		run_buttons(&bar->title, btn, (int64_t)px - L.title_x, false);
+		run_buttons(bar, &bar->title, btn, (int64_t)px - L.title_x, false, L.title_x);
 }
 
 static void
@@ -1665,6 +1693,26 @@ read_socket(void)
 			parse_into_customtext(&bar->center, wordend);
 			bar->redraw = true;
 		}
+	} else if (!strcmp(wordbeg, "color")) {
+		/* Vanta themes: change colors without restarting the bar */
+		char *name = wordend, *val;
+		while (*name == ' ') name++;
+		if (!(val = strchr(name, ' ')))
+			return;
+		*val++ = '\0';
+		while (*val == ' ') val++;
+		val[strcspn(val, " \n")] = '\0';
+		static const struct { const char *n; pixman_color_t *c; } map[] = {
+			{ "bar-bg", &bar_bg_color }, { "fg", &title_fg_color }, { "status-fg", &status_fg_color },
+			{ "center-fg", &center_fg_color }, { "occupied-fg", &occupied_fg_color },
+			{ "inactive-fg", &inactive_fg_color }, { "line", &line_color },
+			{ "active-bg", &active_bg_color }, { "active-fg", &active_fg_color },
+			{ "urgent-bg", &urgent_bg_color }, { "urgent-fg", &urgent_fg_color },
+		};
+		for (size_t i = 0; i < LENGTH(map); i++)
+			if (!strcmp(name, map[i].n) && parse_color(val, map[i].c) == 0)
+				wl_list_for_each(bar, &bar_list, link)
+					bar->redraw = true;
 	} else if (!strcmp(wordbeg, "show")) {
 		if (all) {
 			wl_list_for_each(bar, &bar_list, link)
@@ -1887,6 +1935,13 @@ main(int argc, char **argv)
 			if (++i + 1 >= argc)
 				DIE("Option -title requires two arguments");
 			client_send_command(&sock_address, argv[i], "title", argv[i + 1], target_socket);
+			return 0;
+		} else if (!strcmp(argv[i], "-color")) {
+			if (i + 3 >= argc)
+				DIE("Option -color requires three arguments (output name hexcolor)");
+			char data[128];
+			snprintf(data, sizeof data, "%s %s", argv[i + 2], argv[i + 3]);
+			client_send_command(&sock_address, argv[i + 1], "color", data, target_socket);
 			return 0;
 		} else if (!strcmp(argv[i], "-center")) {
 			if (++i + 1 >= argc)

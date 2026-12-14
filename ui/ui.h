@@ -46,7 +46,19 @@ struct Ui {
 
 enum { UI_MOD_SHIFT = 1, UI_MOD_CTRL = 2, UI_MOD_ALT = 4, UI_MOD_SUPER = 8 };
 
+typedef struct {
+	int x, y;		/* x: center of the popup, y: distance from the bar edge; x < 0 = centered */
+	bool bottom;		/* bar at the bottom: grow upwards */
+	int margin;		/* keep this far from the output edges */
+	const char *output;	/* wl_output name, NULL = compositor's choice */
+	bool close_outside;	/* a click anywhere else closes it */
+} UiAnchor;
+
 int  ui_init(Ui *ui, const char *name, int w, int h);
+int  ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at);
+void ui_resize(Ui *ui, int w, int h);
+void ui_theme_reload(Ui *ui);		/* re-read colors after conf_load() */
+pixman_image_t *ui_load_xcursor(const char *path, int size);	/* asks the compositor for a new size */
 void ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data);
 void ui_quit(Ui *ui);
 void ui_finish(Ui *ui);
@@ -69,6 +81,7 @@ bool ui_stepper(Ui *ui, Rect r, int *v, int min, int max, int step);
 bool ui_choice(Ui *ui, Rect r, const char **opts, int n, int *sel);
 bool ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder);
 bool ui_swatch(Ui *ui, Rect r, uint32_t rgba, bool selected);
+bool ui_slider(Ui *ui, Rect r, int *v, int min, int max);
 
 /* helpers */
 uint32_t ui_hex(const char *s, uint32_t def);	/* "RRGGBB[AA]" -> 0xRRGGBBAA */

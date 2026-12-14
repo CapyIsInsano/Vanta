@@ -62,7 +62,7 @@ y Créditos con el botón **Actualizar** (git pull de este repo + `install.sh`).
 ### Atajos
 
 dwl compila sus atajos, así que Vanta los guarda en `~/.config/vanta/keys.conf` (formato `COMBO ACCION ARGS`) y
-`vanta-keys apply` los convierte a C en `/etc/vanta/keys.h`, engancha tu savedconfig una sola vez
+`vanta-dwl apply` (antes `vanta-keys`, que sigue funcionando) los convierte a C en `/etc/vanta/keys.h`, engancha tu savedconfig una sola vez
 (deja copia `.vanta-bak` y comenta las líneas que pasan a keys.conf) y corre `sudo emerge -1 gui-wm/dwl`.
 La primera vez importa los atajos que ya tienes en tu `config.h`. Los `TAGKEYS` (Mod+1..9) y Ctrl+Alt+F1..F12 se quedan en config.h.
 Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y Mod+→.
@@ -74,11 +74,55 @@ Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y M
 | `vanta-launcher [apps\|emoji\|clip\|calc\|run]` | Lanzador y sus modos |
 | `vanta-clip daemon\|pick\|clear` | Historial del portapapeles (texto, 50 entradas) |
 | `vanta-wallpaper set RUTA\|restore\|random\|pick` | Fondo con swaybg, recordado en vanta.conf |
-| `vanta-keys init\|defaults\|header\|apply` | Atajos de dwl desde keys.conf |
+| `vanta-dwl init\|defaults\|header\|patched\|apply` | Atajos, MODKEY, bordes y gaps de dwl |
 | `vanta-settings [pestaña]` | Ajustes |
 | `vanta-open terminal\|browser\|files\|editor` | Abre tu app por defecto |
 | `vanta-update [check]` | Actualiza desde GitHub |
 | `vanta-autostart` | Arranca lo que activaste en Complementos |
+| `vanta-popup wifi\|volume\|battery\|bluetooth\|calendar\|power\|notif` | Menús de la barra |
+| `vanta-theme list\|set\|custom\|apply` | Temas |
+| `vanta-notify [-u nivel] TÍTULO [TEXTO]` / `daemon` / `mute on\|off\|toggle` | Notificaciones |
+| `vanta-shot full\|area\|output` | Capturas |
+| `vanta-cursor list\|set TEMA` | Cursor de dwl |
+
+## Parte 3 (v0.3): menús, temas, notificaciones
+
+**Menús bajo cada icono.** Clic en un icono de la barra y sale un menú pegado justo debajo (no al centro),
+se cierra con clic afuera, Esc, o con el mismo icono. Es un solo programa en C (`vanta-popup`, ~10 MB mientras está abierto, 0 cerrado):
+
+| Icono | Clic izquierdo | Otros |
+|---|---|---|
+| Campana | Historial, no molestar, limpiar | solo si NOTIFICATIONS=1 |
+| Batería | Batería, brillo (brightnessctl), perfil de energía (powerprofilesctl) | |
+| Volumen | Salida y micrófono con barras, elegir salida | clic der. = silenciar, rueda = volumen |
+| Bluetooth | Encender, conectar dispositivos emparejados | icono nuevo, lee /sys (0 forks) |
+| Wi-Fi | Redes, conectar (pide contraseña ahí mismo), apagar, nmtui | clic der. = encender/apagar |
+| Fecha / hora grande | Calendario | clic der. en el centro = hora ↔ distro |
+| Apagar | Bloquear, cerrar sesión, suspender, reiniciar, apagar (con confirmación) | |
+
+La barra le pasa al menú dónde se hizo clic (`VANTA_X`, `VANTA_Y`, `VANTA_OUTPUT`), así que funciona en cada monitor.
+
+**Ventanas con bordes y separación.** `BORDER_PX`, `GAP_INNER`, `GAP_OUTER`, `GAPS_SMART` en vanta.conf (o Ajustes > General).
+Sin parches a dwl: `vanta-dwl apply` genera `/etc/vanta/look.h` con un `tile`/`monocle` con gaps y los colores del tema,
+y recompila. Sin esquinas redondeadas a propósito (eso pide SceneFX, que es pesado).
+
+**MODKEY Alt/Super arreglado.** El selector de Ajustes ahora sí cambia el `MODKEY` de dwl (`#define MODKEY VANTA_MODKEY`),
+y al grabar un atajo la tecla elegida se guarda como `MOD` y la otra como `ALT+`/`SUPER+`.
+
+**Temas.** `vanta-theme set violeta|noche|catppuccin|nord|gruvbox|rosa|bosque|claro` o `vanta-theme custom FONDO TEXTO TENUE ACENTO`.
+Cambia al instante la barra, mako, el lanzador y las ventanas de Vanta; los bordes de ventana necesitan `vanta-dwl apply`.
+
+**Notificaciones.** `vanta-notify daemon` arranca mako con los colores del tema; `vanta-notify mute toggle` (Mod+Shift+N)
+o la campana activan no molestar. Vanta avisa por ahí cuando algo falla (compilar dwl, conectar wifi, capturas).
+
+**Capturas (opcionales).** Con `SCREENSHOTS=1`: Impr = pantalla completa, Shift+Impr = área. Se guardan en
+`~/Pictures/Screenshots` y se copian al portapapeles. Si no las activas, las teclas no hacen nada.
+
+**Cursores.** Ajustes > Apariencia lista los temas de cursor con vista previa. `vanta-cursor set TEMA` escribe
+`~/.config/vanta/env` y agrega una línea a `~/.config/dwl/session.sh` (con copia `.vanta-bak`) para que solo dwl lo use;
+Niri no se entera. Vale al volver a entrar. dwl fija el tamaño en 24.
+
+Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuevos (Impr, Shift+Impr, Mod+Shift+N) si están libres.
 
 ## Licencia
 

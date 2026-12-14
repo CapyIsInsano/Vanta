@@ -1,0 +1,423 @@
+#!/bin/sh
+# vanta-dwl: lo que Vanta compila dentro de dwl (atajos, MODKEY, bordes, gaps)
+#
+# dwl se configura en C, así que:
+#   vanta-dwl init      crea ~/.config/vanta/keys.conf importando tu config.h
+#   vanta-dwl defaults  reescribe keys.conf con los atajos de Vanta
+#   vanta-dwl header    imprime el C de keys.h y look.h (para revisar)
+#   vanta-dwl apply     instala /etc/vanta/{keys,look}.h, engancha tu config.h
+#                       (copia .vanta-bak la primera vez) y recompila dwl
+#
+# look.h sale de vanta.conf: MODKEY, BORDER_PX, GAP_INNER, GAP_OUTER,
+# GAPS_SMART y los colores del tema. Los TAGKEYS se quedan en config.h
+# pero usan el MODKEY de Vanta.
+set -eu
+
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
+KEYS=$CONF_DIR/keys.conf
+CONF=$CONF_DIR/vanta.conf
+MODKEY=alt BORDER_PX=2 GAP_INNER=8 GAP_OUTER=10 GAPS_SMART=1
+BAR_BG=13111ce6 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_WARN=f0a2b4 BORDER_COLOR=
+[ -r "$CONF" ] && . "$CONF"
+SYS_DIR=/etc/vanta
+SAVED=${DWL_SAVEDCONFIG:-}
+SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=
+
+find_saved() {
+	[ -n "$SAVED" ] && return 0
+	SAVED=$(ls -t /etc/portage/savedconfig/gui-wm/dwl-* 2>/dev/null | grep -v '\.vanta-bak$' | head -n 1 || true)
+	[ -n "$SAVED" ]
+}
+
+# ---------------------------------------------------------------------
+# config.h -> keys.conf (mode=conf) or patched config.h (mode=patch)
+IMPORT_AWK='
+function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+function quoted(s,   out, n, a, i) {
+	out = ""; n = 0
+	while (match(s, /"([^"\\]|\\.)*"/)) {
+		a[++n] = substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH)
+	}
+	if (n >= 3 && a[2] == "-c") return a[3]
+	for (i = 1; i <= n; i++) {
+		gsub(/\\"/, "\"", a[i])
+		out = out (i > 1 ? " " : "") (a[i] ~ /[ \t]/ ? q a[i] q : a[i])
+	}
+	return out
+}
+BEGIN { gsub(/[+]/, "\\+", taken) }
+FNR == 1 { file++ }
+# pass 1: collect static const char *name[] = { ... };
+file == 1 {
+	if ($0 ~ /static const char \*[A-Za-z_0-9]+\[\] *=/) {
+		name = $0; sub(/.*static const char \*/, "", name); sub(/\[.*/, "", name)
+		buf = $0
+		while (buf !~ /;/ && (getline l) > 0) buf = buf l
+		cmd[name] = quoted(buf)
+	}
+	next
+}
+# pass 2
+/static const Key keys\[\] *= *\{/ { inkeys = 1
+	if (mode == "patch") { print; print "#include \"/etc/vanta/keys.h\" /* Vanta: atajos de keys.conf */"; next } }
+inkeys && /^};/ { inkeys = 0 }
+{
+	conv = ""
+	if (inkeys && $0 ~ /^[ \t]*\{/ && $0 !~ /TAGKEYS|CHVT/) {
+		l = $0; sub(/^[ \t]*\{/, "", l); sub(/\}[ \t]*,?[ \t]*(\/\*.*)?$/, "", l)
+		i = index(l, ","); mods = trim(substr(l, 1, i - 1)); l = substr(l, i + 1)
+		i = index(l, ","); key = trim(substr(l, 1, i - 1)); l = substr(l, i + 1)
+		i = index(l, ","); fn = trim(substr(l, 1, i - 1)); arg = trim(substr(l, i + 1))
+		ok = key ~ /^XKB_KEY_/
+		sub(/^XKB_KEY_/, "", key)
+		combo = ""
+		n = split(mods, m, "|")
+		for (j = 1; j <= n; j++) {
+			t = trim(m[j])
+			if (t == "MODKEY") t = "MOD"
+			else if (t == "WLR_MODIFIER_SHIFT") t = "SHIFT"
+			else if (t == "WLR_MODIFIER_CTRL") t = "CTRL"
+			else if (t == "WLR_MODIFIER_ALT") t = "ALT"
+			else if (t == "WLR_MODIFIER_LOGO") t = "SUPER"
+			else if (t == "0") continue
+			else ok = 0
+			combo = combo t "+"
+		}
+		if (combo ~ /SHIFT/ && key ~ /^[A-Z]$/) key = tolower(key)
+		combo = combo key
+		a = arg; sub(/^\{/, "", a); sub(/\}$/, "", a); a = trim(a)
+		v = a; sub(/^\.[a-z]+[ \t]*=[ \t]*/, "", v); v = trim(v)
+		if (fn == "spawn") {
+			if (v ~ /^\(/) out = quoted(v)
+			else if (v in cmd) out = cmd[v]
+			else ok = 0
+			act = "spawn " out
+		} else if (a == "0" || a == "") act = fn
+		else if (v ~ /WLR_DIRECTION_/) { sub(/WLR_DIRECTION_/, "", v); act = fn " " tolower(v) }
+		else if (v ~ /&layouts\[/) { gsub(/[^0-9]/, "", v); act = fn " " (v == 0 ? "tile" : v == 1 ? "float" : v == 2 ? "monocle" : v) }
+		else if (v == "~0") act = fn " all"
+		else if (v ~ /^1 *<< *[0-9]+$/) { sub(/.*<< */, "", v); act = fn " " (v + 1) }
+		else if (v ~ /^[-+]?[0-9.]+f?$/) { sub(/f$/, "", v); act = fn " " v }
+		else ok = 0
+		if (ok) conv = sprintf("%-24s %s", combo, act)
+		else if (key != "" && (" " taken " ") ~ (" " combo " ")) conv = "taken"
+	}
+	if (mode == "conf") { if (conv != "" && conv != "taken") print conv }
+	else if (conv != "") print "// VANTA (ahora en keys.conf): " $0
+	else print
+}'
+
+# keys.conf -> C entries for keys[]
+GEN_AWK='
+function cstr(s) { gsub(/\\/, "\\\\", s); gsub(/"/, "\\\"", s); return "\"" s "\"" }
+function tagmask(v) { return v == "all" ? "~0" : "1 << " (v - 1) }
+BEGIN {
+	split("1 2 3 4 5 6 7 8 9 0", d, " ")
+	split("exclam at numbersign dollar percent asciicircum ampersand asterisk parenleft parenright", sh, " ")
+	for (i = 1; i <= 10; i++) shifted[d[i]] = sh[i]
+	print "/* generado por vanta-keys desde keys.conf: no editar a mano */"
+}
+/^[ \t]*(#|$)/ { next }
+{
+	combo = $1; fn = $2; arg = $0
+	sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", arg)
+	n = split(combo, p, "+"); key = p[n]; mods = ""; shift = 0
+	for (i = 1; i < n; i++) {
+		t = p[i]
+		if (t == "MOD") t = "MODKEY"
+		else if (t == "SHIFT") { t = "WLR_MODIFIER_SHIFT"; shift = 1 }
+		else if (t == "CTRL") t = "WLR_MODIFIER_CTRL"
+		else if (t == "ALT") t = "WLR_MODIFIER_ALT"
+		else if (t == "SUPER") t = "WLR_MODIFIER_LOGO"
+		else { printf "vanta-keys: modificador desconocido %s (línea %d)\n", t, NR > "/dev/stderr"; bad = 1; next }
+		mods = mods (mods ? "|" : "") t
+	}
+	if (mods == "") mods = "0"
+	if (shift && key ~ /^[a-z]$/) key = toupper(key)
+	if (shift && key in shifted) key = shifted[key]
+
+	if (fn == "spawn") a = "{.v = (const char *[]){ \"/bin/sh\", \"-c\", " cstr(arg) ", NULL }}"
+	else if (fn ~ /^(killclient|quit|zoom|togglefloating|togglefullscreen)$/) a = "{0}"
+	else if (fn ~ /^(focusstack|incnmaster)$/) a = "{.i = " (arg + 0) "}"
+	else if (fn == "setmfact") a = "{.f = " (arg + 0) "f}"
+	else if (fn ~ /^(view|tag|toggleview|toggletag)$/) a = arg == "" ? "{0}" : "{.ui = " tagmask(arg) "}"
+	else if (fn == "setlayout") a = arg == "tile" ? "{.v = &layouts[0]}" : arg == "float" ? "{.v = &layouts[1]}" : arg == "monocle" ? "{.v = &layouts[2]}" : "{0}"
+	else if (fn ~ /^(focusmon|tagmon)$/) a = "{.i = WLR_DIRECTION_" toupper(arg) "}"
+	else if (fn == "chvt") a = "{.ui = " (arg + 0) "}"
+	else { printf "vanta-keys: acción desconocida %s (línea %d)\n", fn, NR > "/dev/stderr"; bad = 1; next }
+	printf "\t{ %s, XKB_KEY_%s, %s, %s },\n", mods, key, fn, a
+}
+END { exit bad }'
+
+EXTRAS='MOD+p spawn vanta-launcher
+MOD+comma spawn vanta-settings
+MOD+w spawn vanta-wallpaper pick
+MOD+SHIFT+e spawn vanta-launcher emoji
+MOD+SHIFT+v spawn vanta-launcher clip
+MOD+SHIFT+Escape spawn vanta-power
+XF86AudioRaiseVolume spawn vanta-action vol-up
+XF86AudioLowerVolume spawn vanta-action vol-down
+XF86AudioMute spawn vanta-action mute
+Print spawn vanta-shot full
+SHIFT+Print spawn vanta-shot area
+MOD+SHIFT+n spawn vanta-notify mute toggle'
+
+DEFAULTS='MOD+SHIFT+Return spawn kitty
+MOD+j focusstack +1
+MOD+k focusstack -1
+MOD+i incnmaster +1
+MOD+d incnmaster -1
+MOD+h setmfact -0.05
+MOD+l setmfact +0.05
+MOD+Return zoom
+MOD+Tab view
+MOD+SHIFT+c killclient
+MOD+t setlayout tile
+MOD+f setlayout float
+MOD+m setlayout monocle
+MOD+space setlayout
+MOD+SHIFT+space togglefloating
+MOD+e togglefullscreen
+MOD+0 view all
+MOD+SHIFT+0 tag all
+MOD+comma focusmon left
+MOD+period focusmon right
+MOD+SHIFT+less tagmon left
+MOD+SHIFT+greater tagmon right
+XF86MonBrightnessUp spawn brightnessctl set 5%+
+XF86MonBrightnessDown spawn brightnessctl set 5%-
+MOD+SHIFT+q quit
+CTRL+ALT+Terminate_Server quit'
+
+HEADER='# Vanta keybinds: COMBO ACCION [ARGS]
+# COMBO: MOD+SHIFT+CTRL+ALT+SUPER+Tecla (MOD = el MODKEY de dwl)
+# ACCIONES: spawn CMD, killclient, quit, focusstack +1|-1, incnmaster +1|-1,
+#   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,
+#   setlayout tile|float|monocle, togglefloating, togglefullscreen,
+#   focusmon left|right, tagmon left|right
+# Aplica con: vanta-keys apply   (o el botón Aplicar en Ajustes)
+'
+
+# vanta.conf -> look.h (se incluye en la línea 1 de config.h)
+hexcol() { printf '0x%sff' "$(printf '%s' "$1" | cut -c1-6)"; }
+gen_look() {
+	case $MODKEY in super|Super|logo|win) mk=WLR_MODIFIER_LOGO ;; *) mk=WLR_MODIFIER_ALT ;; esac
+	bcol=${BORDER_COLOR:-$BAR_DIM}
+	cat <<LOOKEOF
+/* generado por vanta-dwl desde vanta.conf: no editar a mano */
+#define VANTA_MODKEY $mk
+#define VANTA_COLOR(hex) { ((hex >> 24) & 0xFF) / 255.0f, ((hex >> 16) & 0xFF) / 255.0f, \\
+                           ((hex >> 8) & 0xFF) / 255.0f, (hex & 0xFF) / 255.0f }
+static const unsigned int borderpx = ${BORDER_PX};
+static const float rootcolor[]   = VANTA_COLOR($(hexcol "$BAR_BG"));
+static const float bordercolor[] = VANTA_COLOR($(hexcol "$bcol"));
+static const float focuscolor[]  = VANTA_COLOR($(hexcol "$BAR_ACCENT"));
+static const float urgentcolor[] = VANTA_COLOR($(hexcol "$BAR_WARN"));
+
+/* gaps sin parchear dwl: layouts propios que usan las funciones de dwl.c */
+#define VANTA_GAP_INNER ${GAP_INNER}
+#define VANTA_GAP_OUTER ${GAP_OUTER}
+#define VANTA_GAPS_SMART ${GAPS_SMART}
+
+static void
+vanta_tile(Monitor *m)
+{
+	unsigned int i, n = 0, mw, my, ty, r, g = VANTA_GAP_INNER, og = VANTA_GAP_OUTER;
+	Client *c;
+	struct wlr_box w;
+
+	wl_list_for_each(c, &clients, link)
+		if (VISIBLEON(c, m) && !c->isfloating && !c->isfullscreen)
+			n++;
+	if (n == 0)
+		return;
+	if (VANTA_GAPS_SMART && n == 1)
+		g = og = 0;
+	w = m->w;
+	w.x += og; w.y += og; w.width -= 2 * og; w.height -= 2 * og;
+
+	if (n > m->nmaster)
+		mw = m->nmaster ? (unsigned int)((w.width + g) * m->mfact) : 0;
+	else
+		mw = w.width + g;
+	i = my = ty = 0;
+	wl_list_for_each(c, &clients, link) {
+		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
+			continue;
+		if (i < m->nmaster) {
+			r = MIN(n, m->nmaster) - i;
+			resize(c, (struct wlr_box){.x = w.x, .y = w.y + my, .width = mw - g,
+				.height = (w.height - my - g * (r - 1)) / r}, 0);
+			my += c->geom.height + g;
+		} else {
+			r = n - i;
+			resize(c, (struct wlr_box){.x = w.x + mw, .y = w.y + ty, .width = w.width - mw,
+				.height = (w.height - ty - g * (r - 1)) / r}, 0);
+			ty += c->geom.height + g;
+		}
+		i++;
+	}
+}
+
+static void
+vanta_monocle(Monitor *m)
+{
+	Client *c;
+	int n = 0, og = VANTA_GAPS_SMART ? 0 : VANTA_GAP_OUTER;
+	struct wlr_box w = m->w;
+
+	w.x += og; w.y += og; w.width -= 2 * og; w.height -= 2 * og;
+	wl_list_for_each(c, &clients, link) {
+		if (!VISIBLEON(c, m) || c->isfloating || c->isfullscreen)
+			continue;
+		resize(c, w, 0);
+		n++;
+	}
+	if (n)
+		snprintf(m->ltsymbol, LENGTH(m->ltsymbol), "[%d]", n);
+	if ((c = focustop(m)))
+		wlr_scene_node_raise_to_top(&c->scene->node);
+}
+LOOKEOF
+}
+
+# engancha config.h con look.h (una vez): comenta borderpx/colores y MODKEY,
+# y cambia tile/monocle por las versiones con gaps
+LOOK_AWK='
+BEGIN { print "#include \"/etc/vanta/look.h\" /* Vanta: MODKEY, bordes, colores y gaps */" }
+/^[ \t]*static const (unsigned )?int[ \t]+borderpx[ \t]*=/ ||
+/^[ \t]*static const float[ \t]+(rootcolor|bordercolor|focuscolor|urgentcolor)[ \t]*\[\]/ {
+	print "// VANTA (ahora en look.h): " $0; next }
+/^[ \t]*#[ \t]*define[ \t]+MODKEY[ \t]/ { print "// VANTA: " $0; print "#define MODKEY VANTA_MODKEY"; next }
+/static const Layout layouts\[\]/ { inl = 1 }
+inl && /^};/ { inl = 0 }
+inl { sub(/,[ \t]*tile[ \t]*}/, ", vanta_tile }"); sub(/,[ \t]*monocle[ \t]*}/, ", vanta_monocle }") }
+{ print }'
+
+# merge: base keys (stdin) + Vanta extras; extras win on the same combo.
+# Mod+comma (Ajustes) desplaza a focusmon izquierda -> Mod+Left y su par -> Mod+Right.
+merge() {
+	awk -v extras="$EXTRAS" '
+	BEGIN {
+		m = split(extras, L, "\n")
+		for (i = 1; i <= m; i++) { split(L[i], w, " "); if (w[1] != "") { extra[w[1]] = L[i]; order[++n] = w[1] } }
+	}
+	/^[ \t]*(#|$)/ { next }
+	{
+		c = $1
+		if (c in extra) { if ($2 == "focusmon") { moved = 1; printf "%-24s %s %s\n", "MOD+Left", $2, $3 }; next }
+		if (c == "MOD+period" && $2 == "focusmon") { printf "%-24s %s %s\n", "MOD+Right", $2, $3; next }
+		line = $0; sub(/^[^ \t]+[ \t]+/, "", line)
+		printf "%-24s %s\n", c, line
+	}
+	END {
+		print ""
+		print "# --- Vanta ---"
+		print "# vanta-extras v3"
+		for (i = 1; i <= n; i++) { l = extra[order[i]]; sub(/^[^ \t]+[ \t]+/, "", l); printf "%-24s %s\n", order[i], l }
+	}'
+}
+
+write_keys() { # stdin -> keys.conf
+	mkdir -p "$CONF_DIR"
+	{ printf '%s\n' "$HEADER"; cat; } > "$KEYS.tmp" && mv "$KEYS.tmp" "$KEYS"
+}
+
+cmd_defaults() {
+	printf '%s\n' "$DEFAULTS" | sed "s/^MOD+SHIFT+Return spawn kitty/MOD+SHIFT+Return spawn ${TERMINAL:-kitty}/" | merge | write_keys
+	echo "keys.conf con atajos de Vanta: $KEYS"
+}
+
+# keys.conf de una versión anterior: agrega los atajos nuevos de Vanta una sola
+# vez (si el combo está libre), sin tocar lo que ya editaste.
+EXTRAS_MARK='# vanta-extras v3'
+upgrade_keys() {
+	grep -qF "$EXTRAS_MARK" "$KEYS" && return 0
+	add=$(printf '%s\n' "$EXTRAS" | awk -v keys="$KEYS" '
+		BEGIN { while ((getline l < keys) > 0) { split(l, w, " "); if (w[1] !~ /^#/) used[w[1]] = 1 } }
+		{ c = $1; if (!(c in used)) { line = $0; sub(/^[^ \t]+[ \t]+/, "", line); printf "%-24s %s\n", c, line } }')
+	{ echo "$EXTRAS_MARK"; [ -n "$add" ] && printf '%s\n' "$add"; } >> "$KEYS"
+}
+
+cmd_init() {
+	[ -s "$KEYS" ] && { upgrade_keys; return 0; }
+	if [ -r "$SYS_DIR/keys.conf" ]; then
+		mkdir -p "$CONF_DIR"; cp "$SYS_DIR/keys.conf" "$KEYS"; return 0
+	fi
+	if find_saved && [ -r "$SAVED" ] && ! grep -q '/etc/vanta/keys.h' "$SAVED"; then
+		out=$(awk -v mode=conf -v q="'" "$IMPORT_AWK" "$SAVED" "$SAVED")
+		if [ -n "$out" ]; then
+			printf '%s\n' "$out" | merge | write_keys
+			echo "Importé tus atajos de $SAVED a $KEYS"
+			return 0
+		fi
+	fi
+	cmd_defaults
+}
+
+cmd_header() {
+	cmd_init
+	echo "/* ===== /etc/vanta/keys.h ===== */"
+	awk "$GEN_AWK" "$KEYS"
+	echo "/* ===== /etc/vanta/look.h ===== */"
+	gen_look
+}
+
+cmd_apply() {
+	cmd_init
+	find_saved || { echo "No encuentro /etc/portage/savedconfig/gui-wm/dwl-*"; exit 1; }
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	awk "$GEN_AWK" "$KEYS" > "$tmp/keys.h"
+	gen_look > "$tmp/look.h"
+	patch_config "$SAVED" > "$tmp/config.h" || exit 1
+
+	$SUDO install -D -m 0644 "$tmp/keys.h" "$SYS_DIR/keys.h"
+	$SUDO install -m 0644 "$tmp/look.h" "$SYS_DIR/look.h"
+	$SUDO install -m 0644 "$KEYS" "$SYS_DIR/keys.conf"
+	if ! cmp -s "$tmp/config.h" "$SAVED"; then
+		[ -e "$SAVED.vanta-bak" ] || $SUDO cp "$SAVED" "$SAVED.vanta-bak"
+		echo "Enganchando $SAVED (copia original en $SAVED.vanta-bak)"
+		$SUDO install -m 0644 "$tmp/config.h" "$SAVED"
+	fi
+	echo "Recompilando dwl…"
+	if $SUDO emerge -1 gui-wm/dwl; then
+		vanta-notify "Vanta" "dwl recompilado. Vuelve a entrar a la sesión para ver los cambios." || true
+		echo "Listo. Cierra sesión y vuelve a entrar a dwl."
+	else
+		vanta-notify -u critical "Vanta" "Falló la compilación de dwl. Tu dwl actual sigue igual." || true
+		echo "Falló la compilación. Tu dwl instalado no cambió."
+		echo "Para volver al config original: sudo cp $SAVED.vanta-bak $SAVED"
+		exit 1
+	fi
+}
+
+# config.h -> config.h enganchado (idempotente), por stdout
+patch_config() {
+	t=$(mktemp)
+	cp "$1" "$t"
+	if ! grep -q '/etc/vanta/keys.h' "$t"; then
+		taken=$(awk '!/^[ \t]*(#|$)/ { printf "%s ", $1 }' "$KEYS")
+		awk -v mode=patch -v q="'" -v taken="$taken" "$IMPORT_AWK" "$t" "$t" > "$t.2" && mv "$t.2" "$t"
+	fi
+	if ! grep -q '/etc/vanta/look.h' "$t"; then
+		awk "$LOOK_AWK" "$t" > "$t.2" && mv "$t.2" "$t"
+	fi
+	# comprobaciones antes de tocar nada del sistema
+	if grep -v '^[ \t]*//' "$t" | grep -Eq '^[ \t]*static const (unsigned )?int[ \t]+borderpx|^[ \t]*static const float[ \t]+(rootcolor|bordercolor|focuscolor|urgentcolor)'; then
+		echo "Tu config.h define bordes/colores de una forma que no reconozco; no toco nada." >&2; rm -f "$t"; return 1
+	fi
+	grep -q '^#define MODKEY VANTA_MODKEY' "$t" || { echo "No encontré '#define MODKEY' en tu config.h; no toco nada." >&2; rm -f "$t"; return 1; }
+	cat "$t"; rm -f "$t"
+}
+
+cmd_patched() { find_saved && patch_config "$SAVED"; }
+
+case ${1:-} in
+	init) cmd_init ;;
+	defaults) cmd_defaults ;;
+	header) cmd_header ;;
+	patched) cmd_patched ;;
+	apply) cmd_apply ;;
+	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

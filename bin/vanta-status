@@ -33,8 +33,6 @@ case $ID in
 esac
 DISTRO="$dicon  $NAME"
 
-SEP="^fg($BAR_DIM)│^fg($BAR_FG)"
-
 battery() {
 	BAT=
 	for b in /sys/class/power_supply/BAT*; do
@@ -89,11 +87,28 @@ network() {
 	done
 }
 
+bluetooth() {
+	BT=
+	[ "$BAR_BLUETOOTH" = 0 ] && return
+	[ -d /sys/class/bluetooth/hci0 ] || return
+	for r in /sys/class/rfkill/rfkill*; do
+		[ -r "$r/type" ] || continue
+		read -r t < "$r/type"; [ "$t" = bluetooth ] || continue
+		read -r soft < "$r/soft"
+		[ "$soft" = 1 ] && { BT="^fg($BAR_DIM)󰂲^fg($BAR_FG)"; return; }
+	done
+	BT='󰂯'
+	for d in /sys/class/bluetooth/hci0:*; do
+		[ -e "$d" ] && { BT='󰂱'; return; }
+	done
+}
+
 last_s= last_c= n=0
 while :; do
 	dt=$(date "+$CLOCK_FMT|$DATE_FMT")
 	clock=${dt%%|*} day=${dt#*|}
-	battery; volume; network
+	battery; volume; network; bluetooth
+	SEP="^fg($BAR_DIM)│^fg($BAR_FG)"
 
 	case $BAR_CENTER in
 		clock)  c=$clock; right=$day ;;
@@ -101,17 +116,23 @@ while :; do
 		*)      c=' '; right="$day  $clock" ;;
 	esac
 
+	P=vanta-popup
 	s=""
-	[ -n "$BAT" ] && s="$BAT   "
-	s="$s^lm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^lm()   "
-	s="$s^lm(vanta-action wifi)$NET^lm()   $SEP   $day"
+	if [ "${NOTIFICATIONS:-1}" = 1 ]; then
+		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"; else b='󰂚'; fi
+		s="^lm($P notif)$b^lm()   "
+	fi
+	[ -n "$BAT" ] && s="$s^lm($P battery)$BAT^lm()   "
+	s="$s^lm($P volume)^rm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^rm()^lm()   "
+	[ -n "$BT" ] && s="$s^lm($P bluetooth)$BT^lm()   "
+	s="$s^lm($P wifi)^rm(vanta-action wifi)$NET^rm()^lm()   $SEP   ^lm($P calendar)$day"
 	[ "$BAR_CENTER" = clock ] || s="$s  $clock"
-	s="$s   ^lm(vanta-power)^lm()"
+	s="$s^lm()   ^lm($P power)^lm()"
 
 	# reenvía todo cada ~minuto por si dwlb se reinició
 	n=$(( n + 1 )); [ $(( n % (60 / STATUS_INTERVAL + 1) )) -eq 0 ] && last_s= last_c=
 	[ "$s" != "$last_s" ] && dwlb -status all "$s" && last_s=$s
-	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-action center)$c^lm()" && last_c=$c
+	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-popup calendar)^rm(vanta-action center)$c^rm()^lm()" && last_c=$c
 
 	sleep "$STATUS_INTERVAL" & sp=$!
 	wait "$sp"

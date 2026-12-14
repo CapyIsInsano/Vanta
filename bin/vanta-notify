@@ -1,0 +1,67 @@
+#!/bin/sh
+# vanta-notify: notificaciones de Vanta (mako) con modo silencio.
+# Uso: vanta-notify [-u low|normal|critical] TÍTULO [TEXTO]
+#      vanta-notify daemon              (arranca mako con los colores del tema)
+#      vanta-notify mute on|off|toggle  (no molestar; se guarda en NOTIFY_MUTE)
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
+CONF=$CONF_DIR/vanta.conf
+NOTIFICATIONS=1 NOTIFY_MUTE=0
+[ -r "$CONF" ] && . "$CONF"
+has() { command -v "$1" >/dev/null 2>&1; }
+
+setconf() {
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+	else
+		mkdir -p "$CONF_DIR" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+	fi
+}
+
+mode() { # on|off
+	has makoctl || return 0
+	if [ "$1" = on ]; then makoctl mode -a do-not-disturb >/dev/null 2>&1
+	else makoctl mode -r do-not-disturb >/dev/null 2>&1; fi
+}
+
+case $1 in
+	daemon)
+		has mako || { echo "vanta-notify: mako no está instalado" >&2; exit 1; }
+		vanta-theme mako
+		pkill -x -u "$(id -u)" mako 2>/dev/null
+		mako -c "$CONF_DIR/mako.conf" >/dev/null 2>&1 &
+		# makoctl necesita que mako ya esté en el bus
+		i=0
+		while [ $i -lt 20 ] && ! makoctl mode >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
+		[ "$NOTIFY_MUTE" = 1 ] && mode on
+		exit 0 ;;
+	mute)
+		case $2 in
+			on) v=1 ;; off) v=0 ;;
+			*) [ "$NOTIFY_MUTE" = 1 ] && v=0 || v=1 ;;
+		esac
+		setconf NOTIFY_MUTE $v
+		[ $v = 1 ] && mode on || mode off
+		vanta-status -r 2>/dev/null
+		exit 0 ;;
+esac
+
+urg=normal
+if [ "$1" = -u ]; then urg=$2; shift 2; fi
+[ $# -ge 1 ] || { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+
+# siempre queda rastro en la terminal / log de la sesión
+echo "vanta: $1${2:+: $2}" >&2
+[ "$NOTIFICATIONS" = 1 ] || exit 0
+
+if has notify-send; then
+	exec notify-send -a Vanta -u "$urg" "$1" "${2:-}"
+elif has gdbus; then
+	case $urg in low) u=0 ;; critical) u=2 ;; *) u=1 ;; esac
+	q() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g')"; }
+	exec gdbus call --session --dest org.freedesktop.Notifications \
+		--object-path /org/freedesktop/Notifications \
+		--method org.freedesktop.Notifications.Notify \
+		'"Vanta"' 0 '""' "$(q "$1")" "$(q "${2:-}")" '[]' "{\"urgency\": <byte $u>}" -1 >/dev/null
+fi
+exit 0

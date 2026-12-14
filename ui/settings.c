@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.2"
+#define VERSION "0.3"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -76,6 +76,12 @@ typedef struct {
 	/* look */
 	char icon_themes[24][64];
 	int nicons, icon_sel;
+	struct { char name[24]; uint32_t c[6]; } themes[12];	/* bg fg dim accent accent_fg warn */
+	int nthemes;
+	char cust[6][12];
+	char cursors[32][64], cursor_dir[32][160];
+	int ncursors, cursor_sel, cursor_shown;
+	pixman_image_t *cursor_img[4];
 
 	/* system */
 	char bt_mac[32];
@@ -201,7 +207,7 @@ load_keys(void)
 	FILE *f = fopen(keys_path(), "r");
 	if (!f) {
 		/* first run: let vanta-keys create it from dwl's config.h or defaults */
-		if (system("vanta-keys init >/dev/null 2>&1")) {}
+		if (system("vanta-dwl init >/dev/null 2>&1")) {}
 		f = fopen(keys_path(), "r");
 	}
 	char line[300];
@@ -235,7 +241,7 @@ save_keys(void)
 		   "#   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,\n"
 		   "#   setlayout tile|float|monocle, togglefloating, togglefullscreen,\n"
 		   "#   focusmon left|right, tagmon left|right\n"
-		   "# Generado por vanta-settings. Aplica con: vanta-keys apply\n\n");
+		   "# Generado por vanta-settings. Aplica con: vanta-dwl apply\n\n");
 	for (int i = 0; i < s.nkeys; i++)
 		if (*s.keys[i].combo && *s.keys[i].action)
 			fprintf(f, "%-24s %s\n", s.keys[i].combo, s.keys[i].action);
@@ -341,6 +347,77 @@ load_icon_themes(void)
 }
 
 static void
+load_themes(void)
+{
+	static const char *keys[6] = { "BAR_BG", "BAR_FG", "BAR_DIM", "BAR_ACCENT", "BAR_ACCENT_FG", "BAR_WARN" };
+	static const char *defs[6] = { "13111ce6", "e6e1f5", "8f89a8", "b4a2f0", "17131f", "f0a2b4" };
+	char *buf = malloc(4096);
+	s.nthemes = 0;
+	if (buf && ui_run_cmd("vanta-theme list -v 2>/dev/null", buf, 4096) == 0) {
+		for (char *l = strtok(buf, "\n"); l && s.nthemes < 12; l = strtok(NULL, "\n")) {
+			char n[24], h[6][12];
+			if (sscanf(l, "%23s %11s %11s %11s %11s %11s %11s", n, h[0], h[1], h[2], h[3], h[4], h[5]) != 7) continue;
+			snprintf(s.themes[s.nthemes].name, sizeof s.themes[0].name, "%s", n);
+			for (int i = 0; i < 6; i++) s.themes[s.nthemes].c[i] = ui_hex(h[i], 0xff);
+			s.nthemes++;
+		}
+	}
+	free(buf);
+	for (int i = 0; i < 6; i++) snprintf(s.cust[i], sizeof s.cust[i], "%s", conf_get(keys[i], defs[i]));
+}
+
+static void
+load_cursor_preview(void)
+{
+	static const char *names[4][2] = { { "left_ptr", "default" }, { "hand2", "pointer" },
+					   { "xterm", "text" }, { "watch", "wait" } };
+	/* animated ones (watch) carry many frames; the first is enough */
+	for (int i = 0; i < 4; i++) {
+		if (s.cursor_img[i]) pixman_image_unref(s.cursor_img[i]);
+		s.cursor_img[i] = NULL;
+		if (!s.ncursors) continue;
+		for (int j = 0; j < 2 && !s.cursor_img[i]; j++) {
+			char p[300];
+			snprintf(p, sizeof p, "%s/cursors/%s", s.cursor_dir[s.cursor_sel], names[i][j]);
+			s.cursor_img[i] = ui_load_xcursor(p, 48);
+		}
+	}
+	s.cursor_shown = s.cursor_sel;
+}
+
+static void
+load_cursors(void)
+{
+	const char *home = getenv("HOME");
+	char dirs[3][256];
+	snprintf(dirs[0], 256, "%s/.local/share/icons", home ? home : "");
+	snprintf(dirs[1], 256, "%s/.icons", home ? home : "");
+	snprintf(dirs[2], 256, "/usr/share/icons");
+	const char *cur = conf_get("CURSOR_THEME", "");
+	s.ncursors = s.cursor_sel = 0;
+	for (int d = 0; d < 3; d++) {
+		DIR *dir = opendir(dirs[d]);
+		struct dirent *e;
+		while (dir && (e = readdir(dir)) && s.ncursors < 32) {
+			if (e->d_name[0] == '.' || !strcmp(e->d_name, "default")) continue;
+			char p[600];
+			struct stat st;
+			snprintf(p, sizeof p, "%s/%s/cursors", dirs[d], e->d_name);
+			if (stat(p, &st) || !S_ISDIR(st.st_mode)) continue;
+			bool dup = false;
+			for (int i = 0; i < s.ncursors; i++) if (!strcmp(s.cursors[i], e->d_name)) dup = true;
+			if (dup) continue;
+			snprintf(s.cursors[s.ncursors], 64, "%s", e->d_name);
+			snprintf(s.cursor_dir[s.ncursors], 160, "%s/%s", dirs[d], e->d_name);
+			if (!strcmp(e->d_name, cur)) s.cursor_sel = s.ncursors;
+			s.ncursors++;
+		}
+		if (dir) closedir(dir);
+	}
+	s.cursor_shown = -1;
+}
+
+static void
 load_all(void)
 {
 	conf_load();
@@ -355,10 +432,12 @@ load_all(void)
 	load_keys();
 	load_outputs();
 	load_icon_themes();
-	const char *bins[] = { "nmcli", "bluetoothctl", "wlsunset", "mako", "swayidle", "swaylock", "wl-paste", "git", "wlr-randr" };
-	for (int i = 0; i < 9; i++) s.has[i] = have(bins[i]);
+	load_themes();
+	load_cursors();
+	const char *bins[] = { "nmcli", "bluetoothctl", "wlsunset", "mako", "swayidle", "swaylock", "wl-paste", "git", "wlr-randr", "grim", "slurp" };
+	for (int i = 0; i < 11; i++) s.has[i] = have(bins[i]);
 }
-enum { H_NMCLI, H_BT, H_SUNSET, H_MAKO, H_IDLE, H_LOCK, H_WLPASTE, H_GIT, H_RANDR };
+enum { H_NMCLI, H_BT, H_SUNSET, H_MAKO, H_IDLE, H_LOCK, H_WLPASTE, H_GIT, H_RANDR, H_GRIM, H_SLURP };
 
 /* ------------------------------------------------------------------ */
 /* layout helpers                                                      */
@@ -504,8 +583,13 @@ page_general(Ui *ui)
 	section(ui, "ESTADO");
 	conf_stepper(ui, "Refresco", "Segundos entre actualizaciones", "STATUS_INTERVAL", 5, 1, 60, 1);
 	conf_toggle(ui, "Nombre de la red wifi", "Cuesta un nmcli cada 30 s", "WIFI_SSID", 0);
-	section(ui, "TECLADO");
-	conf_choice(ui, "Tecla MOD", "Debe ser la misma que en el config.h de dwl", "MODKEY", mv, mn, 2);
+	section(ui, "VENTANAS Y TECLADO");
+	if (conf_choice(ui, "Tecla MOD", "Alt o Super (Windows). Se aplica con Atajos > Aplicar", "MODKEY", mv, mn, 2))
+		toast("Ve a Atajos de teclado y pulsa Aplicar para recompilar dwl con la nueva tecla%s", "");
+	conf_stepper(ui, "Borde de ventanas", "Píxeles (Atajos > Aplicar)", "BORDER_PX", 2, 0, 10, 1);
+	conf_stepper(ui, "Separación entre ventanas", "Gaps en píxeles (Atajos > Aplicar)", "GAP_INNER", 8, 0, 60, 2);
+	conf_stepper(ui, "Separación con el borde", "Píxeles (Atajos > Aplicar)", "GAP_OUTER", 10, 0, 80, 2);
+	conf_toggle(ui, "Sin gaps con una sola ventana", NULL, "GAPS_SMART", 1);
 }
 
 static void
@@ -527,6 +611,7 @@ page_apps(Ui *ui)
 	cy += 24;
 }
 
+/* MOD is whatever MODKEY is (Alt or Super); the other one is written out */
 static void
 format_combo(Ui *ui, char *out, size_t cap)
 {
@@ -534,12 +619,17 @@ format_combo(Ui *ui, char *out, size_t cap)
 	uint32_t k = ui->key;
 	if (k >= 'A' && k <= 'Z') k = k - 'A' + 'a';
 	xkb_keysym_get_name(k, name, sizeof name);
+	bool super_mod = !strcmp(conf_get("MODKEY", "alt"), "super");
+	bool alt = ui->mods & UI_MOD_ALT, sup = ui->mods & UI_MOD_SUPER;
+	bool mod = super_mod ? sup : alt;
 	snprintf(out, cap, "%s%s%s%s%s",
-		 (ui->mods & UI_MOD_SUPER) || (ui->mods & UI_MOD_ALT) ? "MOD+" : "",
+		 mod ? "MOD+" : "",
 		 ui->mods & UI_MOD_SHIFT ? "SHIFT+" : "",
 		 ui->mods & UI_MOD_CTRL ? "CTRL+" : "",
-		 (ui->mods & UI_MOD_SUPER) && (ui->mods & UI_MOD_ALT) ? "ALT+" : "",
-		 name);
+		 super_mod && alt ? "ALT+" : "",
+		 !super_mod && sup ? "SUPER+" : "");
+	size_t l = strlen(out);
+	snprintf(out + l, cap - l, "%s", name);
 }
 
 static bool
@@ -593,7 +683,7 @@ page_keys(Ui *ui)
 		s.keys_dirty = true;
 	}
 	if (ui_button(ui, R(CX + 140, cy, 170, 34), "Restaurar defecto", false)) {
-		if (system("vanta-keys defaults >/dev/null 2>&1")) {}
+		if (system("vanta-dwl defaults >/dev/null 2>&1")) {}
 		load_keys();
 		toast("Atajos restaurados%s", "");
 	}
@@ -603,7 +693,7 @@ page_keys(Ui *ui)
 	}
 	if (ui_button(ui, R(CX + CW - 150, cy, 150, 34), "Aplicar", true)) {
 		save_keys();
-		in_terminal("vanta-keys apply");
+		in_terminal("vanta-dwl apply");
 		toast("Recompilando dwl en la terminal; los atajos nuevos valen al reiniciar la sesión%s", "");
 	}
 	cy += 50;
@@ -612,32 +702,79 @@ page_keys(Ui *ui)
 static void
 page_look(Ui *ui)
 {
-	static const uint32_t accents[] = { 0xb4a2f0ff, 0x89b4faff, 0x94e2d5ff, 0xa6e3a1ff, 0xf9e2afff, 0xfab387ff, 0xf38ba8ff, 0xf5c2e7ff };
-	section(ui, "COLOR DE ACENTO");
+	section(ui, "TEMA");
 	{
-		uint32_t cur = ui_hex(conf_get("BAR_ACCENT", "b4a2f0"), 0xb4a2f0ff);
-		int x = CX + 4;
-		for (int i = 0; i < 8; i++) {
-			if (ui_swatch(ui, R(x, cy + 8, 34, 34), accents[i], (cur | 0xff) == accents[i])) {
-				char hex[8];
-				snprintf(hex, sizeof hex, "%06x", accents[i] >> 8);
-				conf_set("BAR_ACCENT", hex);
-				ui->th.accent = accents[i];
-				toast("Acento cambiado (la barra lo toma al volver a entrar)%s", "");
+		const char *cur = conf_get("THEME", "violeta");
+		int cols = 4, gap = 12, w = (CW - gap * (cols - 1)) / cols, h = 62;
+		for (int i = 0; i < s.nthemes; i++) {
+			Rect r = R(CX + (i % cols) * (w + gap), cy + (i / cols) * (h + gap), w, h);
+			uint32_t *c = s.themes[i].c;
+			bool sel = !strcmp(cur, s.themes[i].name);
+			ui_rect(ui, r, 12, (c[0] & ~0xffu) | 0xff);
+			ui_border(ui, r, 12, sel ? ui->th.accent : (ui_hover(ui, r) ? ui->th.dim : ui->th.line));
+			if (sel) ui_border(ui, R(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 11, ui->th.accent);
+			ui_text(ui, ui->font, r.x + 14, r.y + 10, s.themes[i].name, c[1], w - 20);
+			int dx = r.x + 14;
+			const int dots[4] = { 3, 1, 2, 5 };
+			for (int k = 0; k < 4; k++, dx += 20) ui_rect(ui, R(dx, r.y + 38, 14, 14), 7, c[dots[k]]);
+			if (ui_hover(ui, r) && ui->clicked && !sel) {
+				char cmd[96];
+				snprintf(cmd, sizeof cmd, "vanta-theme set %s >/dev/null 2>&1", s.themes[i].name);
+				if (system(cmd) == 0) {
+					conf_load();
+					ui_theme_reload(ui);
+					load_themes();
+					toast("Tema %s aplicado (bordes de ventana: Aplicar en Atajos)", s.themes[i].name);
+				} else toast("No se pudo aplicar el tema%s", "");
 			}
-			x += 48;
 		}
-		cy += 60;
+		cy += ((s.nthemes + cols - 1) / cols) * (h + gap) + 4;
+	}
+	section(ui, "PERSONALIZADO");
+	{
+		static const char *labels[6] = { "Fondo", "Texto", "Tenue", "Acento", "Texto sobre acento", "Avisos" };
+		int w = (CW - 16) / 2;
+		for (int i = 0; i < 6; i++) {
+			int x = CX + (i % 2) * (w + 16), yy = cy + (i / 2) * 50;
+			ui_swatch(ui, R(x + 2, yy + 6, 28, 28), (ui_hex(s.cust[i], 0x808080ff) & ~0xffu) | 0xff, false);
+			ui_border(ui, R(x + 2, yy + 6, 28, 28), 14, ui->th.line);
+			ui_text_in(ui, ui->font_small, R(x + 40, yy, 130, 40), labels[i], ui->th.dim, -1);
+			ui_input(ui, R(x + w - 140, yy + 2, 140, 36), s.cust[i], sizeof s.cust[i], "rrggbb");
+		}
+		cy += 150;
+		if (ui_button(ui, R(CX + CW - 200, cy, 200, 34), "Aplicar colores", true)) {
+			/* only hex digits reach the shell */
+			char hx[6][12], cmd[200];
+			for (int i = 0; i < 6; i++) {
+				int n = 0;
+				for (const char *q = s.cust[i]; *q && n < 10; q++) if (isxdigit((unsigned char)*q)) hx[i][n++] = *q;
+				hx[i][n] = 0;
+			}
+			snprintf(cmd, sizeof cmd, "vanta-theme custom '%s' '%s' '%s' '%s' '%s' '%s' 2>&1",
+				 hx[0], hx[1], hx[2], hx[3], hx[4], hx[5]);
+			char out[200];
+			if (ui_run_cmd(cmd, out, sizeof out) == 0) {
+				conf_load();
+				ui_theme_reload(ui);
+				toast("Colores aplicados%s", "");
+			} else {
+				out[strcspn(out, "\n")] = 0;
+				toast("%s", out);
+			}
+		}
+		ui_text_in(ui, ui->font_small, R(CX + 4, cy, CW - 220, 34), "Hex RRGGBB; el fondo acepta alfa (RRGGBBAA).", ui->th.dim, -1);
+		cy += 50;
 	}
 	section(ui, "TRANSPARENCIA");
 	{
-		Rect c = row(ui, "Opacidad de la barra", "0–255 (al volver a entrar)");
+		Rect c = row(ui, "Opacidad de la barra", "0–255, se ve al instante");
 		const char *bg = conf_get("BAR_BG", "13111ce6");
 		int a = strlen(bg) == 8 ? (int)strtol(bg + 6, NULL, 16) : 255;
 		if (ui_stepper(ui, c, &a, 60, 255, 10)) {
 			char nb[12];
 			snprintf(nb, sizeof nb, "%.6s%02x", bg, a);
 			conf_set("BAR_BG", nb);
+			ui_spawn("vanta-theme apply");
 		}
 	}
 	section(ui, "ICONOS Y FUENTES");
@@ -657,6 +794,44 @@ page_look(Ui *ui)
 		static char bar_font[128];
 		if (!*bar_font) snprintf(bar_font, sizeof bar_font, "%s", conf_get("BAR_FONT", "sans:size=11,Symbols Nerd Font:size=11"));
 		conf_input(ui, "Fuente de la barra", "fontconfig, con el fallback de iconos", "BAR_FONT", bar_font, sizeof bar_font);
+	}
+	section(ui, "CURSOR DEL RATÓN");
+	if (!s.ncursors) {
+		ui_text(ui, ui->font_small, CX + 4, cy, "No hay temas de cursor (busca x11-themes/* o ponlos en ~/.icons)", ui->th.dim, 0);
+		cy += 30;
+	} else {
+		if (s.cursor_shown != s.cursor_sel) load_cursor_preview();
+		Rect c = row(ui, "Tema del cursor", "Solo en dwl; vale al volver a entrar");
+		Rect l = R(c.x, c.y + 2, 34, 32), m = R(c.x + 40, c.y, c.w - 80, 36), rr = R(c.x + c.w - 34, c.y + 2, 34, 32);
+		if (ui_button(ui, l, "‹", false)) s.cursor_sel = (s.cursor_sel + s.ncursors - 1) % s.ncursors;
+		if (ui_button(ui, rr, "›", false)) s.cursor_sel = (s.cursor_sel + 1) % s.ncursors;
+		if (ui_hover(ui, m) && ui->scroll) s.cursor_sel = (s.cursor_sel + s.ncursors + ui->scroll) % s.ncursors;
+		ui_rect(ui, m, 8, ui->th.card);
+		ui_text_in(ui, ui->font, m, s.cursors[s.cursor_sel], ui->th.fg, 0);
+		/* preview: arrow, hand, text, busy on a light and a dark tile */
+		Rect pv = R(CX, cy + 6, CW, 76);
+		ui_rect(ui, pv, 12, ui->th.panel);
+		static const char *cap[4] = { "normal", "enlace", "texto", "ocupado" };
+		int tw = (CW - 190) / 4;
+		for (int i = 0; i < 4; i++) {
+			Rect t = R(CX + 12 + i * tw, pv.y + 8, tw - 12, 60);
+			ui_rect(ui, R(t.x, t.y, 56, 60), 10, (i % 2) ? 0xf2f0f6ff : 0x2a2733ff);
+			if (s.cursor_img[i]) ui_image(ui, s.cursor_img[i], R(t.x + 10, t.y + 12, 36, 36));
+			else ui_text_in(ui, ui->font, R(t.x, t.y, 56, 60), "?", 0x8f89a8ff, 0);
+			ui_text_in(ui, ui->font_small, R(t.x + 62, t.y, tw - 66, 60), cap[i], ui->th.dim, -1);
+		}
+		bool applied = !strcmp(conf_get("CURSOR_THEME", ""), s.cursors[s.cursor_sel]);
+		if (ui_button(ui, R(CX + CW - 160, pv.y + 21, 146, 34), applied ? "En uso" : "Usar este", !applied) && !applied) {
+			char cmd[160], out[300];
+			snprintf(cmd, sizeof cmd, "vanta-cursor set '%s' 2>&1 | tail -n 1", s.cursors[s.cursor_sel]);
+			if (strchr(s.cursors[s.cursor_sel], '\'')) toast("Nombre de tema raro%s", "");
+			else if (ui_run_cmd(cmd, out, sizeof out) == 0) {
+				conf_load();
+				out[strcspn(out, "\n")] = 0;
+				toast("%s", out);
+			}
+		}
+		cy += 92;
 	}
 	section(ui, "FONDO");
 	{
@@ -798,7 +973,13 @@ page_system(Ui *ui)
 		NULL, "vanta-clip daemon", "pkill -f 'wl-paste --type text --watch vanta-clip'", "CLIP_HISTORY", 1);
 	sys_row(ui, "Luz nocturna", "wlsunset", s.has[H_SUNSET],
 		NULL, "wlsunset -t 4000 -T 6500 -l 0 -L 0", "pkill -x wlsunset", "NIGHT_LIGHT", 0);
-	sys_row(ui, "Notificaciones", "mako", s.has[H_MAKO], NULL, "mako", "pkill -x mako", "NOTIFICATIONS", 0);
+	sys_row(ui, "Notificaciones", "mako, con los colores del tema", s.has[H_MAKO], NULL,
+		"vanta-notify daemon", "pkill -x mako", "NOTIFICATIONS", 1);
+	if (s.has[H_MAKO] && conf_get_int("NOTIFICATIONS", 1))
+		sys_row(ui, "No molestar", "Silencia todo (también en la campana de la barra)", true, NULL,
+			"vanta-notify mute on", "vanta-notify mute off", "NOTIFY_MUTE", 0);
+	sys_row(ui, "Capturas de pantalla", s.has[H_SLURP] ? "Impr: todo · Shift+Impr: área (grim + slurp)" : "Impr: todo (grim; slurp para área)",
+		s.has[H_GRIM], NULL, "true", "true", "SCREENSHOTS", 0);
 	sys_row(ui, "Bloqueo automático", "swayidle + swaylock", s.has[H_IDLE] && s.has[H_LOCK],
 		NULL, "vanta-idle", "pkill -x swayidle", "AUTO_LOCK", 0);
 	conf_stepper(ui, "Minutos para bloquear", NULL, "LOCK_MINUTES", 10, 1, 120, 1);
@@ -926,10 +1107,9 @@ frame(Ui *ui, void *data)
 	if (*s.msg && time(NULL) - s.msg_t < 5) {
 		int w = ui_text_width(ui->font_small, s.msg) + 28;
 		Rect r = R(CX + (CW - w) / 2, ui->h - 46, w, 32);
-		ui_rect(ui, r, 16, t->card | 0xff);
-		ui_rect(ui, r, 16, 0x00000080);
-		ui_border(ui, r, 16, t->line);
-		ui_text_in(ui, ui->font_small, r, s.msg, t->fg, 0);
+		/* inverted colors: readable on dark and light themes */
+		ui_rect(ui, r, 16, t->fg | 0xff);
+		ui_text_in(ui, ui->font_small, r, s.msg, t->bg | 0xff, 0);
 	}
 	if (s.keys_dirty && s.tab != T_KEYS) {
 		save_keys();

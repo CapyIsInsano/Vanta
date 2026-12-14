@@ -24,6 +24,11 @@ for bin in fuzzel wpctl swaybg wl-copy wlr-randr; do
 	command -v "$bin" >/dev/null || say "Aviso: no encuentro '$bin' (se usa en la barra)."
 done
 command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
+opt=
+for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl; do
+	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
+done
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo):  sudo emerge -av$opt"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
@@ -37,7 +42,7 @@ fi
 $SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
 
 # --- ventanas en C (ajustes y fondos) --------------------------------
-say "Compilando vanta-settings y vanta-wall"
+say "Compilando vanta-settings, vanta-wall y vanta-popup"
 make -C "$REPO_DIR/ui" clean >/dev/null
 make -C "$REPO_DIR/ui" >/dev/null
 $SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null
@@ -82,9 +87,11 @@ if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 fi
 
 # atajos: importa los de tu config.h de dwl a keys.conf (no toca config.h)
-vanta-keys init || true
+vanta-dwl init || true
+# colores del tema a mako/barra si ya hay sesión corriendo
+[ -n "${WAYLAND_DISPLAY:-}" ] && vanta-theme apply >/dev/null 2>&1 || true
 
 say "Listo. Pasos que faltan (una sola vez):"
 say "  1) ~/.config/dwl/autostart.sh: usa vanta-autostart y exec vanta-bar (ejemplo en $REPO_DIR/dwl/autostart.sh)"
-say "  2) Atajos Mod+P, Mod+W, Mod+, : vanta-keys apply  (o Ajustes > Atajos > Aplicar); recompila dwl"
+say "  2) Atajos, MODKEY, bordes y separación de ventanas: vanta-dwl apply  (o Ajustes > Atajos > Aplicar); recompila dwl"
 say "  3) Cierra sesión y entra de nuevo a dwl"

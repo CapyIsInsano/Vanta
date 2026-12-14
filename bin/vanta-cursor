@@ -1,0 +1,62 @@
+#!/bin/sh
+# vanta-cursor: tema del ratón SOLO para la sesión de dwl (Niri no se toca).
+# Uso: vanta-cursor list
+#      vanta-cursor set TEMA [TAMAÑO]
+#
+# Cómo: escribe ~/.config/vanta/env (export XCURSOR_THEME/XCURSOR_SIZE) y hace que
+# ~/.config/dwl/session.sh lo lea antes de arrancar dwl (una línea, con copia
+# .vanta-bak). dwl y lo que abras desde él heredan el tema. Vale al volver a entrar.
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
+CONF=$CONF_DIR/vanta.conf
+ENVF=$CONF_DIR/env
+SESSION=${DWL_SESSION:-$HOME/.config/dwl/session.sh}
+LINE='[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env"  # vanta'
+
+setconf() {
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+	else
+		mkdir -p "$CONF_DIR" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+	fi
+}
+
+themes() {
+	for d in "$HOME/.local/share/icons" "$HOME/.icons" /usr/share/icons; do
+		for t in "$d"/*/cursors; do
+			[ -d "$t" ] || continue
+			t=${t%/cursors}; t=${t##*/}
+			[ "$t" = default ] || echo "$t"
+		done
+	done | awk '!seen[$0]++'
+}
+
+case $1 in
+	list) themes ;;
+	set)
+		t=$2 size=${3:-24}
+		[ -n "$t" ] || { echo "uso: vanta-cursor set TEMA [TAMAÑO]" >&2; exit 1; }
+		themes | grep -qx "$t" || { echo "vanta-cursor: no encuentro el tema '$t'" >&2; exit 1; }
+		case $size in *[!0-9]*|'') size=24 ;; esac
+		mkdir -p "$CONF_DIR"
+		# conserva otras líneas que hayas puesto en env
+		{ [ -r "$ENVF" ] && grep -v '^export XCURSOR_' "$ENVF"
+		  echo "export XCURSOR_THEME='$t'"
+		  echo "export XCURSOR_SIZE=$size"; } > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"
+		setconf CURSOR_THEME "$t"
+		setconf CURSOR_SIZE "$size"
+		if [ -f "$SESSION" ] && ! grep -qF '/vanta/env' "$SESSION"; then
+			[ -e "$SESSION.vanta-bak" ] || cp -p "$SESSION" "$SESSION.vanta-bak"
+			# justo después del shebang (o al inicio si no tiene)
+			awk -v l="$LINE" 'NR == 1 && /^#!/ { print; print l; done = 1; next }
+				NR == 1 { print l; done = 1 } { print }' "$SESSION" > "$SESSION.tmp" &&
+				cat "$SESSION.tmp" > "$SESSION" && rm -f "$SESSION.tmp"
+			echo "Agregué una línea a $SESSION (copia en $SESSION.vanta-bak)"
+		elif [ ! -f "$SESSION" ]; then
+			echo "No encontré $SESSION: agrega esto antes de arrancar dwl:" >&2
+			echo "  $LINE" >&2
+		fi
+		# lo que se abra desde la barra/lanzador ya lo usa
+		echo "Cursor: $t ($size px). Cierra sesión y vuelve a entrar para dwl." ;;
+	*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
