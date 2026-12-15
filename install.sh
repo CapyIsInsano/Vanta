@@ -29,7 +29,7 @@ for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnes
 	swaylock:gui-apps/swaylock mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg; do
 	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video):  sudo emerge -av$opt   (lista completa en el README)"
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
