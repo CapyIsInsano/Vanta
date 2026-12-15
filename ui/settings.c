@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.4"
+#define VERSION "0.4.1"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };

@@ -392,43 +392,86 @@ count_dirs(const char *path, int depth)
 	return n;
 }
 
+/* GPU: PCI id -> nombre, en cascada (la idea viene de gpu.c de zukifetch, de Capy):
+ *   1. tabla embebida (gpu_ids.h, de pci.ids, solo GPUs Intel/AMD/NVIDIA; ~100 KB en disco,
+ *      en RAM solo mientras está abierto el popup);
+ *   2. el pci.ids del sistema, para hardware más nuevo que la tabla;
+ *   3. "Fabricante (vvvv:dddd)". */
+#include "gpu_ids.h"
+
+static const char *
+gpu_vendor(unsigned vid)
+{
+	return vid == 0x8086 ? "Intel" : vid == 0x1002 ? "AMD" : vid == 0x10de ? "NVIDIA" : "";
+}
+
+/* antepone el fabricante salvo que el nombre ya empiece por él */
+static void
+gpu_compose(const char *prefix, const char *model, char *out, size_t n)
+{
+	size_t pl = strlen(prefix);
+	bool has = pl && !strncasecmp(model, prefix, pl) && model[pl] == ' ';
+	if (!pl || has) snprintf(out, n, "%s", model);
+	else snprintf(out, n, "%s %s", prefix, model);
+}
+
+static bool
+gpu_from_pci_ids(unsigned vid, unsigned did, char *out, size_t n)
+{
+	static const char *paths[] = { "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids",
+				       "/usr/local/share/pciids/pci.ids", "/var/lib/pciutils/pci.ids" };
+	for (size_t p = 0; p < sizeof paths / sizeof *paths; p++) {
+		FILE *f = fopen(paths[p], "r");
+		if (!f) continue;
+		char line[512];
+		bool in_vendor = false, found = false;
+		while (fgets(line, sizeof line, f)) {
+			if (line[0] == '#' || line[0] == '\n') continue;
+			if (line[0] != '\t') {
+				if (in_vendor) break;
+				in_vendor = line[4] == ' ' && strtoul(line, NULL, 16) == vid;
+				continue;
+			}
+			if (!in_vendor || line[1] == '\t' || strtoul(line + 1, NULL, 16) != did) continue;
+			char model[256];
+			snprintf(model, sizeof model, "%s", line + 7);
+			model[strcspn(model, "\n")] = 0;
+			char *a = strchr(model, '['), *b = a ? strchr(a + 1, ']') : NULL;
+			if (a && b && b > a + 1) { *b = 0; memmove(model, a + 1, (size_t)(b - a)); }
+			if (*model) { gpu_compose(gpu_vendor(vid), model, out, n); found = true; }
+			break;
+		}
+		fclose(f);
+		if (found) return true;
+	}
+	return false;
+}
+
 static void
 gpu_name(char *out, size_t cap)
 {
 	*out = 0;
-	char path[128], ven[16] = "", dev[16] = "";
-	for (int i = 0; i < 4 && !*ven; i++) {
+	unsigned vid = 0, did = 0;
+	for (int i = 0; i < 8 && !vid; i++) {
+		char path[96];
 		snprintf(path, sizeof path, "/sys/class/drm/card%d/device/vendor", i);
 		FILE *f = fopen(path, "r");
 		if (!f) continue;
-		if (fscanf(f, "0x%15s", ven) != 1) *ven = 0;
+		if (fscanf(f, "%x", &vid) != 1) vid = 0;
 		fclose(f);
 		snprintf(path, sizeof path, "/sys/class/drm/card%d/device/device", i);
-		if ((f = fopen(path, "r"))) { if (fscanf(f, "0x%15s", dev) != 1) *dev = 0; fclose(f); }
+		if ((f = fopen(path, "r"))) { if (fscanf(f, "%x", &did) != 1) did = 0; fclose(f); }
 	}
-	if (!*ven) return;
-	const char *vname = !strcmp(ven, "8086") ? "Intel" : !strcmp(ven, "1002") ? "AMD" :
-			    !strcmp(ven, "10de") ? "NVIDIA" : ven;
-	snprintf(out, cap, "%s %s", vname, dev);
-	static const char *ids[] = { "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids" };
-	FILE *f = NULL;
-	for (int i = 0; i < 3 && !f; i++) f = fopen(ids[i], "r");
-	if (!f) return;
-	char line[256];
-	bool in_vendor = false;
-	while (fgets(line, sizeof line, f)) {
-		if (line[0] != '\t') { in_vendor = !strncasecmp(line, ven, 4) && line[4] == ' '; continue; }
-		if (!in_vendor || line[1] == '\t' || strncasecmp(line + 1, dev, 4)) continue;
-		char *name = line + 5;
-		while (*name == ' ') name++;
-		name[strcspn(name, "\n")] = 0;
-		/* "TigerLake-LP GT2 [Iris Xe Graphics]" -> "Iris Xe Graphics" */
-		char *b = strchr(name, '['), *e = b ? strchr(b, ']') : NULL;
-		if (b && e) { *e = 0; name = b + 1; }
-		snprintf(out, cap, "%s %s", vname, name);
-		break;
-	}
-	fclose(f);
+	if (!vid) return;
+	for (size_t i = 0; i < sizeof gpu_ids / sizeof *gpu_ids; i++)
+		if (gpu_ids[i].vid == vid && gpu_ids[i].did == did) {
+			gpu_compose(gpu_vendor(vid), gpu_ids[i].name, out, cap);
+			return;
+		}
+	if (gpu_from_pci_ids(vid, did, out, cap)) return;
+	const char *v = gpu_vendor(vid);
+	if (*v) snprintf(out, cap, "%s (%04x:%04x)", v, vid, did);
+	else snprintf(out, cap, "GPU %04x:%04x", vid, did);
 }
 
 static void

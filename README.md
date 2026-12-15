@@ -206,6 +206,12 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
 - **Esquinas redondeadas de ventanas: no incluidas.** dwl 0.7 dibuja con el renderer de wlroots, que no redondea;
   hace falta parchear dwl con SceneFX (`gui-libs/scenefx`, GURU), que cambia el renderer y sube el consumo.
 
+## 0.4.1
+
+- La GPU de la info del sistema sale con nombre ("Intel Iris Xe Graphics") aunque no tengas `sys-apps/hwdata`:
+  tabla embebida de GPUs Intel/AMD/NVIDIA (`ui/gpu_ids.h`, ~2400 modelos), luego el `pci.ids` del sistema y al final
+  "Intel (8086:xxxx)". Idea del gpu.c de zukifetch. Para regenerar la tabla: `tools/gen_gpu_ids.py pci.ids > ui/gpu_ids.h`.
+
 ## Licencia
 
-`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). El resto del repo también se distribuye como GPL-3.0.
+`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público. `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+) (Sean Barrett). El resto del repo también se distribuye como GPL-3.0.

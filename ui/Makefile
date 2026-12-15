@@ -36,7 +36,7 @@ vanta-settings: settings.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-popup: popup.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-popup.o: popup.c ui.h
+popup.o: popup.c ui.h gpu_ids.h
 vanta-osd: osd.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 osd.o: osd.c ui.h
