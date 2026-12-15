@@ -16,6 +16,7 @@ if [ ! -d "$VANTA_DIR/.git" ]; then
 fi
 
 cd "$VANTA_DIR" || exit 1
+export GIT_PAGER=cat PAGER=cat   # en la terminal de Ajustes no debe abrirse less
 git fetch --quiet origin || { echo "No pude conectar con GitHub"; exit 1; }
 behind=$(git rev-list --count HEAD..@{u} 2>/dev/null || echo 0)
 if [ "$1" = check ]; then
@@ -27,7 +28,7 @@ if [ "$behind" -eq 0 ]; then
 	exit 0
 fi
 echo ":: Cambios nuevos:"
-git log --oneline HEAD..@{u}
+git --no-pager log --oneline HEAD..@{u}
 git pull --ff-only || { echo "No pude actualizar (¿cambios locales en $VANTA_DIR?)"; exit 1; }
 ./install.sh
 echo ":: Listo. La barra y los atajos nuevos se notan al volver a entrar a la sesión."
