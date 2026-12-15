@@ -219,6 +219,13 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   (vanta-ui), vive solo mientras eliges. Shift+Impr captura todo. Tu keys.conf se actualiza solo al correr `vanta-dwl init/apply`.
 - **Foto de perfil** recortada en círculo de verdad (con antialiasing), sin esquinas.
 
+## 0.4.3
+- Ajustes: el scroll ya funciona en cualquier pestaña desde que abres el menú (antes la columna derecha de Apariencia/Pantallas ignoraba la rueda). Scroll suave con touchpad y teclas RePág/AvPág/Inicio/Fin.
+- Selectores ‹ › (iconos, cursor, resolución): la rueda podía dar un índice negativo y crashear; arreglado.
+- Valores con espacios o comillas (tema de cursor, rutas de fondo) ya no rompen vanta.conf ni ~/.config/vanta/env.
+- El daemon de notificaciones arranca en segundo plano (no retrasa el autostart).
+- dwlb: la caché de iconos de apps ya no libera un icono que la barra está mostrando.
+
 ## Licencia
 
 `bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público. `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+) (Sean Barrett). El resto del repo también se distribuye como GPL-3.0.

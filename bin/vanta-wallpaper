@@ -25,7 +25,7 @@ setconf() { # KEY VALUE
 	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
 	if grep -q "^$1=" "$CONF" 2>/dev/null; then
 		tmp=$CONF.tmp
-		awk -v k="$1" -v v="'$v'" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
+		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
 	else
 		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
 	fi

@@ -226,7 +226,7 @@ frame(Ui *ui, void *data)
 		if (row_y < a->scroll) a->scroll = row_y;
 		if (row_y + TH + 40 > a->scroll + view_h) a->scroll = row_y + TH + 40 - view_h;
 	}
-	if (ui->scroll && ui->my > TOP) a->scroll += ui->scroll * 60;
+	if (ui->scroll_px && ui->my > TOP) a->scroll += (int)(ui->scroll_px * 4);	/* 60 px per wheel notch, smooth on a touchpad */
 	if (a->scroll > max_scroll) a->scroll = max_scroll;
 	if (a->scroll < 0) a->scroll = 0;
 

@@ -38,6 +38,7 @@ typedef struct {
 
 struct UiPriv {
 	bool plain;		/* no panel background (fullscreen selector) */
+	double scroll_acc;	/* touchpad scroll not yet turned into a step */
 	const char *cur_output;	/* output the surface is on (wl_surface.enter) */
 	struct wl_display *dpy;
 	struct wl_registry *reg;
@@ -864,7 +865,15 @@ pt_axis(void *data, struct wl_pointer *p, uint32_t t, uint32_t axis, wl_fixed_t 
 	(void)p; (void)t;
 	Ui *ui = data;
 	if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
-	ui->scroll += wl_fixed_to_double(v) > 0 ? 1 : -1;
+	/* a wheel notch is ~15 units; a touchpad sends many small ones. Steps
+	 * (for lists and ‹ › choosers) come out every 15 units, so a touchpad
+	 * no longer flies through them. */
+	double d = wl_fixed_to_double(v);
+	struct UiPriv *pp = ui->priv;
+	ui->scroll_px += d;
+	pp->scroll_acc += d;
+	while (pp->scroll_acc >= 15) { ui->scroll++; pp->scroll_acc -= 15; }
+	while (pp->scroll_acc <= -15) { ui->scroll--; pp->scroll_acc += 15; }
 	ui->dirty = true;
 }
 static void pt_frame(void *d, struct wl_pointer *p) { (void)d; (void)p; }
@@ -1208,6 +1217,7 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	/* input of this frame is consumed */
 	ui->clicked = ui->rclicked = false;
 	ui->scroll = 0;
+	ui->scroll_px = 0;
 	ui->key = 0;
 	ui->text[0] = 0;
 }

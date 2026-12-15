@@ -12,12 +12,13 @@ ENVF=$CONF_DIR/env
 SESSION=${DWL_SESSION:-$HOME/.config/dwl/session.sh}
 LINE='[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env"  # vanta'
 
-setconf() {
+setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
+	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
 	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
 			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
 	else
-		mkdir -p "$CONF_DIR" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
 	fi
 }
 
@@ -41,7 +42,7 @@ case $1 in
 		mkdir -p "$CONF_DIR"
 		# conserva otras líneas que hayas puesto en env
 		{ [ -r "$ENVF" ] && grep -v '^export XCURSOR_' "$ENVF"
-		  echo "export XCURSOR_THEME='$t'"
+		  printf "export XCURSOR_THEME='%s'\n" "$(printf '%s' "$t" | sed "s/'/'\\\\''/g")"
 		  echo "export XCURSOR_SIZE=$size"; } > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"
 		setconf CURSOR_THEME "$t"
 		setconf CURSOR_SIZE "$size"

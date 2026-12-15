@@ -630,7 +630,17 @@ app_lookup(const char *id)
 	if (!id || !*id) return NULL;
 	for (size_t i = 0; i < LENGTH(app_cache); i++)
 		if (!strcmp(app_cache[i].id, id)) return &app_cache[i];
-	AppInfo *a = &app_cache[app_next++ % LENGTH(app_cache)];
+	/* reuse a slot that no bar is showing right now */
+	AppInfo *a = NULL;
+	for (size_t tries = 0; tries < LENGTH(app_cache) && !a; tries++) {
+		AppInfo *c = &app_cache[app_next++ % LENGTH(app_cache)];
+		bool shown = false;
+		Bar *b;
+		wl_list_for_each(b, &bar_list, link)
+			if (b->app == c) shown = true;
+		if (!shown) a = c;
+	}
+	if (!a) return NULL;
 	if (a->icon) pixman_image_unref(a->icon);
 	memset(a, 0, sizeof *a);
 	snprintf(a->id, sizeof a->id, "%s", id);

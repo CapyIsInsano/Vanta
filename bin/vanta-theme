@@ -24,12 +24,13 @@ rosa      191724e6 e0def4 908caa ebbcba 191724 eb6f92
 bosque    141a16e6 e3eadf 87978a 8fc89a 101612 e8a07a
 claro     f4f2f8ee 26222f 7a7590 7c5cd6 ffffff d6456b'
 
-setconf() { # KEY VALUE
+setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
+	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
 	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		awk -v k="$1" -v v="$2" 'index($0, k "=") == 1 { print k "=" v; next } { print }' \
+		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
 			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
 	else
-		mkdir -p "$CONF_DIR" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
 	fi
 }
 

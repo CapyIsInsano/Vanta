@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.4.2"
+#define VERSION "0.4.3"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -93,6 +93,14 @@ typedef struct {
 } S;
 
 static S s;
+
+/* next index when the wheel moves over a ‹ › chooser (always in range) */
+static int
+wheel_step(int cur, int n, int dir)
+{
+	if (n <= 0) return 0;
+	return ((cur + (dir > 0 ? 1 : -1)) % n + n) % n;
+}
 
 static void
 toast(const char *fmt, const char *arg)
@@ -847,7 +855,7 @@ page_look(Ui *ui)
 		int old = s.icon_sel;
 		if (ui_button(ui, l, "‹", false)) s.icon_sel = (s.icon_sel + s.nicons - 1) % s.nicons;
 		if (ui_button(ui, rr, "›", false)) s.icon_sel = (s.icon_sel + 1) % s.nicons;
-		if (ui_hover(ui, m) && ui->scroll) s.icon_sel = (s.icon_sel + s.nicons + ui->scroll) % s.nicons;
+		if (ui_hover(ui, m) && ui->scroll) { s.icon_sel = wheel_step(s.icon_sel, s.nicons, ui->scroll); ui->scroll = 0; ui->scroll_px = 0; }
 		ui_rect(ui, m, 8, ui->th.card);
 		ui_text_in(ui, ui->font, m, s.icon_themes[s.icon_sel], ui->th.fg, 0);
 		if (old != s.icon_sel) conf_set("ICON_THEME", s.icon_sel ? s.icon_themes[s.icon_sel] : "");
@@ -868,7 +876,7 @@ page_look(Ui *ui)
 		Rect l = R(c.x, c.y + 2, 34, 32), m = R(c.x + 40, c.y, c.w - 80, 36), rr = R(c.x + c.w - 34, c.y + 2, 34, 32);
 		if (ui_button(ui, l, "‹", false)) s.cursor_sel = (s.cursor_sel + s.ncursors - 1) % s.ncursors;
 		if (ui_button(ui, rr, "›", false)) s.cursor_sel = (s.cursor_sel + 1) % s.ncursors;
-		if (ui_hover(ui, m) && ui->scroll) s.cursor_sel = (s.cursor_sel + s.ncursors + ui->scroll) % s.ncursors;
+		if (ui_hover(ui, m) && ui->scroll) { s.cursor_sel = wheel_step(s.cursor_sel, s.ncursors, ui->scroll); ui->scroll = 0; ui->scroll_px = 0; }
 		ui_rect(ui, m, 8, ui->th.card);
 		ui_text_in(ui, ui->font, m, s.cursors[s.cursor_sel], ui->th.fg, 0);
 		/* preview: arrow, hand, text, busy on a light and a dark tile */
@@ -958,7 +966,7 @@ page_screens(Ui *ui)
 			if (o->nmodes) {
 				if (ui_button(ui, l, "‹", false)) o->mode = (o->mode + o->nmodes - 1) % o->nmodes;
 				if (ui_button(ui, rr, "›", false)) o->mode = (o->mode + 1) % o->nmodes;
-				if (ui_hover(ui, m) && ui->scroll) o->mode = (o->mode + o->nmodes + ui->scroll) % o->nmodes;
+				if (ui_hover(ui, m) && ui->scroll && o->nmodes) { o->mode = wheel_step(o->mode, o->nmodes, ui->scroll); ui->scroll = 0; ui->scroll_px = 0; }
 				ui_rect(ui, m, 8, ui->th.card);
 				char mm[48];
 				snprintf(mm, sizeof mm, "%s Hz", o->modes[o->mode]);
@@ -1139,11 +1147,6 @@ frame(Ui *ui, void *data)
 	int view_h = ui->h - TOP - 16;
 	Rect view = R(SIDE_W, TOP, ui->w - SIDE_W, view_h);
 	int *sc = &s.scroll[s.tab];
-	if (ui->scroll && ui_hover(ui, view) && !(s.tab == T_SCREENS && ui->mx > CX + CW - 370) &&
-	    !(s.tab == T_LOOK && ui->mx > CX + CW - 370)) {
-		*sc += ui->scroll * 48;
-		ui->scroll = 0;
-	}
 	int max = s.content_h > view_h ? s.content_h - view_h : 0;
 	if (*sc > max) *sc = max;
 	if (*sc < 0) *sc = 0;
@@ -1168,6 +1171,34 @@ frame(Ui *ui, void *data)
 	ui->clicked = clicked;
 	s.content_h = cy - start + 12;
 	ui_clip(ui, NULL);
+
+	/* page scroll goes last: a widget under the pointer that uses the wheel
+	 * (icon/cursor theme, resolution) already took it; anywhere else scrolls.
+	 * Smooth: follows the real distance (touchpad), ~48 px per wheel notch. */
+	if ((ui->scroll || ui->scroll_px) && ui_hover(ui, view)) {
+		max = s.content_h > view_h ? s.content_h - view_h : 0;
+		int old = *sc;
+		*sc += (int)(ui->scroll_px * 3.2);
+		if (*sc > max) *sc = max;
+		if (*sc < 0) *sc = 0;
+		if (*sc != old) ui->dirty = true;	/* redraw with the new offset */
+		ui->scroll = 0;
+		ui->scroll_px = 0;
+	}
+	if (ui->key && !ui->focus && s.capture < 0) {
+		int step = 0;
+		if (ui->key == XKB_KEY_Page_Down) step = view_h - 60;
+		else if (ui->key == XKB_KEY_Page_Up) step = -(view_h - 60);
+		else if (ui->key == XKB_KEY_Home) step = -*sc;
+		else if (ui->key == XKB_KEY_End) step = max;
+		if (step) {
+			max = s.content_h > view_h ? s.content_h - view_h : 0;
+			*sc += step;
+			if (*sc > max) *sc = max;
+			if (*sc < 0) *sc = 0;
+			ui->dirty = true;
+		}
+	}
 
 	if (max > 0) {
 		int bh = view_h * view_h / s.content_h;

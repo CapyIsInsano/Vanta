@@ -30,7 +30,8 @@ struct Ui {
 	/* input of the current frame */
 	int mx, my;
 	bool mdown, clicked, rclicked;
-	int scroll;			/* +1 down, -1 up */
+	int scroll;			/* wheel steps this frame: +down, -up */
+	double scroll_px;		/* the same in pixels (touchpads give small amounts) */
 	uint32_t key;			/* xkb keysym pressed this frame, 0 = none */
 	uint32_t mods;			/* UI_MOD_* */
 	char text[16];			/* utf-8 typed this frame */
