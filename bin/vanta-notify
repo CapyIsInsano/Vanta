@@ -3,11 +3,76 @@
 # Uso: vanta-notify [-u low|normal|critical] TÍTULO [TEXTO]
 #      vanta-notify daemon              (arranca mako con los colores del tema)
 #      vanta-notify mute on|off|toggle  (no molestar; se guarda en NOTIFY_MUTE)
+#      vanta-notify history | clear     (historial: ~/.local/state/vanta/notifications)
+#      vanta-notify log ID              (lo llama mako con on-notify; guarda la notificación)
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 CONF=$CONF_DIR/vanta.conf
 NOTIFICATIONS=1 NOTIFY_MUTE=0
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
+HIST=${XDG_STATE_HOME:-$HOME/.local/state}/vanta/notifications
+HIST_MAX=100
+
+# makoctl list -j -> "app<TAB>resumen<TAB>cuerpo" de la notificación ID.
+# Sirve para el JSON de mako <= 1.8 ({"type":"s","data":X}) y para valores directos.
+PARSE='# makoctl list -j -> "app\tsummary\tbody" de la notificación con id == ID
+# Vale para el JSON viejo ({"type":"s","data":X}) y para valores directos.
+function flush_val(v) {
+	if (key[depth] != "") {
+		k = key[depth]
+		if (k == "data" && wrap[depth] != "") { f[depth - 1, wrap[depth]] = v }
+		else f[depth, k] = v
+		key[depth] = ""
+	}
+}
+{ s = s $0 "\n" }
+END {
+	n = length(s); depth = 0; i = 1
+	while (i <= n) {
+		c = substr(s, i, 1)
+		if (c == "\"") {
+			str = ""; i++
+			while (i <= n) {
+				c = substr(s, i, 1)
+				if (c == "\\") {
+					d = substr(s, i + 1, 1)
+					if (d == "n") str = str " "; else if (d == "t") str = str " "; else if (d == "u") { str = str "?"; i += 4 } else str = str d
+					i += 2; continue
+				}
+				if (c == "\"") break
+				str = str c; i++
+			}
+			i++
+			# ¿clave o valor?
+			j = i; while (substr(s, j, 1) ~ /[ \t\n]/) j++
+			if (substr(s, j, 1) == ":") { key[depth] = str; i = j + 1 }
+			else flush_val(str)
+			continue
+		}
+		if (c == "{") {
+			depth++
+			wrap[depth] = key[depth - 1]; key[depth - 1] = ""
+			i++; continue
+		}
+		if (c == "}") {
+			app = f[depth, "app-name"]; if (app == "") app = f[depth, "app_name"]
+			if (f[depth, "id"] != "" && f[depth, "id"] == ID && !done) {
+				gsub(/\t/, " ", app); sm = f[depth, "summary"]; gsub(/\t/, " ", sm); b = f[depth, "body"]; gsub(/\t/, " ", b)
+				print app "\t" sm "\t" b; done = 1
+			}
+			for (k in f) { split(k, p, SUBSEP); if (p[1] == depth) delete f[k] }
+			wrap[depth] = ""; key[depth] = ""; depth--; i++; continue
+		}
+		if (c ~ /[-0-9tfn]/) {
+			tok = ""
+			while (i <= n && substr(s, i, 1) ~ /[-0-9.eE+a-z]/) { tok = tok substr(s, i, 1); i++ }
+			flush_val(tok); continue
+		}
+		if (c == "[" || c == "]") { if (c == "[") key[depth] = key[depth]; i++; continue }
+		i++
+	}
+}
+'
 
 setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
 	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
@@ -35,6 +100,30 @@ case $1 in
 		i=0
 		while [ $i -lt 20 ] && ! makoctl mode >/dev/null 2>&1; do sleep 0.1; i=$((i + 1)); done
 		[ "$NOTIFY_MUTE" = 1 ] && mode on
+		exit 0 ;;
+	log)
+		[ -n "${2:-}" ] || exit 0
+		out=$(makoctl list -j 2>/dev/null) || out=$(makoctl list 2>/dev/null) || exit 0
+		line=$(printf '%s\n' "$out" | awk -v ID="$2" "$PARSE")
+		[ -n "$line" ] || exit 0
+		mkdir -p "${HIST%/*}"
+		printf '%s\t%s\n' "$(date +%s)" "$line" >> "$HIST"
+		# recorta sin reescribir en cada notificación
+		n=$(wc -l < "$HIST")
+		if [ "$n" -gt $((HIST_MAX + 50)) ]; then
+			tail -n "$HIST_MAX" "$HIST" > "$HIST.tmp" && mv "$HIST.tmp" "$HIST"
+		fi
+		vanta-status -r 2>/dev/null
+		exit 0 ;;
+	history)
+		[ -r "$HIST" ] || exit 0
+		awk -F '\t' '{ printf "%s  %s: %s%s\n", strftime("%d/%m %H:%M", $1), $2, $3, ($4 != "" ? " — " $4 : "") }' "$HIST" 2>/dev/null ||
+			cut -f 2- "$HIST" | tr '\t' ' '
+		exit 0 ;;
+	clear)
+		rm -f "$HIST"
+		has makoctl && makoctl dismiss -a >/dev/null 2>&1
+		vanta-status -r 2>/dev/null
 		exit 0 ;;
 	mute)
 		case $2 in

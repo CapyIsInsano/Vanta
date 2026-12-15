@@ -26,10 +26,10 @@ done
 command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
 opt=
 for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl \
-	swaylock:gui-apps/swaylock mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg; do
+	swaylock:gui-apps/swaylock mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil; do
 	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video, brillo de monitores externos):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"

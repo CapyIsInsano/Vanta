@@ -49,7 +49,8 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | bluez (`bluetoothctl`) | Menú de Bluetooth |
 | mako + libnotify (`notify-send`) | Notificaciones y no molestar |
 | grim (+ slurp) | Capturas (slurp solo para `vanta-shot output`) |
-| brightnessctl | Brillo |
+| brightnessctl | Brillo de la pantalla del portátil |
+| ddcutil | Brillo de monitores externos por DDC/CI (cargar `i2c-dev` y estar en el grupo `i2c`) |
 | power-profiles-daemon | Perfil de energía |
 | wlr-randr | Pestaña Pantallas y capturas en varios monitores |
 | wlsunset | Luz nocturna |
@@ -102,7 +103,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo apt install wtype network-manager bluez mako-notifier libnotify-bin grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver bc pci.ids
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver bc pci.ids ddcutil
    ```
    - mpvpaper: búscalo con `apt search mpvpaper`; si no aparece **(✗)**, [compílalo](#compilar-desde-el-código).
    - swaylock-effects **(✗)**: usa swaylock normal (sin reloj ni desenfoque).
@@ -120,7 +121,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo dnf install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ddcutil
    ```
    - `power-profiles-daemon` en Fedora 41 o más nuevo se llama `tuned-ppd` (el comando `powerprofilesctl` es el mismo).
    - ffmpeg y el driver de video por hardware vienen de RPM Fusion:
@@ -138,7 +139,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo pacman -S --needed wtype networkmanager bluez bluez-utils mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver bc hwdata ttf-nerd-fonts-symbols
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver bc hwdata ttf-nerd-fonts-symbols ddcutil
    ```
    - Desde el AUR (con `yay` o `paru`): `yay -S mpvpaper swaylock-effects`
    - **Artix** (sin systemd): instala también los servicios de tu init, por ejemplo `networkmanager-openrc bluez-openrc` (o `-runit`, `-s6`, `-dinit`), y `elogind`.
@@ -155,7 +156,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo zypper in wtype NetworkManager bluez mako libnotify-tools grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ffmpeg intel-media-driver
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ffmpeg intel-media-driver ddcutil
    ```
    - El ffmpeg completo y los codecs vienen del repo Packman.
    - mpvpaper y swaylock-effects: búscalos en OBS (software.opensuse.org) o [compílalos](#compilar-desde-el-código).
@@ -189,7 +190,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
    sudo emerge -av gui-apps/wtype net-misc/networkmanager net-wireless/bluez gui-apps/mako x11-libs/libnotify \
      gui-apps/grim gui-apps/slurp app-misc/brightnessctl sys-power/power-profiles-daemon gui-apps/wlr-randr \
      gui-apps/wlsunset gui-apps/swayidle gui-apps/swaylock gui-apps/mpvpaper media-video/ffmpeg \
-     media-libs/libva-intel-media-driver sys-devel/bc sys-apps/hwdata
+     media-libs/libva-intel-media-driver sys-devel/bc sys-apps/hwdata app-misc/ddcutil
    ```
    - Son GURU: `wtype`, `brightnessctl`, `wlr-randr`, `wlsunset`, `mpvpaper` y `swaylock-effects` (este último en lugar de `swaylock`, para tener reloj y desenfoque).
    - Para mpvpaper: `media-video/mpv` con USE `libmpv`.
@@ -210,7 +211,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
 4. Opcionales:
    ```sh
    sudo xbps-install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl power-profiles-daemon \
-     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver bc hwids nerd-fonts-symbols-ttf
+     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver bc hwids nerd-fonts-symbols-ttf ddcutil
    ```
    - `intel-media-driver` está en el repo nonfree: `sudo xbps-install void-repo-nonfree` primero.
    - Servicios (runit): `sudo ln -s /etc/sv/{dbus,elogind,NetworkManager,bluetoothd} /var/service/`
@@ -234,7 +235,7 @@ Alpine usa musl y BusyBox, así que la info del sistema va a decir "Alpine BusyB
 4. Opcionales:
    ```sh
    doas apk add wtype networkmanager networkmanager-cli bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver bc hwdata-pci
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver bc hwdata-pci ddcutil
    ```
    - Servicios (OpenRC): `doas rc-update add dbus && doas rc-update add elogind && doas rc-update add networkmanager && doas rc-update add bluetooth`
    - Si algún script falla con las herramientas de BusyBox, instala las de GNU: `doas apk add coreutils gawk`.
@@ -248,8 +249,9 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
    environment.systemPackages = with pkgs; [
      fuzzel wireplumber swaybg wl-clipboard git
      wtype mako libnotify grim slurp brightnessctl wlr-randr wlsunset swayidle swaylock-effects
-     mpvpaper ffmpeg bc hwdata
+     mpvpaper ffmpeg bc hwdata ddcutil
    ];
+   hardware.i2c.enable = true;            # ddcutil: brillo de monitores externos (y agrega tu usuario al grupo i2c)
    fonts.packages = [ pkgs.nerd-fonts.symbols-only ];
    services.pipewire = { enable = true; wireplumber.enable = true; };
    networking.networkmanager.enable = true;
@@ -334,6 +336,18 @@ Para lo que tu distro no tenga. Todo se instala en `/usr/local`.
 | swaylock-effects | github.com/jirutka/swaylock-effects | meson + ninja (pide pam o shadow, cairo) |
 | brightnessctl | github.com/Hummer12007/brightnessctl | `make && sudo make install` |
 | dwl | codeberg.org/dwl/dwl | ver [Paso 0](#paso-0-dwl-y-los-atajos) |
+
+## Brillo de monitores externos (ddcutil)
+
+Los monitores externos cambian el brillo por DDC/CI. Con `ddcutil` instalado, Vanta los encuentra solo. Para que funcione sin root:
+
+```sh
+echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf   # OpenRC en Gentoo: agrega "i2c-dev" a modules= en /etc/conf.d/modules
+sudo modprobe i2c-dev
+sudo groupadd -f i2c && sudo usermod -aG i2c "$USER"        # y una regla udev: KERNEL=="i2c-[0-9]*", GROUP="i2c", MODE="0660"
+```
+
+Vuelve a entrar y prueba con `ddcutil detect`. También tienes que activar DDC/CI en el menú del monitor (en los MSI suele venir activado).
 
 ## Después de instalar
 

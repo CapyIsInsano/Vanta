@@ -27,7 +27,7 @@ static const char *mode_names[] = { "wifi", "volume", "battery", "calendar", "po
 
 typedef struct { char name[96]; int signal; char sec[32]; bool active, known; } Net;
 typedef struct { int id; char name[96]; bool def; } Sink;
-typedef struct { char mac[24]; char name[80]; bool connected; } Dev;
+typedef struct { char mac[24]; char name[80]; bool connected; int battery; char right[40]; } Dev;
 
 static struct {
 	int mode;
@@ -54,6 +54,8 @@ static struct {
 	bool has_bat;
 	int bright, bright_max;
 	char bl_dir[256];
+	struct { char id[16], name[64]; int pct; bool pending; } mons[6];	/* vanta-bright list */
+	int nmons;
 	int profile;		/* -1 none */
 
 	/* calendar */
@@ -65,14 +67,14 @@ static struct {
 	int ndevs;
 
 	/* system */
-	char distro[96], base[96], dicon[8], kernel[96], cpu[128], gpu[128], shell[32], wm[32], pkgs[32], up[48];
+	char distro[96], base[96], dicon[8], kernel[96], cpu[128], gpu[128], shell[32], wm[32], pkgs[32], up[48], ram[48];
 	long mem_used, mem_total, disk_used, disk_total;	/* MiB */
 	int temp;		/* °C, -1 unknown */
 
 	/* notifications */
 	bool dnd;
-	char notes[8][120];
-	int nnotes;
+	struct { char app[48], sum[120], body[160], when[24]; } notes[8];
+	int nnotes, nmore;
 } s;
 
 static const char *profiles[] = { "power-saver", "balanced", "performance" };
@@ -270,12 +272,68 @@ load_battery(void)
 	}
 	if (d) closedir(d);
 
+	/* monitores externos (DDC/CI con ddcutil): uno por fila; sin ddcutil, solo el panel */
+	s.nmons = 0;
+	if (have("ddcutil")) {
+		char *buf = malloc(4096);
+		ui_run_cmd("vanta-bright list 2>/dev/null", buf, 4096);
+		for (char *line = strtok(buf, "\n"); line && s.nmons < 6; line = strtok(NULL, "\n")) {
+			char *f[4] = { line, NULL, NULL, NULL };
+			for (int k = 1; k < 4; k++) { char *t = f[k - 1] ? strchr(f[k - 1], '\t') : NULL; if (t) { *t = 0; f[k] = t + 1; } }
+			if (!f[2]) continue;
+			snprintf(s.mons[s.nmons].id, sizeof s.mons[0].id, "%s", f[0]);
+			if (f[3] && *f[3] && strcmp(f[0], "panel")) snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s  ·  %s", f[1], f[3]);
+			else snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s", f[1]);
+			s.mons[s.nmons].pct = atoi(f[2]);
+			s.mons[s.nmons].pending = false;
+			s.nmons++;
+		}
+		free(buf);
+	}
+
 	s.profile = -1;
 	if (have("powerprofilesctl")) {
 		char out[64];
 		ui_run_cmd("powerprofilesctl get 2>/dev/null", out, sizeof out);
 		for (int i = 0; i < 3; i++) if (!strncmp(out, profiles[i], strlen(profiles[i]))) s.profile = i;
 	}
+}
+
+/* batería de un dispositivo bluetooth (audífonos, mouse, control…), -1 si no la reporta.
+ * 1) el kernel la publica para mouse/teclados/controles en /sys/class/power_supply (0 procesos);
+ * 2) si no, BlueZ (Battery1) en "bluetoothctl info": "Battery Percentage: 0x5a (90)". */
+static int
+bt_battery(const char *mac, const char *info)
+{
+	char low[24];
+	size_t i;
+	for (i = 0; mac[i] && i < sizeof low - 1; i++) low[i] = (char)tolower((unsigned char)mac[i]);
+	low[i] = 0;
+	DIR *dir = opendir("/sys/class/power_supply");
+	struct dirent *e;
+	int pct = -1;
+	while (dir && (e = readdir(dir)) && pct < 0) {
+		char name[256];
+		snprintf(name, sizeof name, "%s", e->d_name);
+		for (char *c = name; *c; c++) *c = (char)tolower((unsigned char)*c);
+		if (!strstr(name, low)) continue;
+		char p[512];
+		snprintf(p, sizeof p, "/sys/class/power_supply/%s/capacity", e->d_name);
+		FILE *f = fopen(p, "r");
+		if (f) { if (fscanf(f, "%d", &pct) != 1) pct = -1; fclose(f); }
+	}
+	if (dir) closedir(dir);
+	if (pct >= 0) return pct;
+	char buf[2048];
+	if (!info) {
+		char c[96];
+		snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", mac);
+		ui_run_cmd(c, buf, sizeof buf);
+		info = buf;
+	}
+	const char *b = strstr(info, "Battery Percentage:");
+	if (b && (b = strchr(b, '('))) pct = atoi(b + 1);
+	return pct >= 0 && pct <= 100 ? pct : -1;
 }
 
 static void
@@ -294,49 +352,85 @@ load_bt(void)
 		Dev *d = &s.devs[s.ndevs];
 		snprintf(d->mac, sizeof d->mac, "%.17s", line + 7);
 		snprintf(d->name, sizeof d->name, "%s", strlen(line) > 25 ? line + 25 : d->mac);
+		d->battery = -1;
+		char info[2048] = "";
 		if (conn_cmd) d->connected = strstr(conn, d->mac) != NULL;
 		else {
-			char c[96], info[2048];
+			char c[96];
 			snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", d->mac);
 			ui_run_cmd(c, info, sizeof info);
 			d->connected = strstr(info, "Connected: yes") != NULL;
 		}
+		if (d->connected) d->battery = bt_battery(d->mac, *info ? info : NULL);
+		if (!d->connected) *d->right = 0;
+		else if (d->battery >= 0) snprintf(d->right, sizeof d->right, "%d%%  ·  conectado", d->battery);
+		else snprintf(d->right, sizeof d->right, "conectado");
 		s.ndevs++;
 	}
 	free(buf);
 }
 
 static void
+hist_path(char *out, size_t cap, const char *suffix)
+{
+	const char *st = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+	if (st && *st) snprintf(out, cap, "%s/vanta/notifications%s", st, suffix);
+	else snprintf(out, cap, "%s/.local/state/vanta/notifications%s", home ? home : "/tmp", suffix);
+}
+
+static void
+ago(time_t t, char *out, size_t cap)
+{
+	long d = (long)(time(NULL) - t);
+	if (d < 60) snprintf(out, cap, "ahora");
+	else if (d < 3600) snprintf(out, cap, "hace %ld min", d / 60);
+	else if (d < 86400) snprintf(out, cap, "hace %ld h", d / 3600);
+	else { struct tm tm; localtime_r(&t, &tm); strftime(out, cap, "%d/%m %H:%M", &tm); }
+}
+
+/* historial propio (vanta-notify log, lo llama mako en cada notificación):
+ * una línea por notificación "epoch<TAB>app<TAB>resumen<TAB>cuerpo", la más nueva al final */
+static void
 load_notif(void)
 {
-	char out[256];
+	char out[256], path[512];
 	ui_run_cmd("makoctl mode 2>/dev/null", out, sizeof out);
 	s.dnd = strstr(out, "do-not-disturb") != NULL;
-	char *buf = malloc(65536);
-	s.nnotes = 0;
-	ui_run_cmd("makoctl history 2>/dev/null", buf, 65536);
-	if (buf[0] == '{') {
-		/* JSON from older mako: "summary" : { "type" : "s", "data" : "..." } */
-		char *p = buf;
-		while (s.nnotes < 8 && (p = strstr(p, "\"summary\""))) {
-			char *d = strstr(p, "\"data\"");
-			if (!d) break;
-			d = strchr(d + 6, '"');
-			if (!d) break;
-			d++;
-			size_t o = 0;
-			while (*d && *d != '"' && o < 119) { if (*d == '\\' && d[1]) d++; s.notes[s.nnotes][o++] = *d++; }
-			s.notes[s.nnotes++][o] = 0;
-			p = d;
-		}
-	} else {
-		for (char *line = strtok(buf, "\n"); line && s.nnotes < 8; line = strtok(NULL, "\n"))
-			if (!strncmp(line, "Notification ", 13)) {
-				char *c = strchr(line, ':');
-				snprintf(s.notes[s.nnotes++], 120, "%s", c ? c + 2 : line);
+	s.nnotes = s.nmore = 0;
+	hist_path(path, sizeof path, "");
+	FILE *f = fopen(path, "r");
+	if (f) {
+		/* anillo con las últimas 8 */
+		char line[1024];
+		int total = 0;
+		while (fgets(line, sizeof line, f)) {
+			if (!strchr(line, '\t')) continue;
+			line[strcspn(line, "\n")] = 0;
+			int i = total % 8;
+			char *fld[4] = { line, NULL, NULL, NULL };
+			for (int k = 1; k < 4; k++) {
+				char *t = fld[k - 1] ? strchr(fld[k - 1], '\t') : NULL;
+				if (t) { *t = 0; fld[k] = t + 1; }
 			}
+			ago((time_t)atol(fld[0]), s.notes[i].when, sizeof s.notes[i].when);
+			snprintf(s.notes[i].app, sizeof s.notes[i].app, "%s", fld[1] ? fld[1] : "");
+			snprintf(s.notes[i].sum, sizeof s.notes[i].sum, "%s", fld[2] ? fld[2] : "");
+			snprintf(s.notes[i].body, sizeof s.notes[i].body, "%s", fld[3] ? fld[3] : "");
+			total++;
+		}
+		fclose(f);
+		/* de la más nueva a la más vieja */
+		int n = total < 6 ? total : 6;
+		__typeof__(s.notes[0]) tmp[8];
+		for (int k = 0; k < n; k++) tmp[k] = s.notes[(total - 1 - k) % 8];
+		memcpy(s.notes, tmp, sizeof tmp[0] * (size_t)n);
+		s.nnotes = n;
+		s.nmore = total - n;
 	}
-	free(buf);
+	/* abrir el menú = visto: la campana de la barra deja de marcar nuevas */
+	hist_path(path, sizeof path, ".seen");
+	if ((f = fopen(path, "w"))) fclose(f);
+	ui_spawn("vanta-status -r");
 }
 
 
@@ -393,7 +487,7 @@ count_dirs(const char *path, int depth)
 }
 
 /* GPU: PCI id -> nombre, en cascada (la idea viene de gpu.c de zukifetch, de Capy):
- *   1. tabla embebida (gpu_ids.h, de pci.ids, solo GPUs Intel/AMD/NVIDIA; ~100 KB en disco,
+ *   1. tabla embebida (gpu_ids.h, de pci.ids: Intel, AMD/ATI, NVIDIA, 3dfx y otras, por familias; ~110 KB en disco,
  *      en RAM solo mientras está abierto el popup);
  *   2. el pci.ids del sistema, para hardware más nuevo que la tabla;
  *   3. "Fabricante (vvvv:dddd)". */
@@ -402,7 +496,9 @@ count_dirs(const char *path, int depth)
 static const char *
 gpu_vendor(unsigned vid)
 {
-	return vid == 0x8086 ? "Intel" : vid == 0x1002 ? "AMD" : vid == 0x10de ? "NVIDIA" : "";
+	for (size_t i = 0; i < sizeof gpu_vendors / sizeof *gpu_vendors; i++)
+		if (gpu_vendors[i].vid == vid) return gpu_vendors[i].name;
+	return "";
 }
 
 /* antepone el fabricante salvo que el nombre ya empiece por él */
@@ -411,6 +507,7 @@ gpu_compose(const char *prefix, const char *model, char *out, size_t n)
 {
 	size_t pl = strlen(prefix);
 	bool has = pl && !strncasecmp(model, prefix, pl) && model[pl] == ' ';
+	if (!strncmp(model, "ATI ", 4)) has = true;   /* Radeon viejas: ATI, no AMD */
 	if (!pl || has) snprintf(out, n, "%s", model);
 	else snprintf(out, n, "%s %s", prefix, model);
 }
@@ -472,6 +569,105 @@ gpu_name(char *out, size_t cap)
 	const char *v = gpu_vendor(vid);
 	if (*v) snprintf(out, cap, "%s (%04x:%04x)", v, vid, did);
 	else snprintf(out, cap, "GPU %04x:%04x", vid, did);
+}
+
+/* RAM: tipo y velocidad. Sin root: udev (70-memory.rules) deja lo de la DMI en
+ * /run/udev/data/+dmi:id. Si no está, la tabla DMI cruda (solo legible con root). */
+static void
+ram_info(char *out, size_t cap)
+{
+	*out = 0;
+	char type[16] = "";
+	long speed = 0, conf = 0;
+	FILE *f = fopen("/run/udev/data/+dmi:id", "r");
+	if (f) {
+		char line[256];
+		while (fgets(line, sizeof line, f)) {
+			int n; char key[64]; long v;
+			if (sscanf(line, "E:MEMORY_DEVICE_%d_%63[A-Z_]=%ld", &n, key, &v) == 3) {
+				if (!strcmp(key, "CONFIGURED_SPEED_MTS") && v > conf) conf = v;
+				else if (!strcmp(key, "SPEED_MTS") && v > speed) speed = v;
+			} else if (!*type && sscanf(line, "E:MEMORY_DEVICE_%d_TYPE=%15s", &n, type) == 2) {
+				if (!strcmp(type, "Unknown") || !strcmp(type, "Other")) *type = 0;
+			}
+		}
+		fclose(f);
+	}
+	if (!speed && !conf) {
+		static const struct { unsigned char t; const char *n; } types[] = {
+			{ 0x12, "DDR" }, { 0x13, "DDR2" }, { 0x18, "DDR3" }, { 0x1a, "DDR4" }, { 0x1b, "LPDDR" },
+			{ 0x1c, "LPDDR2" }, { 0x1d, "LPDDR3" }, { 0x1e, "LPDDR4" }, { 0x22, "DDR5" }, { 0x23, "LPDDR5" },
+		};
+		for (int i = 0; i < 16; i++) {
+			char p[64]; unsigned char b[0x24] = { 0 };
+			snprintf(p, sizeof p, "/sys/firmware/dmi/entries/17-%d/raw", i);
+			if (!(f = fopen(p, "rb"))) break;
+			size_t n = fread(b, 1, sizeof b, f);
+			fclose(f);
+			if (n < 0x17 || !(b[0x0c] | b[0x0d]) || (b[0x0c] == 0xff && b[0x0d] == 0xff)) continue; /* ranura vacía */
+			long sp = b[0x15] | b[0x16] << 8, cs = n >= 0x22 ? (b[0x20] | b[0x21] << 8) : 0;
+			if (sp > speed) speed = sp;
+			if (cs > conf) conf = cs;
+			for (size_t t = 0; t < sizeof types / sizeof *types && !*type; t++)
+				if (types[t].t == b[0x12]) snprintf(type, sizeof type, "%s", types[t].n);
+		}
+	}
+	long mts = conf ? conf : speed;
+	if (mts && *type) snprintf(out, cap, "%s %ld MT/s", type, mts);
+	else if (mts) snprintf(out, cap, "%ld MT/s", mts);
+	else if (*type) snprintf(out, cap, "%s", type);
+}
+
+/* shell que de verdad usas: el que corre dentro de tu terminal (aunque el de
+ * login sea otro). Si no hay terminal abierta, el de $SHELL. */
+static void
+real_shell(char *out, size_t cap)
+{
+	static const char *shells[] = { "zsh", "fish", "bash", "nu", "ksh", "mksh", "tcsh", "csh", "dash",
+					 "elvish", "xonsh", "oil", "osh", "yash", "ion", "sh" };
+	uid_t me = getuid();
+	long best = -1;
+	*out = 0;
+	DIR *d = opendir("/proc");
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		if (!isdigit((unsigned char)e->d_name[0])) continue;
+		char p[64], st[512];
+		struct stat sb;
+		snprintf(p, sizeof p, "/proc/%s", e->d_name);
+		if (stat(p, &sb) || sb.st_uid != me) continue;
+		snprintf(p, sizeof p, "/proc/%s/stat", e->d_name);
+		FILE *f = fopen(p, "r");
+		if (!f) continue;
+		size_t n = fread(st, 1, sizeof st - 1, f);
+		fclose(f);
+		st[n] = 0;
+		char *l = strchr(st, '('), *r = strrchr(st, ')');
+		if (!l || !r) continue;
+		char comm[32];
+		snprintf(comm, sizeof comm, "%.*s", (int)(r - l - 1), l + 1);
+		if (*comm == '-') memmove(comm, comm + 1, strlen(comm));	/* "-zsh" de login */
+		size_t k = 0;
+		while (k < sizeof shells / sizeof *shells && strcmp(comm, shells[k])) k++;
+		if (k == sizeof shells / sizeof *shells) continue;
+		/* campos tras ')': estado ppid pgrp sesión tty ... ; con tty = está en una terminal */
+		char state; int ppid, pgrp, sess, tty;
+		if (sscanf(r + 2, "%c %d %d %d %d", &state, &ppid, &pgrp, &sess, &tty) != 5 || !tty) continue;
+		/* la más reciente (pid más alto) que no sea hija de otro shell */
+		char pp[64], pc[32] = "";
+		snprintf(pp, sizeof pp, "/proc/%d/comm", ppid);
+		if ((f = fopen(pp, "r"))) { if (!fgets(pc, sizeof pc, f)) *pc = 0; fclose(f); }
+		pc[strcspn(pc, "\n")] = 0;
+		bool parent_shell = false;
+		for (size_t j = 0; j < sizeof shells / sizeof *shells; j++) if (!strcmp(pc, shells[j])) parent_shell = true;
+		long pid = atol(e->d_name);
+		if (!parent_shell && pid > best) { best = pid; snprintf(out, cap, "%s", comm); }
+	}
+	if (d) closedir(d);
+	if (!*out) {
+		const char *sh = getenv("SHELL");
+		snprintf(out, cap, "%s", sh && strrchr(sh, '/') ? strrchr(sh, '/') + 1 : "sh");
+	}
 }
 
 static void
@@ -580,8 +776,8 @@ load_system(void)
 	long m = (long)upt / 60;
 	if (m >= 1440) snprintf(s.up, sizeof s.up, "%ld d %ld h", m / 1440, m % 1440 / 60);
 	else snprintf(s.up, sizeof s.up, "%ld h %ld min", m / 60, m % 60);
-	const char *sh2 = getenv("SHELL");
-	snprintf(s.shell, sizeof s.shell, "%s", sh2 && strrchr(sh2, '/') ? strrchr(sh2, '/') + 1 : "sh");
+	real_shell(s.shell, sizeof s.shell);
+	ram_info(s.ram, sizeof s.ram);
 	const char *wm = getenv("XDG_CURRENT_DESKTOP");
 	snprintf(s.wm, sizeof s.wm, "%s", wm && *wm ? wm : "dwl");
 }
@@ -614,7 +810,7 @@ page_system(Ui *ui)
 	ui_rect(ui, R(PAD, y, ui->w - 2 * PAD, 1), 0, ui->th.line);
 	y += 12;
 	char v[160];
-	snprintf(v, sizeof v, "%.1f de %.1f GB", s.mem_used / 1024.0, s.mem_total / 1024.0);
+	snprintf(v, sizeof v, "%.1f de %.1f GB%s%s", s.mem_used / 1024.0, s.mem_total / 1024.0, *s.ram ? "  ·  " : "", s.ram);
 	info_row(ui, "\U000f035b", "Memoria RAM", v, s.mem_used, s.mem_total);
 	snprintf(v, sizeof v, "%.0f de %.0f GB usados", s.disk_used / 1024.0, s.disk_total / 1024.0);
 	info_row(ui, "\U000f02ca", "Disco (/)", v, s.disk_used, s.disk_total);
@@ -804,7 +1000,31 @@ page_battery(Ui *ui)
 		if (*s.bat_time) { ui_text(ui, ui->font_small, PAD, y, s.bat_time, ui->th.dim, 0); y += 22; }
 		y += 8;
 	}
-	if (s.bright_max > 0) {
+	if (s.nmons > 0) {
+		ui_text(ui, ui->font_small, PAD, y, "BRILLO", ui->th.accent, 0);
+		y += 20;
+		for (int i = 0; i < s.nmons; i++) {
+			if (s.nmons > 1) { ui_text(ui, ui->font_small, PAD + 44, y, s.mons[i].name, ui->th.dim, ui->w - 2 * PAD - 60); y += 20; }
+			ui_text_in(ui, ui->font_icon, R(PAD, y, 30, 30), strcmp(s.mons[i].id, "panel") ? "\U000f0379" : "\U000f00df", ui->th.dim, 0);
+			if (ui_slider(ui, R(PAD + 44, y + 2, ui->w - 2 * PAD - 94, 26), &s.mons[i].pct, 1, 100)) {
+				if (!strcmp(s.mons[i].id, "panel")) {
+					char c[96];
+					snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.mons[i].pct);
+					ui_spawn(c);
+				} else s.mons[i].pending = true;	/* DDC es lento: se manda al soltar */
+			}
+			if (s.mons[i].pending && !ui->mdown) {
+				char c[96];
+				snprintf(c, sizeof c, "vanta-bright set %s %d", s.mons[i].id, s.mons[i].pct);
+				ui_spawn(c);
+				s.mons[i].pending = false;
+			}
+			char b[16];
+			snprintf(b, sizeof b, "%d%%", s.mons[i].pct);
+			ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), b, ui->th.dim, 1);
+			y += 44;
+		}
+	} else if (s.bright_max > 0) {
 		ui_text(ui, ui->font_small, PAD, y, "BRILLO", ui->th.accent, 0);
 		y += 20;
 		ui_text_in(ui, ui->font_icon, R(PAD, y, 30, 30), "\U000f00df", ui->th.dim, 0);
@@ -828,7 +1048,7 @@ page_battery(Ui *ui)
 		}
 		y += 50;
 	}
-	if (!s.has_bat && s.bright_max <= 0 && s.profile < 0) {
+	if (!s.has_bat && s.bright_max <= 0 && !s.nmons && s.profile < 0) {
 		ui_text(ui, ui->font, PAD, y, "Sin batería ni brillo que controlar", ui->th.dim, 0);
 		y += 30;
 	}
@@ -917,7 +1137,7 @@ page_bt(Ui *ui)
 	if (!s.ndevs) { ui_text(ui, ui->font, PAD, y, "Sin dispositivos emparejados", ui->th.dim, 0); y += 30; }
 	for (int i = 0; i < s.ndevs && i < 7; i++) {
 		Dev *d = &s.devs[i];
-		if (list_row(ui, d->connected ? "\U000f00b1" : "\U000f00af", d->name, d->connected ? "conectado" : NULL, d->connected)) {
+		if (list_row(ui, d->connected ? "\U000f00b1" : "\U000f00af", d->name, *d->right ? d->right : NULL, d->connected)) {
 			char c[128];
 			snprintf(c, sizeof c, "bluetoothctl %s %s", d->connected ? "disconnect" : "connect", d->mac);
 			run_later(c, d->connected ? "Desconectando…" : "Conectando…");
@@ -946,13 +1166,28 @@ page_notif(Ui *ui)
 		ui_spawn(dnd ? "makoctl mode -a do-not-disturb; vanta-status -r" : "makoctl mode -r do-not-disturb; vanta-status -r");
 	}
 	y += 42;
-	if (!s.nnotes) { ui_text(ui, ui->font, PAD, y, "Nada nuevo", ui->th.dim, 0); y += 30; }
-	for (int i = 0; i < s.nnotes; i++)
-		list_row(ui, "\U000f0177", s.notes[i], NULL, false);
+	if (!s.nnotes) { ui_text(ui, ui->font, PAD, y, "Sin notificaciones", ui->th.dim, 0); y += 30; }
+	int tw = ui->w - 2 * PAD;
+	for (int i = 0; i < s.nnotes; i++) {
+		Rect r = R(PAD - 8, y, tw + 16, 66);
+		ui_rect(ui, r, 10, ui->th.card);
+		int ww = ui_text_width(ui->font_small, s.notes[i].when);
+		ui_text(ui, ui->font_small, PAD + 4, y + 6, *s.notes[i].app ? s.notes[i].app : "Notificación", ui->th.accent, tw - ww - 16);
+		ui_text(ui, ui->font_small, PAD + tw - ww - 4, y + 6, s.notes[i].when, ui->th.dim, 0);
+		ui_text(ui, ui->font, PAD + 4, y + 24, s.notes[i].sum, ui->th.fg, tw - 8);
+		if (*s.notes[i].body) ui_text(ui, ui->font_small, PAD + 4, y + 46, s.notes[i].body, ui->th.dim, tw - 8);
+		y += 72;
+	}
+	if (s.nmore > 0) {
+		char m[64];
+		snprintf(m, sizeof m, "y %d más  ·  vanta-notify history", s.nmore);
+		ui_text(ui, ui->font_small, PAD, y, m, ui->th.dim, 0);
+		y += 22;
+	}
 	y += 6;
-	if (ui_button(ui, R(PAD, y, ui->w - 2 * PAD, 32), "Limpiar todo", false)) {
-		ui_spawn("makoctl dismiss -a");
-		s.nnotes = 0;
+	if (ui_button(ui, R(PAD, y, ui->w - 2 * PAD, 32), "Borrar historial", false)) {
+		ui_spawn("vanta-notify clear");
+		s.nnotes = s.nmore = 0;
 	}
 	y += 44;
 }
@@ -1057,12 +1292,12 @@ main(int argc, char **argv)
 	switch (s.mode) {
 	case M_WIFI: { int n = s.wifi_on ? (s.nnets < 7 ? s.nnets : 7) : 0; h = 62 + (n ? n * 40 : 30) + 50 + 44 + 40; break; }
 	case M_VOLUME: h = 62 + 64 + 66 + (s.nsinks > 1 ? 22 + (s.nsinks < 5 ? s.nsinks : 5) * 40 : 0) + 50; break;
-	case M_BATTERY: h = 62 + (s.has_bat ? 86 : 0) + (s.bright_max > 0 ? 64 : 0) + (s.profile >= 0 ? 68 : 0) + 44; break;
+	case M_BATTERY: h = 62 + (s.has_bat ? 86 : 0) + (s.nmons ? 20 + s.nmons * (s.nmons > 1 ? 64 : 44) : s.bright_max > 0 ? 64 : 0) + (s.profile >= 0 ? 68 : 0) + 44; break;
 	case M_CALENDAR: w = 320; h = 360; break;
 	case M_SYSTEM: w = 380; h = 440; break;
 	case M_POWER: w = 240; h = 5 * 40 + 24; break;
 	case M_BT: h = 62 + (s.ndevs ? (s.ndevs < 7 ? s.ndevs : 7) * 40 : 30) + 50 + 44; break;
-	case M_NOTIF: h = 62 + 42 + (s.nnotes ? s.nnotes * 40 : 30) + 50 + 44; break;
+	case M_NOTIF: w = 380; h = 62 + 42 + (s.nnotes ? s.nnotes * 72 : 30) + (s.nmore ? 22 : 0) + 50 + 10; break;
 	}
 	if (h < 140) h = 140;
 

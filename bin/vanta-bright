@@ -1,0 +1,146 @@
+#!/bin/sh
+# vanta-bright: brillo por monitor.
+#   vanta-bright list               ID<TAB>nombre<TAB>porcentaje<TAB>salida, uno por monitor
+#   vanta-bright set ID PORCENTAJE
+#   vanta-bright up|down [ID]       sin ID: el monitor enfocado (lo anota dwlb)
+#   vanta-bright detect             vuelve a buscar monitores externos
+# ID: "panel" = pantalla del portátil (brightnessctl, instantáneo)
+#     "ddc:N" = monitor externo por DDC/CI (ddcutil, opcional; tarda ~0.1-0.3 s)
+# ddcutil solo se llama al detectar (una vez por sesión) y al cambiar el brillo;
+# el último valor queda en $XDG_RUNTIME_DIR, así abrir el menú no espera al monitor.
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+DDC=$RUN/vanta-ddc            # N<TAB>salida<TAB>modelo
+VALS=$RUN/vanta-ddc-values    # N<TAB>porcentaje<TAB>máximo
+LOCK=$RUN/vanta-bright.lock
+STEP=5
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+OSD=1
+[ -r "$CONF" ] && . "$CONF"
+has() { command -v "$1" >/dev/null 2>&1; }
+
+panel_pct() {
+	for b in /sys/class/backlight/*; do
+		[ -r "$b/max_brightness" ] || continue
+		read -r cur < "$b/brightness"; read -r max < "$b/max_brightness"
+		[ "$max" -gt 0 ] && { echo $(( cur * 100 / max )); return 0; }
+	done
+	return 1
+}
+
+panel_output() { # nombre de la salida interna (eDP-1…), si wlr-randr está
+	o=
+	has wlr-randr && o=$(wlr-randr 2>/dev/null | awk '/^(eDP|LVDS|DSI)/ { print $1; exit }')
+	echo "${o:-eDP}"
+}
+
+detect() {
+	: > "$DDC.tmp"
+	if has ddcutil; then
+		ddcutil detect --brief 2>/dev/null | awk '
+			/^Display [0-9]+/ { if (n != "") print n "\t" out "\t" model; n = $2; out = ""; model = "" }
+			/DRM connector:/ { out = $3; sub(/^card[0-9]+-/, "", out) }
+			/Monitor:/ { split($2, m, ":"); model = m[2]; if (model == "") model = $2 }
+			END { if (n != "") print n "\t" out "\t" model }' > "$DDC.tmp"
+	fi
+	mv "$DDC.tmp" "$DDC"
+}
+
+ddc_get() { # N -> "porcentaje máximo" (leído del monitor y guardado)
+	r=$(ddcutil --display "$1" getvcp 10 --brief 2>/dev/null) || return 1
+	set -- "$1" $r                      # N VCP 10 C actual máximo
+	[ "$5" -gt 0 ] 2>/dev/null || return 1
+	save "$1" $(( $5 * 100 / $6 )) "$6"
+	echo "$(( $5 * 100 / $6 )) $6"
+}
+
+cached() { # N -> "porcentaje máximo" sin tocar el monitor si ya se conoce
+	v=$(awk -v n="$1" -F '\t' '$1 == n { print $2 " " $3 }' "$VALS" 2>/dev/null)
+	[ -n "$v" ] && { echo "$v"; return 0; }
+	ddc_get "$1"
+}
+
+save() { # N porcentaje máximo
+	{ awk -v n="$1" -F '\t' '$1 != n' "$VALS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } > "$VALS.tmp"
+	mv "$VALS.tmp" "$VALS"
+}
+
+# aplica el último valor guardado; si llegan muchas teclas seguidas, solo una
+# instancia habla con el monitor y siempre termina en el valor más nuevo
+ddc_apply() { # N  (corre como proceso propio: "vanta-bright apply N")
+	l=$LOCK.$1
+	if ! mkdir "$l" 2>/dev/null; then
+		read -r p < "$l/pid" 2>/dev/null
+		# otro ya está aplicando: él terminará en el valor nuevo
+		[ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+		rm -rf "$l"; mkdir "$l" 2>/dev/null || return 0     # candado de un proceso muerto
+	fi
+	echo $$ > "$l/pid"
+	trap 'rm -rf "$l"' EXIT INT TERM
+	done_v=
+	while :; do
+		set -- "$1" $(cached "$1")
+		[ "$2" = "$done_v" ] && break
+		ddcutil --display "$1" --noverify setvcp 10 $(( $2 * $3 / 100 )) >/dev/null 2>&1
+		done_v=$2
+	done
+	rm -rf "$l"
+}
+
+clamp() { v=$1; [ "$v" -lt 1 ] && v=1; [ "$v" -gt 100 ] && v=100; echo "$v"; }
+
+focused_id() { # salida enfocada -> ID
+	sel=
+	[ -r "$RUN/vanta-selmon" ] && read -r sel < "$RUN/vanta-selmon"
+	case $sel in
+		''|eDP*|LVDS*|DSI*) echo panel; return ;;
+	esac
+	[ -s "$DDC" ] || [ -e "$DDC" ] || detect
+	n=$(awk -v o="$sel" -F '\t' '$2 == o { print $1; exit }' "$DDC" 2>/dev/null)
+	if [ -n "$n" ]; then echo "ddc:$n"; else echo panel; fi
+}
+
+set_id() { # ID porcentaje
+	pct=$(clamp "$2")
+	case $1 in
+		panel) brightnessctl -q set "$pct%" ;;
+		ddc:*)
+			n=${1#ddc:}
+			max=$(cached "$n" | cut -d' ' -f2); max=${max:-100}
+			save "$n" "$pct" "$max"
+			ddc_apply "$n" ;;
+		*) echo "vanta-bright: monitor desconocido: $1" >&2; return 1 ;;
+	esac
+}
+
+case $1 in
+	detect) detect; cat "$DDC" ;;
+	apply) [ -n "$2" ] && ddc_apply "$2" ;;
+	list)
+		if p=$(panel_pct); then printf 'panel\tPantalla del portátil\t%s\t%s\n' "$p" "$(panel_output)"; fi
+		[ -e "$DDC" ] || detect
+		while IFS="$(printf '\t')" read -r n out model; do
+			[ -n "$n" ] || continue
+			v=$(cached "$n") || continue
+			printf 'ddc:%s\t%s\t%s\t%s\n' "$n" "${model:-Monitor $n}" "${v%% *}" "$out"
+		done < "$DDC" ;;
+	set)
+		[ -n "$2" ] && [ -n "$3" ] || { sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+		set_id "$2" "$3" ;;
+	up|down)
+		id=${2:-$(focused_id)}
+		case $id in
+			panel)
+				if [ "$1" = up ]; then brightnessctl -q set "$STEP%+"; else brightnessctl -q -n 1% set "$STEP%-"; fi
+				pct=$(panel_pct) ;;
+			ddc:*)
+				n=${id#ddc:}
+				v=$(cached "$n"); cur=${v%% *}; max=${v##* }
+				if [ "$1" = up ]; then pct=$(clamp $(( ${cur:-50} + STEP ))); else pct=$(clamp $(( ${cur:-50} - STEP ))); fi
+				save "$n" "$pct" "${max:-100}"     # ya, para que la siguiente tecla parta de aquí
+				"$0" apply "$n" >/dev/null 2>&1 & ;;
+		esac
+		[ "$OSD" = 1 ] && has vanta-osd && { vanta-osd brightness ${pct:+"$pct"} >/dev/null 2>&1 & }
+		;;
+	*) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+exit 0

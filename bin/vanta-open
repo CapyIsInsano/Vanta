@@ -1,7 +1,7 @@
 #!/bin/sh
 # vanta-open terminal|browser|files|editor [ARGS]: abre tu app por defecto (Ajustes > Apps)
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-TERMINAL=kitty BROWSER=firefox FILES=pcmanfm EDITOR_APP='kitty -e nvim'
+TERMINAL=kitty BROWSER=firefox FILES=pcmanfm EDITOR_APP='vanta-open terminal -e nvim'
 [ -r "$CONF" ] && . "$CONF"
 what=$1; [ $# -gt 0 ] && shift
 case $what in

@@ -70,6 +70,9 @@ anchor=$anchor
 max-visible=4
 default-timeout=6000
 max-icon-size=40
+max-history=20
+# historial de Vanta (campana de la barra): guarda cada notificación, también en no molestar
+on-notify=exec vanta-notify log "\$id"
 
 [urgency=low]
 border-color=#$(rgb "$BAR_DIM")
@@ -80,6 +83,10 @@ default-timeout=0
 
 [mode=do-not-disturb]
 invisible=1
+
+# lo crítico (batería a punto de acabarse) se ve aunque estés en no molestar
+[mode=do-not-disturb urgency=critical]
+invisible=0
 EOF
 }
 

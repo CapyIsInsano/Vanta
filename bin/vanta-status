@@ -6,10 +6,12 @@
 
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
-STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_WARN=f0a2b4
+STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_WARN=f0a2b4 BAR_ACCENT=b4a2f0
+BAT_LOW=15 BAT_CRITICAL=5
 [ -r "$CONF" ] && . "$CONF"
 
 RUN=${XDG_RUNTIME_DIR:-/tmp}
+HIST=${XDG_STATE_HOME:-$HOME/.local/state}/vanta/notifications
 PIDF=$RUN/vanta-status.pid
 
 case $1 in
@@ -81,7 +83,7 @@ network() {
 			[ -n "$SSID" ] && NET="$NET $SSID"
 		fi
 		return
-	  done; } < /proc/net/wireless 2>/dev/null
+	  done; } 2>/dev/null < /proc/net/wireless
 	for c in /sys/class/net/e*/carrier; do
 		[ -r "$c" ] && read -r up < "$c" 2>/dev/null && [ "$up" = 1 ] && { NET='󰈀'; return; }
 	done
@@ -103,11 +105,23 @@ bluetooth() {
 	done
 }
 
-last_s= last_c= n=0
+last_s= last_c= n=0 bat_warned=
 while :; do
 	dt=$(date "+$CLOCK_FMT|$DATE_FMT")
 	clock=${dt%%|*} day=${dt#*|}
 	battery; volume; network; bluetooth
+	# aviso de batería baja: una vez por nivel en cada descarga
+	if [ -n "$BAT" ] && [ "${BAT_LOW:-0}" -gt 0 ] && [ "${st:-}" = Discharging ]; then
+		if [ "$cap" -le "$BAT_CRITICAL" ] && [ "$bat_warned" != crit ]; then
+			vanta-notify -u critical "Batería crítica: $cap%" "Conecta el cargador ya o guarda tu trabajo."
+			bat_warned=crit
+		elif [ "$cap" -le "$BAT_LOW" ] && [ -z "$bat_warned" ]; then
+			vanta-notify "Batería baja: $cap%" "Conecta el cargador pronto."
+			bat_warned=low
+		fi
+	elif [ -n "$BAT" ]; then
+		bat_warned=
+	fi
 	# fondo de video: al conectar/desconectar el cargador cambia entre video y fotograma
 	case $WALLPAPER in
 		*.[mM][pP]4|*.[wW][eE][bB][mM]|*.[mM][kK][vV]|*.[mM][oO][vV]|*.[aA][vV][iI]|*.[gG][iI][fF])
@@ -126,7 +140,9 @@ while :; do
 	P=vanta-popup
 	s=""
 	if [ "${NOTIFICATIONS:-1}" = 1 ]; then
-		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"; else b='󰂚'; fi
+		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"
+		elif [ "$HIST" -nt "$HIST.seen" ]; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver
+		else b='󰂚'; fi
 		s="^lm($P notif)$b^lm()   "
 	fi
 	[ -n "$BAT" ] && s="$s^lm($P battery)$BAT^lm()   "

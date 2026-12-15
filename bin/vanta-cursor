@@ -58,6 +58,11 @@ case $1 in
 			echo "  $LINE" >&2
 		fi
 		# lo que se abra desde la barra/lanzador ya lo usa
-		echo "Cursor: $t ($size px). Cierra sesión y vuelve a entrar para dwl." ;;
+		# dwl de antes de la 0.5 ignora XCURSOR_THEME: hace falta recompilarlo una vez
+		if grep -q vanta_cursor_size /etc/vanta/look.h 2>/dev/null; then
+			echo "Cursor: $t ($size px). Cierra sesión y vuelve a entrar."
+		else
+			echo "Cursor: $t. Pulsa Aplicar en Atajos (una vez) y vuelve a entrar."
+		fi ;;
 	*) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

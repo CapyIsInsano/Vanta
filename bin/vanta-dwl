@@ -167,7 +167,7 @@ XF86MonBrightnessUp spawn vanta-action bright-up
 XF86MonBrightnessDown spawn vanta-action bright-down
 XF86AudioMicMute spawn vanta-action mic-mute'
 
-DEFAULTS='MOD+SHIFT+Return spawn kitty
+DEFAULTS='MOD+SHIFT+Return spawn vanta-open terminal
 MOD+j focusstack +1
 MOD+k focusstack -1
 MOD+i incnmaster +1
@@ -218,6 +218,27 @@ static const float rootcolor[]   = VANTA_COLOR($(hexcol "$BAR_BG"));
 static const float bordercolor[] = VANTA_COLOR($(hexcol "$bcol"));
 static const float focuscolor[]  = VANTA_COLOR($(hexcol "$BAR_ACCENT"));
 static const float urgentcolor[] = VANTA_COLOR($(hexcol "$BAR_WARN"));
+
+/* cursor: dwl carga el tema "default" (~/.icons/default, que también usa Niri)
+ * e ignora XCURSOR_THEME. Vanta le pasa el de ~/.config/vanta/env (lo lee
+ * session.sh) y no deja que dwl pise XCURSOR_SIZE con 24 para las apps. */
+static inline int
+vanta_cursor_size(int def)
+{
+	const char *v = getenv("XCURSOR_SIZE");
+	int n = v ? atoi(v) : 0;
+	return n > 0 ? n : def;
+}
+static inline int
+vanta_setenv(const char *k, const char *v, int o)
+{
+	if (!strcmp(k, "XCURSOR_SIZE") && getenv(k))
+		return 0;
+	return setenv(k, v, o);
+}
+#define wlr_xcursor_manager_create(name, size) \\
+	wlr_xcursor_manager_create(getenv("XCURSOR_THEME") ? getenv("XCURSOR_THEME") : (name), vanta_cursor_size(size))
+#define setenv(k, v, o) vanta_setenv(k, v, o)
 
 /* gaps sin parchear dwl: layouts propios que usan las funciones de dwl.c */
 #define VANTA_GAP_INNER ${GAP_INNER}
@@ -329,15 +350,22 @@ write_keys() { # stdin -> keys.conf
 }
 
 cmd_defaults() {
-	printf '%s\n' "$DEFAULTS" | sed "s/^MOD+SHIFT+Return spawn kitty/MOD+SHIFT+Return spawn ${TERMINAL:-kitty}/" | merge | write_keys
+	printf '%s\n' "$DEFAULTS" | merge | write_keys
 	echo "keys.conf con atajos de Vanta: $KEYS"
 }
 
 # keys.conf de una versión anterior: agrega los atajos nuevos de Vanta una sola
 # vez (si el combo está libre), sin tocar lo que ya editaste.
-EXTRAS_MARK='# vanta-extras v5'
+EXTRAS_MARK='# vanta-extras v6'
+# Mod+Shift+Enter con una terminal fija (kitty, foot…) -> la de Ajustes > Apps,
+# que vanta-open lee al momento (cambiarla ya no pide recompilar dwl)
+fix_term() {
+	sed -i 's/^\(MOD+SHIFT+Return[ \t]*spawn\)[ \t][ \t]*[A-Za-z0-9._-]*[ \t]*$/\1 vanta-open terminal/' "$KEYS"
+}
+
 upgrade_keys() {
 	grep -qF "$EXTRAS_MARK" "$KEYS" && return 0
+	fix_term
 	# teclas de brillo de antes: ahora pasan por vanta-action (con OSD)
 	sed -i -e 's/spawn brightnessctl set 5%+$/spawn vanta-action bright-up/' \
 	       -e 's/spawn brightnessctl set 5%-$/spawn vanta-action bright-down/' \
@@ -358,6 +386,7 @@ cmd_init() {
 		out=$(awk -v mode=conf -v q="'" "$IMPORT_AWK" "$SAVED" "$SAVED")
 		if [ -n "$out" ]; then
 			printf '%s\n' "$out" | merge | write_keys
+			fix_term
 			echo "Importé tus atajos de $SAVED a $KEYS"
 			return 0
 		fi

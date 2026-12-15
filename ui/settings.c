@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.4.3"
+#define VERSION "0.5"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -486,7 +486,7 @@ load_all(void)
 	snprintf(s.terminal, sizeof s.terminal, "%s", conf_get("TERMINAL", "kitty"));
 	snprintf(s.browser, sizeof s.browser, "%s", conf_get("BROWSER", "firefox"));
 	snprintf(s.files, sizeof s.files, "%s", conf_get("FILES", "pcmanfm"));
-	snprintf(s.editor, sizeof s.editor, "%s", conf_get("EDITOR_APP", "kitty -e nvim"));
+	snprintf(s.editor, sizeof s.editor, "%s", conf_get("EDITOR_APP", "vanta-open terminal -e nvim"));
 	snprintf(s.launcher_font, sizeof s.launcher_font, "%s", conf_get("LAUNCHER_FONT", "sans:size=12"));
 	snprintf(s.ui_font, sizeof s.ui_font, "%s", conf_get("UI_FONT", "sans"));
 	snprintf(s.bt_mac, sizeof s.bt_mac, "%s", conf_get("BT_HEADSET", ""));
@@ -663,14 +663,93 @@ page_general(Ui *ui)
 	conf_toggle(ui, "Separación con una sola ventana", "Al aplicar en Atajos", "GAPS_SINGLE", 1);
 }
 
+/* apps conocidas por categoría; solo se muestran las instaladas (se busca en PATH una vez) */
+typedef struct { const char *label, *bin, *cmd; bool term; } AppPick;
+static const AppPick pick_term[] = {
+	{ "foot", "foot", "foot", false }, { "kitty", "kitty", "kitty", false }, { "Alacritty", "alacritty", "alacritty", false },
+	{ "WezTerm", "wezterm", "wezterm", false }, { "Ghostty", "ghostty", "ghostty", false }, { "st", "st", "st", false },
+	{ "xfce4-terminal", "xfce4-terminal", "xfce4-terminal", false }, { "Konsole", "konsole", "konsole", false }, { NULL, NULL, NULL, false } };
+static const AppPick pick_browser[] = {
+	{ "Firefox", "firefox", "firefox", false }, { "Zen", "zen-browser", "zen-browser", false }, { "Zen", "zen", "zen", false },
+	{ "LibreWolf", "librewolf", "librewolf", false }, { "Chromium", "chromium", "chromium", false },
+	{ "Chromium", "chromium-browser", "chromium-browser", false }, { "Brave", "brave", "brave", false },
+	{ "Brave", "brave-browser", "brave-browser", false }, { "Chrome", "google-chrome-stable", "google-chrome-stable", false },
+	{ "qutebrowser", "qutebrowser", "qutebrowser", false }, { "Falkon", "falkon", "falkon", false }, { NULL, NULL, NULL, false } };
+static const AppPick pick_files[] = {
+	{ "PCManFM", "pcmanfm", "pcmanfm", false }, { "PCManFM-Qt", "pcmanfm-qt", "pcmanfm-qt", false }, { "Thunar", "thunar", "thunar", false },
+	{ "Nautilus", "nautilus", "nautilus", false }, { "Nemo", "nemo", "nemo", false }, { "Dolphin", "dolphin", "dolphin", false },
+	{ "Caja", "caja", "caja", false }, { "yazi", "yazi", "yazi", true }, { "lf", "lf", "lf", true },
+	{ "ranger", "ranger", "ranger", true }, { NULL, NULL, NULL, false } };
+static const AppPick pick_editor[] = {
+	{ "Neovim", "nvim", "nvim", true }, { "Vim", "vim", "vim", true }, { "Helix", "hx", "hx", true },
+	{ "micro", "micro", "micro", true }, { "Mousepad", "mousepad", "mousepad", false }, { "Gedit", "gedit", "gedit", false },
+	{ "Kate", "kate", "kate", false }, { "VS Code", "code", "code", false }, { "VSCodium", "codium", "codium", false },
+	{ "Zed", "zeditor", "zeditor", false }, { NULL, NULL, NULL, false } };
+
+static bool
+in_path(const char *bin)
+{
+	const char *path = getenv("PATH");
+	if (!path) path = "/usr/local/bin:/usr/bin:/bin";
+	char dir[512];
+	while (*path) {
+		size_t n = strcspn(path, ":");
+		snprintf(dir, sizeof dir, "%.*s/%s", (int)n, path, bin);
+		if (n && !access(dir, X_OK)) return true;
+		path += n + (path[n] == ':');
+	}
+	return false;
+}
+
+/* fila de botones con las apps instaladas de esa categoría; clic = usarla */
+static void
+app_picks(Ui *ui, const AppPick *list, bool *have, const char *key, char *buf, size_t cap)
+{
+	int x = CX + 4, shown = 0;
+	const char *last = NULL;
+	for (int i = 0; list[i].label; i++) {
+		if (!have[i] || (last && !strcmp(last, list[i].label))) continue;	/* Zen/zen-browser: uno */
+		last = list[i].label;
+		char cmd[256];
+		/* las de terminal van por vanta-open: siguen a la terminal aunque la cambies */
+		if (list[i].term) snprintf(cmd, sizeof cmd, "vanta-open terminal -e %s", list[i].cmd);
+		else snprintf(cmd, sizeof cmd, "%s", list[i].cmd);
+		int w = ui_text_width(ui->font_small, list[i].label) + 26;
+		if (x + w > CX + CW) break;
+		bool cur = !strcmp(buf, cmd);
+		if (ui_button(ui, R(x, cy, w, 28), list[i].label, cur) && !cur) {
+			snprintf(buf, cap, "%s", cmd);
+			conf_set(key, buf);
+			toast("Guardado: %s", list[i].label);
+		}
+		x += w + 8;
+		shown++;
+	}
+	if (shown) cy += 40;
+}
+
 static void
 page_apps(Ui *ui)
 {
+	static bool scanned, h_term[16], h_browser[16], h_files[16], h_editor[16];
+	if (!scanned) {
+		scanned = true;
+		for (int i = 0; pick_term[i].label; i++) h_term[i] = in_path(pick_term[i].bin);
+		for (int i = 0; pick_browser[i].label; i++) h_browser[i] = in_path(pick_browser[i].bin);
+		for (int i = 0; pick_files[i].label; i++) h_files[i] = in_path(pick_files[i].bin);
+		for (int i = 0; pick_editor[i].label; i++) h_editor[i] = in_path(pick_editor[i].bin);
+	}
 	section(ui, "APLICACIONES");
-	conf_input(ui, "Terminal", "Comando (Mod+Enter)", "TERMINAL", s.terminal, sizeof s.terminal);
-	conf_input(ui, "Navegador", "Comando para vanta-open browser", "BROWSER", s.browser, sizeof s.browser);
-	conf_input(ui, "Archivos", "Gestor de archivos", "FILES", s.files, sizeof s.files);
-	conf_input(ui, "Editor", "Comando para vanta-open editor", "EDITOR_APP", s.editor, sizeof s.editor);
+	ui_text(ui, ui->font_small, CX, cy, "Escribe el comando o elige una de las que tienes instaladas.", ui->th.dim, 0);
+	cy += 24;
+	conf_input(ui, "Terminal", "Mod+Shift+Enter y vanta-open terminal", "TERMINAL", s.terminal, sizeof s.terminal);
+	app_picks(ui, pick_term, h_term, "TERMINAL", s.terminal, sizeof s.terminal);
+	conf_input(ui, "Navegador", "vanta-open browser", "BROWSER", s.browser, sizeof s.browser);
+	app_picks(ui, pick_browser, h_browser, "BROWSER", s.browser, sizeof s.browser);
+	conf_input(ui, "Archivos", "Gestor de archivos (vanta-open files)", "FILES", s.files, sizeof s.files);
+	app_picks(ui, pick_files, h_files, "FILES", s.files, sizeof s.files);
+	conf_input(ui, "Editor", "vanta-open editor", "EDITOR_APP", s.editor, sizeof s.editor);
+	app_picks(ui, pick_editor, h_editor, "EDITOR_APP", s.editor, sizeof s.editor);
 	section(ui, "LANZADOR");
 	conf_input(ui, "Fuente del lanzador", "Formato fontconfig", "LAUNCHER_FONT", s.launcher_font, sizeof s.launcher_font);
 	{
@@ -1062,6 +1141,11 @@ page_system(Ui *ui)
 	{
 		static const char *vv[] = { "still", "play" }, *vn[] = { "Imagen fija", "Video" };
 		conf_choice(ui, "Fondo de video con batería", "Imagen fija ahorra batería", "VIDEO_ON_BATTERY", vv, vn, 2);
+	}
+	{
+		if (!*conf_get("BAT_LOW", "")) conf_set("BAT_LOW", "15");	/* conf de antes de la 0.5 */
+		static const char *bv[] = { "0", "10", "15", "20", "30" }, *bn[] = { "No", "10%", "15%", "20%", "30%" };
+		conf_choice(ui, "Aviso de batería baja", "Notificación al bajar de ese nivel y otra crítica al 5% (esa sale aunque estés en no molestar)", "BAT_LOW", bv, bn, 5);
 	}
 	ui_text(ui, ui->font_small, CX, cy + 6, "Lo que actives aquí arranca solo con la sesión (vanta-autostart).", ui->th.dim, 0);
 	cy += 30;

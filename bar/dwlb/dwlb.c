@@ -1614,6 +1614,14 @@ read_stdin(void)
 			if ((val = atoi(wordbeg)) != bar->sel) {
 				bar->sel = val;
 				bar->redraw = true;
+				/* Vanta: monitor enfocado, para las teclas de brillo (vanta-bright) */
+				const char *rt = getenv("XDG_RUNTIME_DIR");
+				if (val && rt && bar->xdg_output_name) {
+					char path[512];
+					snprintf(path, sizeof path, "%s/vanta-selmon", rt);
+					FILE *sf = fopen(path, "w");
+					if (sf) { fprintf(sf, "%s\n", bar->xdg_output_name); fclose(sf); }
+				}
 			}
 		}
 	}

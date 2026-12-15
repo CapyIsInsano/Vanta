@@ -97,6 +97,8 @@ Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y M
 | `vanta-lock` | Bloquear la pantalla |
 | `vanta-osd volume\|brightness` | Aviso de volumen/brillo |
 | `vanta-snip` | Elegir un área de la pantalla (lo usa `vanta-shot`) |
+| `vanta-bright list\|set ID %\|up\|down` | Brillo por monitor (portátil con brightnessctl, externos con ddcutil) |
+| `vanta-notify history\|clear` | Historial de notificaciones |
 | `vanta-idle` | Bloqueo automático con swayidle |
 
 ## Parte 3 (v0.3): menús, temas, notificaciones
@@ -187,6 +189,28 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
 - Valores con espacios o comillas (tema de cursor, rutas de fondo) ya no rompen vanta.conf ni ~/.config/vanta/env.
 - El daemon de notificaciones arranca en segundo plano (no retrasa el autostart).
 - dwlb: la caché de iconos de apps ya no libera un icono que la barra está mostrando.
+
+## 0.5
+
+- **Brillo por monitor.** El menú de batería tiene una barra por pantalla: la del portátil y cada monitor externo
+  por DDC/CI (`ddcutil`, opcional; ver [DEPENDENCIAS.md](DEPENDENCIAS.md#brillo-de-monitores-externos-ddcutil)).
+  Las teclas de brillo cambian el monitor enfocado. `ddcutil` solo corre al buscar monitores (una vez por sesión)
+  y al soltar la barra; las teclas seguidas se juntan en una sola orden al monitor.
+- **Historial de notificaciones.** mako avisa a `vanta-notify log` de cada notificación (también en no molestar) y queda
+  en `~/.local/state/vanta/notifications` (últimas 100). La campana muestra las 6 más nuevas con app, hora y texto,
+  y se marca cuando hay nuevas sin ver. "Borrar historial" lo vacía.
+- **Batería baja.** Aviso al bajar de `BAT_LOW` (15 % por defecto, Ajustes > Complementos) y otro crítico al 5 % que se ve
+  aunque estés en no molestar. Uno por nivel cada vez que se descarga.
+- **Batería de dispositivos Bluetooth** en su menú (audífonos, mouse, controles), del kernel o de BlueZ.
+- **Info del sistema:** tipo y velocidad de la RAM (de udev, sin root) y el shell que de verdad usas en tu terminal
+  (antes salía el de login, `$SHELL`).
+- **Tabla de GPUs por familias:** Intel, AMD/ATI, NVIDIA, 3dfx y otras (Matrox, S3, VIA, virtuales…), cada una de la
+  más antigua a la más nueva, con las Radeon viejas como "ATI".
+- **Apps por defecto:** botones con las apps que tienes instaladas (PCManFM, Thunar, foot, kitty…). Las de terminal
+  (nvim, yazi) siguen a tu terminal.
+- **Arreglos:** Mod+Shift+Enter abría siempre kitty (ahora usa `vanta-open terminal`); el cursor elegido no se veía en
+  dwl porque dwl carga el tema "default" (ahora usa el de Vanta sin tocar `~/.icons/default`). Los dos piden
+  **Atajos > Aplicar una vez** y volver a entrar.
 
 ## Licencia
 

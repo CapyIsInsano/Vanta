@@ -13,8 +13,8 @@ case $1 in
 	vol-down) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; osd volume ;;
 	mute)     wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; osd volume ;;
 	mic-mute) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle ;;
-	bright-up)   brightnessctl -q set 5%+; osd brightness; exit 0 ;;
-	bright-down) brightnessctl -q -n 1% set 5%-; osd brightness; exit 0 ;;
+	bright-up)   exec vanta-bright up ;;      # monitor enfocado (portátil o externo por DDC/CI)
+	bright-down) exec vanta-bright down ;;
 	bar)
 		# ocultar / mostrar la barra (Mod+B); las ventanas usan ese espacio
 		exec dwlb -toggle-visibility all ;;

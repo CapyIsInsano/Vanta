@@ -1,5 +1,6 @@
 /* vanta-osd: aviso pequeño de volumen / brillo al usar las teclas.
- * Uso: vanta-osd volume|brightness
+ * Uso: vanta-osd volume|brightness [PORCENTAJE]
+ *   (con porcentaje no lee la pantalla del portátil: lo usa vanta-bright con monitores externos)
  * Una sola instancia: si ya hay una en pantalla, solo le avisa (SIGUSR1) y
  * esa se actualiza y reinicia su temporizador. Se cierra sola a los 1.5 s,
  * así que fuera de ese rato no ocupa RAM. No toma el teclado ni el ratón. */
@@ -18,6 +19,7 @@
 static volatile sig_atomic_t again = 1;
 static int mode;		/* 0 volume, 1 brightness */
 static int value;		/* 0..100 (volume can go to 150) */
+static int given = -1;		/* brightness given by the caller (external monitors) */
 static bool muted;
 static struct timespec until;
 static char runtime[256];
@@ -27,11 +29,13 @@ static void on_usr1(int sig) { (void)sig; again = 1; }
 static void
 read_mode(void)
 {
-	char path[300], m[16] = "";
+	char path[300], m[24] = "";
 	snprintf(path, sizeof path, "%s/vanta-osd.mode", runtime);
 	FILE *f = fopen(path, "r");
 	if (f) { if (fgets(m, sizeof m, f)) m[strcspn(m, "\n")] = 0; fclose(f); }
-	mode = !strcmp(m, "brightness");
+	given = -1;
+	mode = !strncmp(m, "brightness", 10);
+	if (mode && m[10] == ' ') given = atoi(m + 11);
 }
 
 static void
@@ -48,6 +52,7 @@ read_value(void)
 		muted = strstr(out, "MUTED") != NULL;
 		return;
 	}
+	if (given >= 0) { value = given > 100 ? 100 : given; return; }
 	DIR *d = opendir("/sys/class/backlight");
 	struct dirent *e;
 	while (d && (e = readdir(d))) {
@@ -115,7 +120,11 @@ main(int argc, char **argv)
 	char path[300];
 	snprintf(path, sizeof path, "%s/vanta-osd.mode", runtime);
 	FILE *f = fopen(path, "w");
-	if (f) { fputs(argc > 1 && !strcmp(argv[1], "brightness") ? "brightness\n" : "volume\n", f); fclose(f); }
+	if (f) {
+		if (argc > 1 && !strcmp(argv[1], "brightness")) fprintf(f, argc > 2 ? "brightness %d\n" : "brightness\n", argc > 2 ? atoi(argv[2]) : 0);
+		else fputs("volume\n", f);
+		fclose(f);
+	}
 
 	/* already on screen? poke it and leave */
 	snprintf(path, sizeof path, "%s/vanta-osd.pid", runtime);
