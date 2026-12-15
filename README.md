@@ -37,7 +37,7 @@ sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-proto
 | `net-misc/networkmanager` | Menú de Wi-Fi (nmcli) y nmtui |
 | `net-wireless/bluez` | Menú de Bluetooth (bluetoothctl) |
 | `gui-apps/mako` + `x11-libs/libnotify` | Notificaciones y no molestar (sin libnotify usa gdbus de `dev-libs/glib`) |
-| `gui-apps/grim` + `gui-apps/slurp` | Capturas (slurp solo para área) |
+| `gui-apps/grim` | Capturas (el área se elige con `vanta-snip`, propio; `gui-apps/slurp` solo para `vanta-shot output`) |
 | `app-misc/brightnessctl` (GURU) | Brillo en el menú de batería y teclas de brillo |
 | `sys-power/power-profiles-daemon` | Perfil de energía en el menú de batería |
 | `gui-apps/wlr-randr` (GURU) | Pestaña Pantallas |
@@ -132,7 +132,7 @@ Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y M
 | `vanta-popup wifi\|volume\|battery\|bluetooth\|calendar\|power\|notif` | Menús de la barra |
 | `vanta-theme list\|set\|custom\|apply` | Temas |
 | `vanta-notify [-u nivel] TÍTULO [TEXTO]` / `daemon` / `mute on\|off\|toggle` | Notificaciones |
-| `vanta-shot full\|area\|output` | Capturas |
+| `vanta-shot area\|full\|output` | Capturas (`vanta-snip` elige el área) |
 | `vanta-cursor list\|set TEMA` | Cursor de dwl |
 | `vanta-lock` | Bloquear la pantalla |
 | `vanta-osd volume\|brightness` | Aviso de volumen/brillo |
@@ -211,6 +211,13 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
 - La GPU de la info del sistema sale con nombre ("Intel Iris Xe Graphics") aunque no tengas `sys-apps/hwdata`:
   tabla embebida de GPUs Intel/AMD/NVIDIA (`ui/gpu_ids.h`, ~2400 modelos), luego el `pci.ids` del sistema y al final
   "Intel (8086:xxxx)". Idea del gpu.c de zukifetch. Para regenerar la tabla: `tools/gen_gpu_ids.py pci.ids > ui/gpu_ids.h`.
+
+## 0.4.2
+
+- **Capturas**: Impr ya no captura todo de golpe: oscurece la pantalla, arrastras un recuadro (puedes rehacerlo) y
+  **Espacio** o Enter captura; sin recuadro, Espacio captura el monitor entero; Esc cancela. Es `vanta-snip`, propio
+  (vanta-ui), vive solo mientras eliges. Shift+Impr captura todo. Tu keys.conf se actualiza solo al correr `vanta-dwl init/apply`.
+- **Foto de perfil** recortada en círculo de verdad (con antialiasing), sin esquinas.
 
 ## Licencia
 

@@ -53,12 +53,14 @@ typedef struct {
 	const char *output;	/* wl_output name, NULL = compositor's choice */
 	bool close_outside;	/* a click anywhere else closes it */
 	bool passive;		/* OSD: no keyboard, clicks go through; x < 0 = centered */
+	bool fullscreen;	/* covers the whole output, no panel frame (screenshot selector) */
 } UiAnchor;
 
 int  ui_init(Ui *ui, const char *name, int w, int h);
 int  ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at);
 void ui_resize(Ui *ui, int w, int h);
-void ui_theme_reload(Ui *ui);		/* re-read colors after conf_load() */
+void ui_theme_reload(Ui *ui);
+const char *ui_output(Ui *ui);		/* name of the output the window is on, or NULL */		/* re-read colors after conf_load() */
 pixman_image_t *ui_load_xcursor(const char *path, int size);	/* asks the compositor for a new size */
 void ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data);
 void ui_quit(Ui *ui);

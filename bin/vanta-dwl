@@ -158,8 +158,8 @@ MOD+SHIFT+Escape spawn vanta-power
 XF86AudioRaiseVolume spawn vanta-action vol-up
 XF86AudioLowerVolume spawn vanta-action vol-down
 XF86AudioMute spawn vanta-action mute
-Print spawn vanta-shot full
-SHIFT+Print spawn vanta-shot area
+Print spawn vanta-shot area
+SHIFT+Print spawn vanta-shot full
 MOD+SHIFT+n spawn vanta-notify mute toggle
 MOD+b spawn vanta-action bar
 MOD+CTRL+l spawn vanta-lock
@@ -318,7 +318,7 @@ merge() {
 	END {
 		print ""
 		print "# --- Vanta ---"
-		print "# vanta-extras v4"
+		print "# vanta-extras v5"
 		for (i = 1; i <= n; i++) { l = extra[order[i]]; sub(/^[^ \t]+[ \t]+/, "", l); printf "%-24s %s\n", order[i], l }
 	}'
 }
@@ -335,12 +335,14 @@ cmd_defaults() {
 
 # keys.conf de una versión anterior: agrega los atajos nuevos de Vanta una sola
 # vez (si el combo está libre), sin tocar lo que ya editaste.
-EXTRAS_MARK='# vanta-extras v4'
+EXTRAS_MARK='# vanta-extras v5'
 upgrade_keys() {
 	grep -qF "$EXTRAS_MARK" "$KEYS" && return 0
 	# teclas de brillo de antes: ahora pasan por vanta-action (con OSD)
 	sed -i -e 's/spawn brightnessctl set 5%+$/spawn vanta-action bright-up/' \
-	       -e 's/spawn brightnessctl set 5%-$/spawn vanta-action bright-down/' "$KEYS"
+	       -e 's/spawn brightnessctl set 5%-$/spawn vanta-action bright-down/' \
+	       -e 's/^\(Print[ \t]*spawn vanta-shot\) full$/\1 area/' \
+	       -e 's/^\(SHIFT+Print[ \t]*spawn vanta-shot\) area$/\1 full/' "$KEYS"
 	add=$(printf '%s\n' "$EXTRAS" | awk -v keys="$KEYS" '
 		BEGIN { while ((getline l < keys) > 0) { split(l, w, " "); if (w[1] !~ /^#/) used[w[1]] = 1 } }
 		{ c = $1; if (!(c in used)) { line = $0; sub(/^[^ \t]+[ \t]+/, "", line); printf "%-24s %s\n", c, line } }')

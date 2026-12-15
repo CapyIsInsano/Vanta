@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.4.1"
+#define VERSION "0.4.2"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -129,6 +129,31 @@ in_terminal(const char *cmd)
 /* ------------------------------------------------------------------ */
 /* data loading                                                        */
 
+/* recorta la foto en círculo una sola vez: alfa con antialiasing (4x4 muestras
+ * por píxel en el borde), premultiplicado como lo espera pixman */
+static void
+round_mask(pixman_image_t *img)
+{
+	int w = pixman_image_get_width(img), h = pixman_image_get_height(img);
+	int stride = pixman_image_get_stride(img) / 4;
+	uint32_t *px = pixman_image_get_data(img);
+	double cx = w / 2.0, cy2 = h / 2.0, r = (w < h ? w : h) / 2.0;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			int in = 0;
+			for (int sy = 0; sy < 4; sy++)
+				for (int sx = 0; sx < 4; sx++) {
+					double dx = x + (sx + 0.5) / 4 - cx, dy = y + (sy + 0.5) / 4 - cy2;
+					in += dx * dx + dy * dy <= r * r;
+				}
+			if (in == 16) continue;
+			uint32_t c = px[y * stride + x];
+			uint32_t a = (c >> 24) * in / 16, rr = ((c >> 16) & 0xff) * in / 16,
+				 g = ((c >> 8) & 0xff) * in / 16, b = (c & 0xff) * in / 16;
+			px[y * stride + x] = a << 24 | rr << 16 | g << 8 | b;
+		}
+}
+
 static void
 face_dir(char *out, size_t cap)
 {
@@ -214,8 +239,8 @@ load_user(void)
 		s.avatar = NULL;
 		snprintf(s.face_path, sizeof s.face_path, "%s", face);
 	}
-	if (!s.avatar && access(face, R_OK) == 0)
-		s.avatar = ui_load_image(face, 96, 96);
+	if (!s.avatar && access(face, R_OK) == 0 && (s.avatar = ui_load_image(face, 96, 96)))
+		round_mask(s.avatar);
 }
 
 static const char *
@@ -557,8 +582,7 @@ page_user(Ui *ui)
 {
 	Rect av = R(CX, cy, 96, 96);
 	if (s.avatar) {
-		ui_image(ui, s.avatar, av);
-		for (int i = 0; i < 3; i++) ui_border(ui, R(av.x - i, av.y - i, av.w + 2 * i, av.h + 2 * i), 48 + i, ui->th.bg | 0xff);
+		ui_image(ui, s.avatar, av);	/* ya viene recortada en círculo */
 	} else {
 		ui_rect(ui, av, 48, ui->th.accent);
 		char ini[8] = { (char)toupper((unsigned char)s.realname[0]), 0 };
@@ -1017,7 +1041,7 @@ page_system(Ui *ui)
 	if (s.has[H_MAKO] && conf_get_int("NOTIFICATIONS", 1))
 		sys_row(ui, "No molestar", "Silencia todo (también en la campana de la barra)", true, NULL,
 			"vanta-notify mute on", "vanta-notify mute off", "NOTIFY_MUTE", 0);
-	sys_row(ui, "Capturas de pantalla", s.has[H_SLURP] ? "Impr: todo · Shift+Impr: área (grim + slurp)" : "Impr: todo (grim; slurp para área)",
+	sys_row(ui, "Capturas de pantalla", "Impr: elegir área y Espacio · Shift+Impr: todo (grim)",
 		s.has[H_GRIM], NULL, "true", "true", "SCREENSHOTS", 0);
 	sys_row(ui, "Bloqueo automático", "swayidle + swaylock", s.has[H_IDLE] && s.has[H_LOCK],
 		NULL, "vanta-idle", "pkill -x swayidle", "AUTO_LOCK", 0);

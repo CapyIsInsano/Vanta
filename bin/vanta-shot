@@ -1,8 +1,8 @@
 #!/bin/sh
 # vanta-shot: capturas con grim (+ slurp para área). Opcionales: SCREENSHOTS=1.
 # Uso: vanta-shot [full|area|output]
-#   full    toda la pantalla (Impr)
-#   area    elegir un recuadro (Shift+Impr)
+#   area    elegir un recuadro y Espacio para capturar (Impr)
+#   full    toda la pantalla (Shift+Impr)
 #   output  solo el monitor donde está el ratón... dwl no lo dice, así que
 #           se elige con un clic (slurp -o)
 # Se guardan en SHOT_DIR (por defecto ~/Pictures/Screenshots) y se copian al
@@ -18,11 +18,34 @@ has grim || { vanta-notify -u critical "Capturas" "Falta grim (emerge gui-apps/g
 mkdir -p "$SHOT_DIR"
 f=$SHOT_DIR/$(date +%Y-%m-%d_%H-%M-%S).png
 
-case ${1:-full} in
-	area|output)
+# posición global de una salida (para pasar de coords del monitor a las de grim)
+out_pos() {
+	has wlr-randr || { echo 0 0; return; }
+	wlr-randr 2>/dev/null | awk -v o="$1" '
+		/^[^ ]/ { cur = $1 }
+		cur == o && /Position:/ { split($2, p, ","); print p[1] + 0, p[2] + 0; found = 1; exit }
+		END { if (!found) print 0, 0 }'
+}
+
+case ${1:-area} in
+	area)
+		if has vanta-snip; then
+			sel=$(vanta-snip) || exit 0          # Esc: cancelado, sin ruido
+			set -- $sel                          # SALIDA X,Y WxH
+			pos=$(out_pos "$1"); ox=${pos% *}; oy=${pos#* }
+			x=${2%,*}; y=${2#*,}
+			sleep 0.15                           # que el selector ya no se vea
+			grim -g "$((x + ox)),$((y + oy)) $3" "$f"
+		else
+			has slurp || { vanta-notify -u critical "Capturas" "Falta slurp (emerge gui-apps/slurp)"; exit 1; }
+			g=$(slurp -d 2>/dev/null)
+			[ -n "$g" ] || exit 0
+			grim -g "$g" "$f"
+		fi ;;
+	output)
 		has slurp || { vanta-notify -u critical "Capturas" "Falta slurp (emerge gui-apps/slurp)"; exit 1; }
-		if [ "$1" = area ]; then g=$(slurp -d 2>/dev/null); else g=$(slurp -o 2>/dev/null); fi
-		[ -n "$g" ] || exit 0          # Esc: cancelado, sin ruido
+		g=$(slurp -o 2>/dev/null)
+		[ -n "$g" ] || exit 0
 		grim -g "$g" "$f" ;;
 	full)
 		grim "$f" ;;
@@ -31,4 +54,4 @@ case ${1:-full} in
 esac || { vanta-notify -u critical "Capturas" "grim falló"; exit 1; }
 
 has wl-copy && wl-copy -t image/png < "$f"
-vanta-notify -u low "Captura guardada" "${f#"$HOME"/}"
+vanta-notify -u low "Captura guardada" "${f#"$HOME"/}" || true

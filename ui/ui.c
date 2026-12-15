@@ -37,6 +37,8 @@ typedef struct {
 } Buffer;
 
 struct UiPriv {
+	bool plain;		/* no panel background (fullscreen selector) */
+	const char *cur_output;	/* output the surface is on (wl_surface.enter) */
 	struct wl_display *dpy;
 	struct wl_registry *reg;
 	struct wl_compositor *comp;
@@ -703,6 +705,7 @@ lsurf_closed(void *data, struct zwlr_layer_surface_v1 *s)
 	(void)s;
 	((Ui *)data)->running = false;
 }
+static const struct wl_surface_listener surf_listener;
 static const struct zwlr_layer_surface_v1_listener lsurf_listener = {
 	.configure = lsurf_configure, .closed = lsurf_closed,
 };
@@ -1032,6 +1035,7 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	}
 
 	p->surf = wl_compositor_create_surface(p->comp);
+	wl_surface_add_listener(p->surf, &surf_listener, ui);
 	p->lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->surf, out,
 							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
 	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
@@ -1043,7 +1047,14 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		wl_region_destroy(none);
 		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
 	}
-	if (at && at->passive && at->x < 0) {
+	if (at && at->fullscreen) {
+		p->plain = true;
+		zwlr_layer_surface_v1_set_size(p->lsurf, 0, 0);
+		zwlr_layer_surface_v1_set_anchor(p->lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+			ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
+	} else if (at && at->passive && at->x < 0) {
 		zwlr_layer_surface_v1_set_anchor(p->lsurf,
 			at->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
 		if (at->bottom) zwlr_layer_surface_v1_set_margin(p->lsurf, 0, 0, at->y, 0);
@@ -1095,6 +1106,23 @@ catch_closed(void *data, struct zwlr_layer_surface_v1 *s)
 static const struct zwlr_layer_surface_v1_listener catch_listener = {
 	.configure = catch_configure, .closed = catch_closed,
 };
+
+static void
+surf_enter(void *data, struct wl_surface *s, struct wl_output *o)
+{
+	(void)s;
+	struct UiPriv *p = ((Ui *)data)->priv;
+	for (int i = 0; i < p->nouts; i++)
+		if (p->outs[i].o == o) p->cur_output = p->outs[i].name;
+}
+static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
+static const struct wl_surface_listener surf_listener = { .enter = surf_enter, .leave = surf_leave };
+
+const char *
+ui_output(Ui *ui)
+{
+	return ui->priv->cur_output;
+}
 
 void
 ui_theme_reload(Ui *ui)
@@ -1166,8 +1194,10 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	ui->dirty = false;
 	ui->next_id = 0;
 	pop_key(ui);
-	ui_rect(ui, R(0, 0, ui->w, ui->h), 16, ui->th.bg);
-	ui_border(ui, R(0, 0, ui->w, ui->h), 16, 0xffffff14);
+	if (!p->plain) {
+		ui_rect(ui, R(0, 0, ui->w, ui->h), 16, ui->th.bg);
+		ui_border(ui, R(0, 0, ui->w, ui->h), 16, 0xffffff14);
+	}
 	frame(ui, data);
 	pixman_image_unref(ui->img);
 	ui->img = NULL;
