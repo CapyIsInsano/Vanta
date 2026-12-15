@@ -1,6 +1,6 @@
 #!/bin/sh
 # vanta-power: menú de apagado con fuzzel (OpenRC + elogind -> loginctl).
-lock() { command -v swaylock >/dev/null && swaylock -f -c 13111c; }
+lock() { vanta-lock; }
 
 choice=$(printf '%s\n' \
 	'  Bloquear' \

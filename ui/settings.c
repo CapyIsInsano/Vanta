@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.3.1"
+#define VERSION "0.4"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f02fc" };
@@ -59,6 +59,7 @@ typedef struct {
 	/* user */
 	char user[64], realname[128], host[64], distro[96], kernel[96], cpu[128], uptime[64], mem[64], disk[64];
 	pixman_image_t *avatar;
+	char face_path[600];
 
 	/* apps */
 	char terminal[128], browser[128], files[128], editor[128], launcher_font[96], ui_font[96];
@@ -129,6 +130,14 @@ in_terminal(const char *cmd)
 /* data loading                                                        */
 
 static void
+face_dir(char *out, size_t cap)
+{
+	snprintf(out, cap, "%s", conf_path());
+	char *sl = strrchr(out, '/');
+	if (sl) snprintf(sl + 1, cap - (sl + 1 - out), "face");
+}
+
+static void
 load_user(void)
 {
 	struct passwd *pw = getpwuid(getuid());
@@ -184,8 +193,27 @@ load_user(void)
 		snprintf(s.disk, sizeof s.disk, "%.0f GB libres de %.0f GB",
 			 (double)sv.f_bavail * sv.f_frsize / 1e9, (double)sv.f_blocks * sv.f_frsize / 1e9);
 
-	char face[512];
-	snprintf(face, sizeof face, "%s/.face", home ? home : "");
+	/* foto: la primera imagen de ~/.config/vanta/face/ (se crea sola), si no ~/.face */
+	char face[600] = "", dir[512];
+	face_dir(dir, sizeof dir);
+	mkdir(dir, 0755);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	char best[256] = "";
+	while (d && (e = readdir(d))) {
+		const char *x = strrchr(e->d_name, '.');
+		if (e->d_name[0] == '.' || !x) continue;
+		if (strcasecmp(x, ".png") && strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg")) continue;
+		if (!*best || strcmp(e->d_name, best) < 0) snprintf(best, sizeof best, "%s", e->d_name);
+	}
+	if (d) closedir(d);
+	if (*best) snprintf(face, sizeof face, "%s/%s", dir, best);
+	else snprintf(face, sizeof face, "%s/.face", home ? home : "");
+	if (strcmp(face, s.face_path)) {
+		if (s.avatar) pixman_image_unref(s.avatar);
+		s.avatar = NULL;
+		snprintf(s.face_path, sizeof s.face_path, "%s", face);
+	}
 	if (!s.avatar && access(face, R_OK) == 0)
 		s.avatar = ui_load_image(face, 96, 96);
 }
@@ -552,8 +580,15 @@ page_user(Ui *ui)
 	info_card(ui, R(CX, cy, cw, 66), "\U000f02ca", "Disco (home)", s.disk);
 	info_card(ui, R(CX + cw + 16, cy, cw, 66), "\U000f0954", "Encendido hace", s.uptime);
 	cy += 84;
-	ui_text(ui, ui->font_small, CX, cy, "Pon una imagen en ~/.face para usarla como foto de perfil.", ui->th.dim, 0);
-	cy += 24;
+	ui_text_in(ui, ui->font_small, R(CX, cy, CW - 180, 34),
+		   "Foto de perfil: pon una imagen (png o jpg) en ~/.config/vanta/face", ui->th.dim, -1);
+	if (ui_button(ui, R(CX + CW - 170, cy, 170, 34), "Abrir carpeta", false)) {
+		char dir[512], cmd[600];
+		face_dir(dir, sizeof dir);
+		snprintf(cmd, sizeof cmd, "vanta-open files '%s'", dir);
+		ui_spawn(cmd);
+	}
+	cy += 44;
 }
 
 static void
@@ -593,7 +628,7 @@ page_general(Ui *ui)
 	conf_stepper(ui, "Borde de ventanas", "Píxeles (Atajos > Aplicar)", "BORDER_PX", 2, 0, 10, 1);
 	conf_stepper(ui, "Separación entre ventanas", "Gaps en píxeles (Atajos > Aplicar)", "GAP_INNER", 8, 0, 60, 2);
 	conf_stepper(ui, "Separación con el borde", "Píxeles (Atajos > Aplicar)", "GAP_OUTER", 10, 0, 80, 2);
-	conf_toggle(ui, "Sin gaps con una sola ventana", NULL, "GAPS_SMART", 1);
+	conf_toggle(ui, "Separación con una sola ventana", "Al aplicar en Atajos", "GAPS_SINGLE", 1);
 }
 
 static void
@@ -987,6 +1022,15 @@ page_system(Ui *ui)
 	sys_row(ui, "Bloqueo automático", "swayidle + swaylock", s.has[H_IDLE] && s.has[H_LOCK],
 		NULL, "vanta-idle", "pkill -x swayidle", "AUTO_LOCK", 0);
 	conf_stepper(ui, "Minutos para bloquear", NULL, "LOCK_MINUTES", 10, 1, 120, 1);
+	{
+		Rect c = row(ui, "Bloquear ahora", "Mod+Ctrl+L · swaylock con los colores del tema");
+		if (ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Bloquear", false)) ui_spawn("vanta-lock");
+	}
+	conf_toggle(ui, "Aviso de volumen y brillo", "Barrita al usar las teclas (vanta-osd, solo vive 1.5 s)", "OSD", 1);
+	{
+		static const char *vv[] = { "still", "play" }, *vn[] = { "Imagen fija", "Video" };
+		conf_choice(ui, "Fondo de video con batería", "Imagen fija ahorra batería", "VIDEO_ON_BATTERY", vv, vn, 2);
+	}
 	ui_text(ui, ui->font_small, CX, cy + 6, "Lo que actives aquí arranca solo con la sesión (vanta-autostart).", ui->th.dim, 0);
 	cy += 30;
 }

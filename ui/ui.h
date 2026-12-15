@@ -52,6 +52,7 @@ typedef struct {
 	int margin;		/* keep this far from the output edges */
 	const char *output;	/* wl_output name, NULL = compositor's choice */
 	bool close_outside;	/* a click anywhere else closes it */
+	bool passive;		/* OSD: no keyboard, clicks go through; x < 0 = centered */
 } UiAnchor;
 
 int  ui_init(Ui *ui, const char *name, int w, int h);

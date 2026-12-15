@@ -23,29 +23,34 @@ sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-proto
 | Paquete | Para qué |
 |---|---|
 | `gui-wm/dwl` (con savedconfig) | El compositor |
-| `gui-apps/fuzzel` | Lanzador, emojis, portapapeles, calculadora |
+| `gui-apps/fuzzel` (GURU) | Lanzador, emojis, portapapeles, calculadora |
 | `media-video/wireplumber` (wpctl, con PipeWire) | Volumen e icono de sonido |
 | `gui-apps/swaybg` | Fondo de pantalla |
 | `gui-apps/wl-clipboard` | Copiar emojis/capturas e historial del portapapeles |
 | Symbols Nerd Font | Iconos (install.sh la descarga si falta) |
 
-**Opcionales** (si falta alguna, solo se apaga lo suyo):
+**Opcionales** (si falta alguna, solo se apaga lo suyo). Las marcadas (GURU) vienen del overlay GURU (`eselect repository enable guru`):
 
 | Paquete | Qué activa |
 |---|---|
-| `gui-apps/wtype` | Cambiar de tag con clic en la barra (dwl sin parche ipc) |
+| `gui-apps/wtype` (GURU) | Cambiar de tag con clic en la barra (dwl sin parche ipc) |
 | `net-misc/networkmanager` | Menú de Wi-Fi (nmcli) y nmtui |
 | `net-wireless/bluez` | Menú de Bluetooth (bluetoothctl) |
 | `gui-apps/mako` + `x11-libs/libnotify` | Notificaciones y no molestar (sin libnotify usa gdbus de `dev-libs/glib`) |
 | `gui-apps/grim` + `gui-apps/slurp` | Capturas (slurp solo para área) |
-| `app-misc/brightnessctl` | Brillo en el menú de batería y teclas de brillo |
+| `app-misc/brightnessctl` (GURU) | Brillo en el menú de batería y teclas de brillo |
 | `sys-power/power-profiles-daemon` | Perfil de energía en el menú de batería |
-| `gui-apps/wlr-randr` | Pestaña Pantallas |
-| `gui-apps/wlsunset` | Luz nocturna |
+| `gui-apps/wlr-randr` (GURU) | Pestaña Pantallas |
+| `gui-apps/wlsunset` (GURU) | Luz nocturna |
 | `gui-apps/swayidle` + `gui-apps/swaylock` | Bloqueo automático |
 | `sys-devel/bc` | Calculadora del lanzador |
 | `dev-vcs/git` | Botón Actualizar |
 | Un tema de cursor (p. ej. `x11-themes/adwaita-icon-theme`) | Cursores en Apariencia |
+| `gui-apps/swaylock` (o `gui-apps/swaylock-effects` (GURU), con reloj y desenfoque) | Bloqueo de pantalla |
+| `gui-apps/mpvpaper` (GURU) | Fondos de video |
+| `media-video/ffmpeg` | Miniaturas y copia optimizada de los fondos de video |
+| `media-libs/libva-intel-media-driver` | Video por hardware en tu Iris Xe (fondos de video sin gastar CPU) |
+| `sys-apps/hwdata` | Nombre de la GPU en la info del sistema |
 
 ## Parte 1: la barra
 
@@ -129,6 +134,9 @@ Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y M
 | `vanta-notify [-u nivel] TÍTULO [TEXTO]` / `daemon` / `mute on\|off\|toggle` | Notificaciones |
 | `vanta-shot full\|area\|output` | Capturas |
 | `vanta-cursor list\|set TEMA` | Cursor de dwl |
+| `vanta-lock` | Bloquear la pantalla |
+| `vanta-osd volume\|brightness` | Aviso de volumen/brillo |
+| `vanta-popup system` | Info del sistema |
 
 ## Parte 3 (v0.3): menús, temas, notificaciones
 
@@ -147,7 +155,7 @@ se cierra con clic afuera, Esc, o con el mismo icono. Es un solo programa en C (
 
 La barra le pasa al menú dónde se hizo clic (`VANTA_X`, `VANTA_Y`, `VANTA_OUTPUT`), así que funciona en cada monitor.
 
-**Ventanas con bordes y separación.** `BORDER_PX`, `GAP_INNER`, `GAP_OUTER`, `GAPS_SMART` en vanta.conf (o Ajustes > General).
+**Ventanas con bordes y separación.** `BORDER_PX`, `GAP_INNER`, `GAP_OUTER`, `GAPS_SINGLE` en vanta.conf (o Ajustes > General).
 Sin parches a dwl: `vanta-dwl apply` genera `/etc/vanta/look.h` con un `tile`/`monocle` con gaps y los colores del tema,
 y recompila. Sin esquinas redondeadas a propósito (eso pide SceneFX, que es pesado).
 
@@ -176,6 +184,27 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   del PNG de tu tema de iconos o hicolor. Si no hay PNG usa un icono de Nerd Font; si no hay `.desktop`, arregla el `app_id`
   (`org.kde.dolphin` → "Dolphin"). Se resuelve una vez por app y queda en caché, así que cambiar de pestaña ya ni redibuja la barra.
   `BAR_TITLE=title` (o Ajustes > General > Ventana enfocada) vuelve al título completo.
+
+## 0.4
+
+- **Separación y bordes con una sola ventana.** Antes `GAPS_SMART=1` (por defecto) los quitaba con una ventana;
+  ahora la opción es `GAPS_SINGLE=1` (Ajustes > General > "Separación con una sola ventana"). Pide Aplicar en Atajos.
+- **Clic en la distro** (centro de la barra en modo distro): nombre con su apellido correcto (`Gentoo GNU/Linux`,
+  `Alpine BusyBox/Linux`, según si el sistema usa glibc), de qué distro deriva o si es madre, y RAM, disco /, CPU con
+  temperatura, GPU, kernel, sesión, paquetes instalados y tiempo encendida. Todo leído de /proc y /sys al abrir,
+  sin procesos extra. Clic derecho sigue alternando hora/distro.
+- **Foto de perfil** desde `~/.config/vanta/face/` (se crea sola; se usa la primera png/jpg). Botón "Abrir carpeta" en Usuario.
+- **Fondos de video** (`.mp4 .webm .mkv .mov .gif`) con mpvpaper: decodificación por hardware, pausa automática cuando
+  las ventanas tapan el fondo, copia optimizada (sin audio, a la altura de tu pantalla, máx. 30 fps) hecha una vez en
+  segundo plano, y fotograma fijo con batería (`VIDEO_ON_BATTERY`). El selector muestra miniatura con ▶.
+  Ojo: con ventanas transparentes el fondo se sigue viendo, así que no se pausa.
+- **Bloqueo de pantalla**: `vanta-lock` (Mod+Ctrl+L, menú de apagado, bloqueo automático y antes de suspender) con
+  tu fondo y los colores del tema; con swaylock-effects añade reloj y desenfoque.
+- **OSD**: barrita de volumen y brillo al usar las teclas (`vanta-osd`, una sola instancia, se cierra a los 1.5 s,
+  no toma el teclado ni el ratón). `OSD=0` lo apaga.
+- **Ocultar la barra**: Mod+B (las ventanas usan ese espacio). Mic mute en XF86AudioMicMute.
+- **Esquinas redondeadas de ventanas: no incluidas.** dwl 0.7 dibuja con el renderer de wlroots, que no redondea;
+  hace falta parchear dwl con SceneFX (`gui-libs/scenefx`, GURU), que cambia el renderer y sube el consumo.
 
 ## Licencia
 

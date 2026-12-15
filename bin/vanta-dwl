@@ -9,14 +9,14 @@
 #                       (copia .vanta-bak la primera vez) y recompila dwl
 #
 # look.h sale de vanta.conf: MODKEY, BORDER_PX, GAP_INNER, GAP_OUTER,
-# GAPS_SMART y los colores del tema. Los TAGKEYS se quedan en config.h
+# GAPS_SINGLE y los colores del tema. Los TAGKEYS se quedan en config.h
 # pero usan el MODKEY de Vanta.
 set -eu
 
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 KEYS=$CONF_DIR/keys.conf
 CONF=$CONF_DIR/vanta.conf
-MODKEY=alt BORDER_PX=2 GAP_INNER=8 GAP_OUTER=10 GAPS_SMART=1
+MODKEY=alt BORDER_PX=2 GAP_INNER=8 GAP_OUTER=10 GAPS_SINGLE=1
 BAR_BG=13111ce6 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_WARN=f0a2b4 BORDER_COLOR=
 [ -r "$CONF" ] && . "$CONF"
 SYS_DIR=/etc/vanta
@@ -160,7 +160,12 @@ XF86AudioLowerVolume spawn vanta-action vol-down
 XF86AudioMute spawn vanta-action mute
 Print spawn vanta-shot full
 SHIFT+Print spawn vanta-shot area
-MOD+SHIFT+n spawn vanta-notify mute toggle'
+MOD+SHIFT+n spawn vanta-notify mute toggle
+MOD+b spawn vanta-action bar
+MOD+CTRL+l spawn vanta-lock
+XF86MonBrightnessUp spawn vanta-action bright-up
+XF86MonBrightnessDown spawn vanta-action bright-down
+XF86AudioMicMute spawn vanta-action mic-mute'
 
 DEFAULTS='MOD+SHIFT+Return spawn kitty
 MOD+j focusstack +1
@@ -184,8 +189,6 @@ MOD+comma focusmon left
 MOD+period focusmon right
 MOD+SHIFT+less tagmon left
 MOD+SHIFT+greater tagmon right
-XF86MonBrightnessUp spawn brightnessctl set 5%+
-XF86MonBrightnessDown spawn brightnessctl set 5%-
 MOD+SHIFT+q quit
 CTRL+ALT+Terminate_Server quit'
 
@@ -203,6 +206,8 @@ hexcol() { printf '0x%sff' "$(printf '%s' "$1" | cut -c1-6)"; }
 gen_look() {
 	case $MODKEY in super|Super|logo|win) mk=WLR_MODIFIER_LOGO ;; *) mk=WLR_MODIFIER_ALT ;; esac
 	bcol=${BORDER_COLOR:-$BAR_DIM}
+	# GAPS_SINGLE=1: separación y borde también con una sola ventana (antes GAPS_SMART=1 la quitaba)
+	smart=0; [ "$GAPS_SINGLE" = 0 ] && smart=1
 	cat <<LOOKEOF
 /* generado por vanta-dwl desde vanta.conf: no editar a mano */
 #define VANTA_MODKEY $mk
@@ -217,7 +222,7 @@ static const float urgentcolor[] = VANTA_COLOR($(hexcol "$BAR_WARN"));
 /* gaps sin parchear dwl: layouts propios que usan las funciones de dwl.c */
 #define VANTA_GAP_INNER ${GAP_INNER}
 #define VANTA_GAP_OUTER ${GAP_OUTER}
-#define VANTA_GAPS_SMART ${GAPS_SMART}
+#define VANTA_GAPS_SMART ${smart}
 
 static void
 vanta_tile(Monitor *m)
@@ -313,7 +318,7 @@ merge() {
 	END {
 		print ""
 		print "# --- Vanta ---"
-		print "# vanta-extras v3"
+		print "# vanta-extras v4"
 		for (i = 1; i <= n; i++) { l = extra[order[i]]; sub(/^[^ \t]+[ \t]+/, "", l); printf "%-24s %s\n", order[i], l }
 	}'
 }
@@ -330,9 +335,12 @@ cmd_defaults() {
 
 # keys.conf de una versión anterior: agrega los atajos nuevos de Vanta una sola
 # vez (si el combo está libre), sin tocar lo que ya editaste.
-EXTRAS_MARK='# vanta-extras v3'
+EXTRAS_MARK='# vanta-extras v4'
 upgrade_keys() {
 	grep -qF "$EXTRAS_MARK" "$KEYS" && return 0
+	# teclas de brillo de antes: ahora pasan por vanta-action (con OSD)
+	sed -i -e 's/spawn brightnessctl set 5%+$/spawn vanta-action bright-up/' \
+	       -e 's/spawn brightnessctl set 5%-$/spawn vanta-action bright-down/' "$KEYS"
 	add=$(printf '%s\n' "$EXTRAS" | awk -v keys="$KEYS" '
 		BEGIN { while ((getline l < keys) > 0) { split(l, w, " "); if (w[1] !~ /^#/) used[w[1]] = 1 } }
 		{ c = $1; if (!(c in used)) { line = $0; sub(/^[^ \t]+[ \t]+/, "", line); printf "%-24s %s\n", c, line } }')

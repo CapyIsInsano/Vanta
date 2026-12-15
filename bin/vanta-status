@@ -108,6 +108,13 @@ while :; do
 	dt=$(date "+$CLOCK_FMT|$DATE_FMT")
 	clock=${dt%%|*} day=${dt#*|}
 	battery; volume; network; bluetooth
+	# fondo de video: al conectar/desconectar el cargador cambia entre video y fotograma
+	case $WALLPAPER in
+		*.[mM][pP]4|*.[wW][eE][bB][mM]|*.[mM][kK][vV]|*.[mM][oO][vV]|*.[aA][vV][iI]|*.[gG][iI][fF])
+			[ -n "$last_st" ] && [ "${st:-}" != "$last_st" ] &&
+				{ [ "$st" = Discharging ] || [ "$last_st" = Discharging ]; } && { vanta-wallpaper restore & }
+			last_st=${st:-} ;;
+	esac
 	SEP="^fg($BAR_DIM)│^fg($BAR_FG)"
 
 	case $BAR_CENTER in
@@ -132,7 +139,9 @@ while :; do
 	# reenvía todo cada ~minuto por si dwlb se reinició
 	n=$(( n + 1 )); [ $(( n % (60 / STATUS_INTERVAL + 1) )) -eq 0 ] && last_s= last_c=
 	[ "$s" != "$last_s" ] && dwlb -status all "$s" && last_s=$s
-	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-popup calendar)^rm(vanta-action center)$c^rm()^lm()" && last_c=$c
+	# clic en la hora: calendario; en la distro: info del sistema. Clic derecho alterna.
+	cp=calendar; [ "$BAR_CENTER" = distro ] && cp=system
+	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-popup $cp)^rm(vanta-action center)$c^rm()^lm()" && last_c=$c
 
 	sleep "$STATUS_INTERVAL" & sp=$!
 	wait "$sp"

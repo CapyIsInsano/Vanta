@@ -5,6 +5,10 @@
  * closes it; the same icon toggles it. Data is read once when it opens. */
 #include <ctype.h>
 #include <dirent.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,9 +20,10 @@
 
 #define PW 340
 #define PAD 18
+static int y;	/* running y of the page being drawn */
 
-enum { M_WIFI, M_VOLUME, M_BATTERY, M_CALENDAR, M_POWER, M_BT, M_NOTIF };
-static const char *mode_names[] = { "wifi", "volume", "battery", "calendar", "power", "bluetooth", "notif" };
+enum { M_WIFI, M_VOLUME, M_BATTERY, M_CALENDAR, M_POWER, M_BT, M_NOTIF, M_SYSTEM };
+static const char *mode_names[] = { "wifi", "volume", "battery", "calendar", "power", "bluetooth", "notif", "system" };
 
 typedef struct { char name[96]; int signal; char sec[32]; bool active, known; } Net;
 typedef struct { int id; char name[96]; bool def; } Sink;
@@ -58,6 +63,11 @@ static struct {
 	bool bt_on;
 	Dev devs[16];
 	int ndevs;
+
+	/* system */
+	char distro[96], base[96], dicon[8], kernel[96], cpu[128], gpu[128], shell[32], wm[32], pkgs[32], up[48];
+	long mem_used, mem_total, disk_used, disk_total;	/* MiB */
+	int temp;		/* °C, -1 unknown */
 
 	/* notifications */
 	bool dnd;
@@ -329,6 +339,253 @@ load_notif(void)
 	free(buf);
 }
 
+
+/* ---------------------------------------------------------------- system */
+
+static void
+os_field(const char *buf, const char *key, char *out, size_t cap)
+{
+	*out = 0;
+	size_t kl = strlen(key);
+	for (const char *l = buf; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
+		if (strncmp(l, key, kl) || l[kl] != '=') continue;
+		const char *v = l + kl + 1;
+		if (*v == '"' || *v == '\'') v++;
+		size_t n = strcspn(v, "\"'\n");
+		snprintf(out, cap, "%.*s", (int)(n < cap ? n : cap - 1), v);
+		return;
+	}
+}
+
+static void
+cut_suffix(char *s, const char *suf)
+{
+	size_t a = strlen(s), b = strlen(suf);
+	if (a > b && !strcasecmp(s + a - b, suf)) s[a - b] = 0;
+}
+
+static void
+squeeze(char *s, const char *word)
+{
+	char *p;
+	size_t n = strlen(word);
+	while ((p = strstr(s, word))) memmove(p, p + n, strlen(p + n) + 1);
+}
+
+static long
+count_dirs(const char *path, int depth)
+{
+	DIR *d = opendir(path);
+	if (!d) return -1;
+	long n = 0;
+	struct dirent *e;
+	while ((e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		if (depth > 1) {
+			char p[512];
+			snprintf(p, sizeof p, "%s/%s", path, e->d_name);
+			long k = count_dirs(p, depth - 1);
+			if (k > 0) n += k;
+		} else n++;
+	}
+	closedir(d);
+	return n;
+}
+
+static void
+gpu_name(char *out, size_t cap)
+{
+	*out = 0;
+	char path[128], ven[16] = "", dev[16] = "";
+	for (int i = 0; i < 4 && !*ven; i++) {
+		snprintf(path, sizeof path, "/sys/class/drm/card%d/device/vendor", i);
+		FILE *f = fopen(path, "r");
+		if (!f) continue;
+		if (fscanf(f, "0x%15s", ven) != 1) *ven = 0;
+		fclose(f);
+		snprintf(path, sizeof path, "/sys/class/drm/card%d/device/device", i);
+		if ((f = fopen(path, "r"))) { if (fscanf(f, "0x%15s", dev) != 1) *dev = 0; fclose(f); }
+	}
+	if (!*ven) return;
+	const char *vname = !strcmp(ven, "8086") ? "Intel" : !strcmp(ven, "1002") ? "AMD" :
+			    !strcmp(ven, "10de") ? "NVIDIA" : ven;
+	snprintf(out, cap, "%s %s", vname, dev);
+	static const char *ids[] = { "/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids" };
+	FILE *f = NULL;
+	for (int i = 0; i < 3 && !f; i++) f = fopen(ids[i], "r");
+	if (!f) return;
+	char line[256];
+	bool in_vendor = false;
+	while (fgets(line, sizeof line, f)) {
+		if (line[0] != '\t') { in_vendor = !strncasecmp(line, ven, 4) && line[4] == ' '; continue; }
+		if (!in_vendor || line[1] == '\t' || strncasecmp(line + 1, dev, 4)) continue;
+		char *name = line + 5;
+		while (*name == ' ') name++;
+		name[strcspn(name, "\n")] = 0;
+		/* "TigerLake-LP GT2 [Iris Xe Graphics]" -> "Iris Xe Graphics" */
+		char *b = strchr(name, '['), *e = b ? strchr(b, ']') : NULL;
+		if (b && e) { *e = 0; name = b + 1; }
+		snprintf(out, cap, "%s %s", vname, name);
+		break;
+	}
+	fclose(f);
+}
+
+static void
+load_system(void)
+{
+	char buf[4096] = "", name[96], id[32], like[64];
+	FILE *f = fopen("/etc/os-release", "r");
+	if (!f) f = fopen("/usr/lib/os-release", "r");
+	if (f) { size_t n = fread(buf, 1, sizeof buf - 1, f); buf[n] = 0; fclose(f); }
+	os_field(buf, "NAME", name, sizeof name);
+	os_field(buf, "ID", id, sizeof id);
+	os_field(buf, "ID_LIKE", like, sizeof like);
+	if (!*name) snprintf(name, sizeof name, "Linux");
+	cut_suffix(name, " GNU/Linux"); cut_suffix(name, " Linux"); cut_suffix(name, "/Linux");
+	/* GNU userland = glibc; without it: BusyBox/Linux or plain Linux */
+	char libc[64] = "";
+	confstr(_CS_GNU_LIBC_VERSION, libc, sizeof libc);
+	struct stat st;
+	char sh[256] = "";
+	ssize_t sl = readlink("/bin/sh", sh, sizeof sh - 1);
+	if (sl > 0) sh[sl] = 0;
+	if (*libc) snprintf(s.distro, sizeof s.distro, "%s GNU/Linux", name);
+	else if (strstr(sh, "busybox") || !stat("/bin/busybox", &st)) snprintf(s.distro, sizeof s.distro, "%s BusyBox/Linux", name);
+	else snprintf(s.distro, sizeof s.distro, "%s Linux", name);
+	if (*like) {
+		char first[32];
+		snprintf(first, sizeof first, "%.*s", (int)strcspn(like, " "), like);
+		if (*first) first[0] = toupper((unsigned char)first[0]);
+		snprintf(s.base, sizeof s.base, "Basada en %s", first);
+	} else snprintf(s.base, sizeof s.base, "Distribución madre (no deriva de otra)");
+	static const struct { const char *id, *g; } icons[] = {
+		{ "gentoo", "" }, { "arch", "" }, { "debian", "" }, { "ubuntu", "" },
+		{ "fedora", "" }, { "void", "" }, { "nixos", "" }, { "alpine", "" },
+		{ "opensuse", "" }, { "linuxmint", "" }, { "manjaro", "" },
+	};
+	snprintf(s.dicon, sizeof s.dicon, "");
+	for (size_t i = 0; i < sizeof icons / sizeof *icons; i++)
+		if (!strncmp(id, icons[i].id, strlen(icons[i].id))) snprintf(s.dicon, sizeof s.dicon, "%s", icons[i].g);
+
+	struct utsname u;
+	if (!uname(&u)) snprintf(s.kernel, sizeof s.kernel, "%s", u.release);
+
+	/* cpu: "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz" -> "Intel Core i5-1135G7" */
+	*s.cpu = 0;
+	int cores = 0;
+	if ((f = fopen("/proc/cpuinfo", "r"))) {
+		char line[256];
+		while (fgets(line, sizeof line, f)) {
+			if (!strncmp(line, "processor", 9)) cores++;
+			else if (!*s.cpu && !strncmp(line, "model name", 10)) {
+				char *v = strchr(line, ':');
+				if (v) snprintf(s.cpu, sizeof s.cpu, "%s", v + 2);
+			}
+		}
+		fclose(f);
+	}
+	s.cpu[strcspn(s.cpu, "\n")] = 0;
+	squeeze(s.cpu, "(R)"); squeeze(s.cpu, "(TM)"); squeeze(s.cpu, " CPU");
+	char *at = strstr(s.cpu, " @"); if (at) *at = 0;
+	char *gen = strstr(s.cpu, "Gen "); if (gen && gen - s.cpu < 6) memmove(s.cpu, gen + 4, strlen(gen + 4) + 1);
+	char *pc = strstr(s.cpu, " with "); if (pc) *pc = 0;	/* AMD "... with Radeon Graphics" */
+	if (cores) { size_t l = strlen(s.cpu); snprintf(s.cpu + l, sizeof s.cpu - l, "  ·  %d hilos", cores); }
+
+	gpu_name(s.gpu, sizeof s.gpu);
+
+	long tot = 0, avail = 0;
+	if ((f = fopen("/proc/meminfo", "r"))) {
+		char line[128];
+		while (fgets(line, sizeof line, f)) {
+			sscanf(line, "MemTotal: %ld", &tot);
+			sscanf(line, "MemAvailable: %ld", &avail);
+		}
+		fclose(f);
+	}
+	s.mem_total = tot / 1024; s.mem_used = (tot - avail) / 1024;
+	struct statvfs vf;
+	if (!statvfs("/", &vf)) {
+		s.disk_total = (long)((double)vf.f_blocks * vf.f_frsize / 1048576);
+		s.disk_used = s.disk_total - (long)((double)vf.f_bavail * vf.f_frsize / 1048576);
+	}
+
+	s.temp = -1;
+	for (int i = 0; i < 16; i++) {
+		char p[96], t[32] = "";
+		snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/type", i);
+		if (!(f = fopen(p, "r"))) break;
+		if (!fgets(t, sizeof t, f)) *t = 0;
+		fclose(f);
+		if (strncmp(t, "x86_pkg_temp", 12) && strncmp(t, "k10temp", 7) && strncmp(t, "acpitz", 6)) continue;
+		snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/temp", i);
+		if ((f = fopen(p, "r"))) { int v; if (fscanf(f, "%d", &v) == 1) s.temp = v / 1000; fclose(f); }
+		if (!strncmp(t, "x86", 3) || !strncmp(t, "k10", 3)) break;
+	}
+
+	long pk = count_dirs("/var/db/pkg", 2);		/* Gentoo */
+	if (pk < 0) pk = count_dirs("/var/lib/pacman/local", 1);
+	if (pk < 0 && (f = fopen("/var/lib/dpkg/status", "r"))) {
+		char line[256]; pk = 0;
+		while (fgets(line, sizeof line, f)) if (!strncmp(line, "Package:", 8)) pk++;
+		fclose(f);
+	}
+	if (pk > 0) snprintf(s.pkgs, sizeof s.pkgs, "%ld", pk); else *s.pkgs = 0;
+
+	double upt = 0;
+	if ((f = fopen("/proc/uptime", "r"))) { if (fscanf(f, "%lf", &upt) != 1) upt = 0; fclose(f); }
+	long m = (long)upt / 60;
+	if (m >= 1440) snprintf(s.up, sizeof s.up, "%ld d %ld h", m / 1440, m % 1440 / 60);
+	else snprintf(s.up, sizeof s.up, "%ld h %ld min", m / 60, m % 60);
+	const char *sh2 = getenv("SHELL");
+	snprintf(s.shell, sizeof s.shell, "%s", sh2 && strrchr(sh2, '/') ? strrchr(sh2, '/') + 1 : "sh");
+	const char *wm = getenv("XDG_CURRENT_DESKTOP");
+	snprintf(s.wm, sizeof s.wm, "%s", wm && *wm ? wm : "dwl");
+}
+
+static void
+info_row(Ui *ui, const char *icon, const char *label, const char *value, long used, long total)
+{
+	ui_text(ui, ui->font_icon, PAD, y + 2, icon, ui->th.accent, 0);
+	ui_text(ui, ui->font_small, PAD + 30, y, label, ui->th.dim, 0);
+	ui_text(ui, ui->font, PAD + 30, y + 16, value, ui->th.fg, ui->w - PAD * 2 - 30);
+	y += 42;
+	if (total > 0) {
+		Rect bar = R(PAD + 30, y - 2, ui->w - 2 * PAD - 30, 5);
+		ui_rect(ui, bar, 2, ui->th.line);
+		long pct = used * 100 / total;
+		bar.w = (int)(bar.w * used / total);
+		ui_rect(ui, bar, 2, pct >= 90 ? ui->th.warn : ui->th.accent);
+		y += 12;
+	}
+}
+
+static void
+page_system(Ui *ui)
+{
+	ui_text(ui, ui->font_icon, PAD, y + 4, s.dicon, ui->th.accent, 0);
+	ui_text(ui, ui->font_big, PAD + 32, y - 2, s.distro, ui->th.fg, ui->w - PAD * 2 - 32);
+	y += 32;
+	ui_text(ui, ui->font_small, PAD + 32, y, s.base, ui->th.dim, 0);
+	y += 30;
+	ui_rect(ui, R(PAD, y, ui->w - 2 * PAD, 1), 0, ui->th.line);
+	y += 12;
+	char v[160];
+	snprintf(v, sizeof v, "%.1f de %.1f GB", s.mem_used / 1024.0, s.mem_total / 1024.0);
+	info_row(ui, "\U000f035b", "Memoria RAM", v, s.mem_used, s.mem_total);
+	snprintf(v, sizeof v, "%.0f de %.0f GB usados", s.disk_used / 1024.0, s.disk_total / 1024.0);
+	info_row(ui, "\U000f02ca", "Disco (/)", v, s.disk_used, s.disk_total);
+	if (s.temp >= 0) snprintf(v, sizeof v, "%s  ·  %d °C", s.cpu, s.temp);
+	else snprintf(v, sizeof v, "%s", s.cpu);
+	info_row(ui, "\U000f061a", "Procesador", v, 0, 0);
+	if (*s.gpu) info_row(ui, "\U000f08ae", "Gráficos", s.gpu, 0, 0);
+	info_row(ui, "", "Kernel", s.kernel, 0, 0);
+	snprintf(v, sizeof v, "%s  ·  %s%s%s", s.wm, s.shell, *s.pkgs ? "  ·  " : "", *s.pkgs ? s.pkgs : "");
+	if (*s.pkgs) { size_t l = strlen(v); snprintf(v + l, sizeof v - l, " paquetes"); }
+	info_row(ui, "\U000f0379", "Sesión", v, 0, 0);
+	info_row(ui, "\U000f0954", "Encendida hace", s.up, 0, 0);
+}
+
 static void
 load(void)
 {
@@ -338,13 +595,14 @@ load(void)
 	case M_BATTERY: load_battery(); break;
 	case M_BT: load_bt(); break;
 	case M_NOTIF: load_notif(); break;
+	case M_SYSTEM: load_system(); break;
 	}
 }
 
 /* ------------------------------------------------------------------ */
 /* drawing                                                             */
 
-static int y;
+/* y: declared at the top */
 
 static void
 header(Ui *ui, const char *icon, const char *title, bool *toggle)
@@ -586,9 +844,9 @@ static void
 page_power(Ui *ui)
 {
 	static const struct { const char *icon, *label, *cmd; } items[] = {
-		{ "\U000f033e", "Bloquear", "swaylock -f -c 13111c" },
+		{ "\U000f033e", "Bloquear", "vanta-lock" },
 		{ "\U000f0343", "Cerrar sesión", "pkill -x -u \"$USER\" dwl" },
-		{ "\U000f0904", "Suspender", "(swaylock -f -c 13111c &) ; sleep 0.4; loginctl suspend" },
+		{ "\U000f0904", "Suspender", "vanta-lock; sleep 0.4; loginctl suspend" },
 		{ "\U000f0709", "Reiniciar", "loginctl reboot" },
 		{ "\U000f0425", "Apagar", "loginctl poweroff" },
 	};
@@ -672,6 +930,7 @@ frame(Ui *ui, void *data)
 	case M_POWER: y = 10; page_power(ui); break;
 	case M_BT: page_bt(ui); break;
 	case M_NOTIF: page_notif(ui); break;
+	case M_SYSTEM: page_system(ui); break;
 	}
 	if (*s.pending) {
 		Rect r = R(10, ui->h - 44, ui->w - 20, 34);
@@ -728,7 +987,7 @@ main(int argc, char **argv)
 	for (int i = 0; argc > 1 && i < (int)(sizeof mode_names / sizeof *mode_names); i++)
 		if (!strcmp(argv[1], mode_names[i])) s.mode = i;
 	if (s.mode < 0) {
-		fprintf(stderr, "uso: vanta-popup wifi|volume|battery|calendar|power|bluetooth|notif\n");
+		fprintf(stderr, "uso: vanta-popup wifi|volume|battery|calendar|power|bluetooth|notif|system\n");
 		return 1;
 	}
 	/* the same icon closes it; another icon swaps it */
@@ -757,6 +1016,7 @@ main(int argc, char **argv)
 	case M_VOLUME: h = 62 + 64 + 66 + (s.nsinks > 1 ? 22 + (s.nsinks < 5 ? s.nsinks : 5) * 40 : 0) + 50; break;
 	case M_BATTERY: h = 62 + (s.has_bat ? 86 : 0) + (s.bright_max > 0 ? 64 : 0) + (s.profile >= 0 ? 68 : 0) + 44; break;
 	case M_CALENDAR: w = 320; h = 360; break;
+	case M_SYSTEM: w = 380; h = 440; break;
 	case M_POWER: w = 240; h = 5 * 40 + 24; break;
 	case M_BT: h = 62 + (s.ndevs ? (s.ndevs < 7 ? s.ndevs : 7) * 40 : 30) + 50 + 44; break;
 	case M_NOTIF: h = 62 + 42 + (s.nnotes ? s.nnotes * 40 : 30) + 50 + 44; break;

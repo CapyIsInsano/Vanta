@@ -1,4 +1,4 @@
-# vanta-ui programs: vanta-wall, vanta-settings
+# vanta-ui programs: vanta-wall, vanta-settings, vanta-popup, vanta-osd
 PREFIX ?= /usr/local
 CFLAGS ?= -O2 -pipe
 CFLAGS += -Wall -Wextra -std=c11 -D_GNU_SOURCE -Wno-format-truncation
@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd
 all: $(BINS)
 
 xdg-shell-protocol.h:
@@ -37,6 +37,9 @@ vanta-settings: settings.o ui.o $(PROTO_O)
 vanta-popup: popup.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 popup.o: popup.c ui.h
+vanta-osd: osd.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+osd.o: osd.c ui.h
 
 install: all
 	install -D -m0755 -t $(DESTDIR)$(PREFIX)/bin $(BINS)

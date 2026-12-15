@@ -25,10 +25,11 @@ for bin in fuzzel wpctl swaybg wl-copy wlr-randr; do
 done
 command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
 opt=
-for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl; do
+for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl \
+	swaylock:gui-apps/swaylock mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg; do
 	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo):  sudo emerge -av$opt   (lista completa en el README)"
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video):  sudo emerge -av$opt   (lista completa en el README)"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
@@ -42,7 +43,7 @@ fi
 $SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
 
 # --- ventanas en C (ajustes y fondos) --------------------------------
-say "Compilando vanta-settings, vanta-wall y vanta-popup"
+say "Compilando vanta-settings, vanta-wall, vanta-popup y vanta-osd"
 make -C "$REPO_DIR/ui" clean >/dev/null
 make -C "$REPO_DIR/ui" >/dev/null
 $SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null
@@ -84,6 +85,12 @@ if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 		say "No pude descargarla; los iconos se verán como cuadros."
 	fi
 	rm -rf "$tmp"
+fi
+
+# foto de perfil: ~/.config/vanta/face/ (si ya tenías ~/.face, se copia ahí)
+mkdir -p "$CONF_DIR/face"
+if [ -r "$HOME/.face" ] && [ -z "$(ls -A "$CONF_DIR/face" 2>/dev/null)" ]; then
+	cp "$HOME/.face" "$CONF_DIR/face/face.png" 2>/dev/null || true
 fi
 
 # atajos: importa los de tu config.h de dwl a keys.conf (no toca config.h)

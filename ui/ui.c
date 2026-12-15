@@ -1036,8 +1036,19 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
 	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
 	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
-	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, 1);
-	if (at && at->x >= 0) {
+	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, !(at && at->passive));
+	if (at && at->passive) {
+		struct wl_region *none = wl_compositor_create_region(p->comp);
+		wl_surface_set_input_region(p->surf, none);	/* empty: clicks pass through */
+		wl_region_destroy(none);
+		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
+	}
+	if (at && at->passive && at->x < 0) {
+		zwlr_layer_surface_v1_set_anchor(p->lsurf,
+			at->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+		if (at->bottom) zwlr_layer_surface_v1_set_margin(p->lsurf, 0, 0, at->y, 0);
+		else zwlr_layer_surface_v1_set_margin(p->lsurf, at->y, 0, 0, 0);
+	} else if (at && at->x >= 0) {
 		/* centered under the clicked icon, kept inside the output */
 		int m = at->margin, x = at->x - w / 2;
 		if (p->catch_w && x + w > p->catch_w - m) x = p->catch_w - m - w;

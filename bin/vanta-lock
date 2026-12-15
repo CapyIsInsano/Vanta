@@ -1,0 +1,41 @@
+#!/bin/sh
+# vanta-lock: bloquea la pantalla con swaylock, con los colores del tema y tu fondo.
+# Si tienes swaylock-effects, además pone reloj y desenfoque.
+# Lo usan Mod+Ctrl+L, el menú de apagado y el bloqueo automático (vanta-idle).
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_WARN=f0a2b4
+WALLPAPER= UI_FONT=sans
+[ -r "$CONF" ] && . "$CONF"
+
+command -v swaylock >/dev/null 2>&1 || {
+	vanta-notify -u critical "Bloqueo" "Falta swaylock (emerge gui-apps/swaylock)"; exit 1; }
+# ya bloqueado: no apiles otro
+pgrep -x -u "$(id -u)" swaylock >/dev/null && exit 0
+
+c6() { printf '%s' "$1" | cut -c1-6; }
+bg=$(c6 "$BAR_BG") fg=$(c6 "$BAR_FG") dim=$(c6 "$BAR_DIM") acc=$(c6 "$BAR_ACCENT") warn=$(c6 "$BAR_WARN")
+clear=00000000
+
+set -- -f -F -e --font "$UI_FONT" --indicator-radius 70 --indicator-thickness 6 \
+	-c "$bg" --inside-color "${bg}cc" --inside-clear-color "${bg}cc" \
+	--inside-ver-color "${bg}cc" --inside-wrong-color "${bg}cc" \
+	--ring-color "${dim}88" --ring-clear-color "$acc" --ring-ver-color "$acc" --ring-wrong-color "$warn" \
+	--key-hl-color "$acc" --bs-hl-color "$warn" \
+	--text-color "$fg" --text-clear-color "$fg" --text-ver-color "$fg" --text-wrong-color "$warn" \
+	--line-color "$clear" --line-clear-color "$clear" --line-ver-color "$clear" --line-wrong-color "$clear" \
+	--separator-color "$clear"
+
+# fondo: la imagen actual, o la miniatura si es un video
+img=
+case $WALLPAPER in
+	*.png|*.jpg|*.jpeg|*.PNG|*.JPG|*.JPEG) [ -r "$WALLPAPER" ] && img=$WALLPAPER ;;
+	?*) t=$(vanta-wallpaper still "$WALLPAPER" 2>/dev/null) && [ -r "$t" ] && img=$t ;;
+esac
+[ -n "$img" ] && set -- "$@" -i "$img" -s fill
+
+if swaylock --help 2>&1 | grep -q -- '--clock'; then
+	# swaylock-effects
+	set -- "$@" --clock --indicator --timestr '%H:%M' --datestr '%a %d %b' --fade-in 0.15
+	[ -n "$img" ] && set -- "$@" --effect-blur 8x3
+fi
+exec swaylock "$@"

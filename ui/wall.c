@@ -26,8 +26,16 @@ typedef struct {
 	char *path, *name;
 	time_t mtime;
 	pixman_image_t *thumb;
-	bool failed;
+	bool failed, video;
 } Wall;
+
+static bool
+is_video_ext(const char *x)
+{
+	static const char *v[] = { ".mp4", ".webm", ".mkv", ".mov", ".avi", ".gif" };
+	for (size_t i = 0; i < sizeof v / sizeof *v; i++) if (!strcasecmp(x, v[i])) return true;
+	return false;
+}
 
 typedef struct {
 	Wall *w;
@@ -67,12 +75,14 @@ scan(App *a)
 	while ((e = readdir(d))) {
 		const char *x = strrchr(e->d_name, '.');
 		if (!x || e->d_name[0] == '.') continue;
-		if (strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg") && strcasecmp(x, ".png")) continue;
+		bool vid = is_video_ext(x);
+		if (!vid && strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg") && strcasecmp(x, ".png")) continue;
 		if (a->n == cap) a->w = realloc(a->w, sizeof(Wall) * (cap = cap ? cap * 2 : 64));
 		Wall *w = &a->w[a->n];
 		memset(w, 0, sizeof *w);
 		if (asprintf(&w->path, "%s/%s", a->dir, e->d_name) < 0) continue;
 		w->name = strdup(e->d_name);
+		w->video = vid;
 		struct stat st;
 		if (stat(w->path, &st) == 0) w->mtime = st.st_mtime;
 		a->n++;
@@ -144,7 +154,22 @@ idle(Ui *ui, void *data)
 			char file[600];
 			cache_name(a, w, file, sizeof file);
 			if (!(w->thumb = load_cached(file))) {
-				w->thumb = ui_load_image(w->path, TW, TH);
+				const char *src = w->path;
+				char still[600] = "";
+				if (w->video) {
+					/* a frame of the video (ffmpeg, cached by vanta-wallpaper) */
+					char cmd[1400], q[1200];
+					size_t o = 0;
+					for (const char *c = w->path; *c && o < sizeof q - 5; c++) {
+						if (*c == '\'') { memcpy(q + o, "'\\''", 4); o += 4; } else q[o++] = *c;
+					}
+					q[o] = 0;
+					snprintf(cmd, sizeof cmd, "vanta-wallpaper still '%s' 2>/dev/null", q);
+					if (ui_run_cmd(cmd, still, sizeof still) == 0) still[strcspn(still, "\n")] = 0;
+					else *still = 0;
+					src = still;
+				}
+				w->thumb = *src ? ui_load_image(src, TW, TH) : NULL;
 				if (w->thumb) save_cached(file, w->thumb);
 				else w->failed = true;
 			}
@@ -209,7 +234,7 @@ frame(Ui *ui, void *data)
 	ui_text(ui, ui->font_icon, 32, 30, "\U000f0e09", t->accent, 0);
 	ui_text(ui, ui->font_big, 62, 26, "Fondos de pantalla", t->fg, 0);
 	char sub[600];
-	snprintf(sub, sizeof sub, "%s  ·  %d imágenes", a->dir, a->n);
+	snprintf(sub, sizeof sub, "%s  ·  %d fondos", a->dir, a->n);
 	ui_text(ui, ui->font_small, 62, 56, *a->msg ? a->msg : sub, t->dim, 420);
 
 	if (ui_choice(ui, R(ui->w - 32 - 330, 28, 230, 36), mode_names, 3, &a->mode))
@@ -223,7 +248,7 @@ frame(Ui *ui, void *data)
 	Rect view = R(0, TOP, ui->w, view_h);
 	ui_clip(ui, &view);
 	if (!a->n)
-		ui_text_in(ui, ui->font, view, "No hay imágenes. Cambia WALL_DIR en ~/.config/vanta/vanta.conf", t->dim, 0);
+		ui_text_in(ui, ui->font, view, "No hay imágenes ni videos. Cambia WALL_DIR en ~/.config/vanta/vanta.conf", t->dim, 0);
 	for (int i = 0; i < a->n; i++) {
 		int cx = 32 + (i % COLS) * (TW + GAP);
 		int cy = TOP + (i / COLS) * (TH + 40) - a->scroll;
@@ -244,6 +269,10 @@ frame(Ui *ui, void *data)
 		if (!strcmp(w->path, a->current)) {
 			ui_rect(ui, R(r.x + r.w - 30, r.y + 8, 22, 22), 11, t->accent);
 			ui_text_in(ui, ui->font_small, R(r.x + r.w - 30, r.y + 8, 22, 22), "\U000f012c", t->accent_fg, 0);
+		}
+		if (w->video) {	/* play badge */
+			ui_rect(ui, R(r.x + 8, r.y + 8, 26, 26), 13, 0x000000a0);
+			ui_text_in(ui, ui->font_small, R(r.x + 8, r.y + 8, 26, 26), "\U000f040a", 0xffffffff, 0);
 		}
 		ui_text(ui, ui->font_small, r.x + 2, r.y + TH + 8, w->name, i == a->sel ? t->fg : t->dim, TW - 4);
 	}

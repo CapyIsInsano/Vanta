@@ -1,12 +1,25 @@
 #!/bin/sh
-# vanta-wallpaper: pone y recuerda el fondo (swaybg).
+# vanta-wallpaper: pone y recuerda el fondo. Imágenes con swaybg, videos con mpvpaper.
 # Uso: vanta-wallpaper set RUTA [fill|fit|center]
-#      vanta-wallpaper restore      (en autostart.sh)
+#      vanta-wallpaper restore      (en autostart.sh; también al conectar/desconectar el cargador)
 #      vanta-wallpaper random
 #      vanta-wallpaper pick         (abre el selector, Mod+W)
+#      vanta-wallpaper still VIDEO  (imprime la ruta de un fotograma en caché)
+#
+# Videos, para que no quemen CPU:
+#  - se decodifican por hardware (VA-API en tu Iris Xe) y se pausan solos cuando
+#    las ventanas tapan el fondo (mpvpaper -p);
+#  - la primera vez se crea en segundo plano (nice 19) una copia optimizada
+#    en ~/.cache/vanta/wall: sin audio, a la altura de tu pantalla y máx. 30 fps;
+#    en cuanto está lista se usa esa;
+#  - con batería (VIDEO_ON_BATTERY=still) se muestra un fotograma fijo.
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 WALL_DIR="$HOME/Pictures/Wallpapers" WALLPAPER= WALL_MODE=fill
+VIDEO_ON_BATTERY=still VIDEO_FPS=30 VIDEO_HEIGHT=
 [ -r "$CONF" ] && . "$CONF"
+CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/wall
+uid=$(id -u)
+has() { command -v "$1" >/dev/null 2>&1; }
 
 setconf() { # KEY VALUE
 	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
@@ -18,12 +31,99 @@ setconf() { # KEY VALUE
 	fi
 }
 
-show() { # RUTA MODO
+is_video() {
+	case $1 in
+		*.[mM][pP]4|*.[wW][eE][bB][mM]|*.[mM][kK][vV]|*.[mM][oO][vV]|*.[aA][vV][iI]|*.[gG][iI][fF]) return 0 ;;
+	esac
+	return 1
+}
+
+# nombre en caché: depende de la ruta y de la fecha del archivo
+key() { printf '%s|%s' "$1" "$(stat -c %Y "$1" 2>/dev/null)" | cksum | cut -d' ' -f1; }
+
+on_battery() {
+	for a in /sys/class/power_supply/A*/online /sys/class/power_supply/*AC*/online; do
+		[ -r "$a" ] && { read -r on < "$a"; [ "$on" = 0 ] && return 0; return 1; }
+	done
+	return 1
+}
+
+show_image() { # RUTA MODO
 	[ -r "$1" ] || { echo "vanta-wallpaper: no existe $1" >&2; exit 1; }
-	old=$(pgrep -x -u "$(id -u)" swaybg)
+	old=$(pgrep -x -u "$uid" swaybg; pgrep -x -u "$uid" mpvpaper)
 	swaybg -i "$1" -m "${2:-fill}" >/dev/null 2>&1 &
 	# mata el viejo después, así no se ve un parpadeo negro
 	[ -n "$old" ] && { sleep 0.4; kill $old 2>/dev/null; }
+}
+
+still() { # VIDEO -> png (un fotograma, para batería, bloqueo y miniaturas)
+	out=$CACHE/$(key "$1").png
+	if [ ! -s "$out" ]; then
+		has ffmpeg || return 1
+		mkdir -p "$CACHE"
+		nice -n 19 ffmpeg -v error -y -ss 1 -i "$1" -frames:v 1 -vf "scale=-2:'min(ih,1080)'" "$out" </dev/null ||
+			nice -n 19 ffmpeg -v error -y -i "$1" -frames:v 1 "$out" </dev/null || return 1
+	fi
+	echo "$out"
+}
+
+screen_height() {
+	[ -n "$VIDEO_HEIGHT" ] && { echo "$VIDEO_HEIGHT"; return; }
+	h=0
+	has wlr-randr && h=$(wlr-randr 2>/dev/null |
+		awk '/current/ { split($1, r, "x"); if (r[2] + 0 > m) m = r[2] + 0 } END { print m + 0 }')
+	[ "$h" -gt 0 ] 2>/dev/null && echo "$h" || echo 1080
+}
+
+optimized() { # VIDEO -> ruta de la copia ligera si ya existe
+	o=$CACHE/$(key "$1").mp4
+	[ -s "$o" ] && echo "$o"
+}
+
+optimize_bg() { # crea la copia ligera en segundo plano, una sola vez
+	has ffmpeg || return 0
+	o=$CACHE/$(key "$1").mp4
+	[ -s "$o" ] || [ -e "$o.part" ] && return 0
+	mkdir -p "$CACHE"
+	h=$(screen_height)
+	(
+		: > "$o.part"
+		if nice -n 19 ffmpeg -v error -y -i "$1" -an \
+			-vf "scale=-2:'min(ih,$h)',fps=$VIDEO_FPS" \
+			-c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -movflags +faststart \
+			-f mp4 "$o.part" </dev/null; then
+			mv "$o.part" "$o"
+			# si sigue siendo el fondo, cámbialo por la copia ligera
+			[ -r "$CONF" ] && . "$CONF"
+			[ "$WALLPAPER" = "$1" ] && exec "$0" restore
+		else
+			rm -f "$o.part"
+		fi
+	) >/dev/null 2>&1 &
+}
+
+show_video() { # VIDEO MODO
+	[ -r "$1" ] || { echo "vanta-wallpaper: no existe $1" >&2; exit 1; }
+	if [ "$VIDEO_ON_BATTERY" = still ] && on_battery; then
+		s=$(still "$1") && { show_image "$s" "$2"; return; }
+	fi
+	if ! has mpvpaper; then
+		vanta-notify "Fondo de video" "Falta mpvpaper (emerge gui-apps/mpvpaper); pongo un fotograma fijo."
+		s=$(still "$1") && show_image "$s" "$2"
+		return
+	fi
+	src=$(optimized "$1") || { src=$1; optimize_bg "$1"; }
+	case $2 in fit) pan=0.0 ;; *) pan=1.0 ;; esac
+	old=$(pgrep -x -u "$uid" swaybg; pgrep -x -u "$uid" mpvpaper)
+	# -p: se pausa solo cuando las ventanas tapan el fondo
+	mpvpaper -p -o "no-audio loop-file=inf hwdec=auto-safe panscan=$pan cache=no demuxer-max-bytes=4MiB \
+demuxer-readahead-secs=1 vd-lavc-threads=2 osd-level=0 msg-level=all=no" \
+		'*' "$src" >/dev/null 2>&1 &
+	[ -n "$old" ] && { sleep 0.6; kill $old 2>/dev/null; }
+}
+
+show() { # RUTA MODO
+	if is_video "$1"; then show_video "$1" "$2"; else show_image "$1" "$2"; fi
 }
 
 case $1 in
@@ -38,7 +138,9 @@ case $1 in
 		f=$(find "$WALL_DIR" -maxdepth 1 -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' \) |
 			awk 'BEGIN { srand() } { l[NR] = $0 } END { if (NR) print l[int(rand() * NR) + 1] }')
 		[ -n "$f" ] && exec "$0" set "$f" ;;
+	still)
+		[ -n "$2" ] && still "$2" ;;
 	pick|'')
 		exec vanta-wall ;;   # la misma tecla lo cierra
-	*) echo "uso: vanta-wallpaper set RUTA [modo] | restore | random | pick" >&2; exit 1 ;;
+	*) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

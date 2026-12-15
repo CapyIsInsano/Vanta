@@ -1,14 +1,23 @@
 #!/bin/sh
 # vanta-action: acciones de la barra y de las teclas multimedia.
-# Uso: vanta-action vol-up|vol-down|mute|wifi|center|tag N
+# Uso: vanta-action vol-up|vol-down|mute|mic-mute|bright-up|bright-down|bar|wifi|center|tag N
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 TERMINAL=kitty MODKEY=alt BAR_CENTER=clock
 [ -r "$CONF" ] && . "$CONF"
 
+# OSD al usar las teclas (OSD=0 en vanta.conf lo apaga)
+osd() { [ "${OSD:-1}" = 1 ] && command -v vanta-osd >/dev/null && { vanta-osd "$1" & }; }
+
 case $1 in
-	vol-up)   wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+ ;;
-	vol-down) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- ;;
-	mute)     wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle ;;
+	vol-up)   wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+; osd volume ;;
+	vol-down) wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; osd volume ;;
+	mute)     wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; osd volume ;;
+	mic-mute) wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle ;;
+	bright-up)   brightnessctl -q set 5%+; osd brightness; exit 0 ;;
+	bright-down) brightnessctl -q -n 1% set 5%-; osd brightness; exit 0 ;;
+	bar)
+		# ocultar / mostrar la barra (Mod+B); las ventanas usan ese espacio
+		exec dwlb -toggle-visibility all ;;
 	wifi)     exec "$TERMINAL" -e nmtui ;;
 	center)
 		# alterna hora <-> distro y lo guarda en la config
@@ -23,6 +32,6 @@ case $1 in
 		[ -n "$2" ] || exit 1
 		case $MODKEY in super) m=logo ;; *) m=alt ;; esac
 		command -v wtype >/dev/null && wtype -M "$m" "$2" -m "$m" ;;
-	*) echo "uso: vanta-action vol-up|vol-down|mute|wifi|center|tag N" >&2; exit 1 ;;
+	*) echo "uso: vanta-action vol-up|vol-down|mute|mic-mute|bright-up|bright-down|bar|wifi|center|tag N" >&2; exit 1 ;;
 esac
 vanta-status -r
