@@ -212,6 +212,13 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   dwl porque dwl carga el tema "default" (ahora usa el de Vanta sin tocar `~/.icons/default`). Los dos piden
   **Atajos > Aplicar una vez** y volver a entrar.
 
+## 0.5.1
+
+- **Ajustes > Dependencias:** lista todo lo que usa Vanta (para compilar, obligatorio y opcional) con qué hace cada cosa
+  y si la tienes instalada. En Gentoo muestra el paquete (y si es de GURU) y "Copiar emerge" copia el comando con lo que
+  falta; en otras distros copia la lista. Se revisa al abrir la pestaña: busca en PATH y archivos, sin procesos salvo
+  un `pkg-config`/`fc-list` juntos.
+
 ## Licencia
 
 `bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+). El resto del repo también se distribuye como GPL-3.0.
