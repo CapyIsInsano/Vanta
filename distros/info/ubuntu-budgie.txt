@@ -1,0 +1,8 @@
+[ubuntu-budgie]
+nombre=Ubuntu Budgie
+madre=ubuntu
+salida=2016
+estado=activa
+gestor=apt, snap
+glifo=f320
+descripcion=Ubuntu con el escritorio Budgie.

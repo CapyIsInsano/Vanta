@@ -1,0 +1,8 @@
+[wolfi]
+nombre=Wolfi
+madre=linux
+salida=2022
+estado=activa
+gestor=apk
+utilidades=glibc con BusyBox
+descripcion=De Chainguard, para armar contenedores pequeños y sin fallas conocidas. No trae kernel propio.

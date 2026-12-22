@@ -1,0 +1,8 @@
+[dynebolic]
+nombre=dyne:bolic
+madre=gnu
+salida=2001
+estado=pausada
+gestor=módulos
+alias=dyne
+descripcion=Italiana y del todo libre, para hacer audio, video y radio. Tiene una versión 4 en pruebas.

@@ -1,0 +1,7 @@
+[bliss]
+nombre=Bliss OS
+madre=android-x86
+salida=~2017
+estado=activa
+gestor=pm, tiendas de apps
+descripcion=Android para PC y tabletas, con modo de escritorio. Sigue el trabajo de Android-x86.

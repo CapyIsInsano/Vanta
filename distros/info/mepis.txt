@@ -1,0 +1,8 @@
+[mepis]
+nombre=MEPIS
+madre=debian
+salida=2003
+estado=muerta
+fin=2016
+gestor=apt
+descripcion=Debian fácil con KDE, hecha por Warren Woodford. De su comunidad salieron antiX y MX.

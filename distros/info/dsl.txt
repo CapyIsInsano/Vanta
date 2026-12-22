@@ -1,0 +1,7 @@
+[dsl]
+nombre=Damn Small Linux
+madre=knoppix
+salida=2003
+estado=pausada
+gestor=apt
+descripcion=Un escritorio completo en 50 MB. Volvió en 2024 con una versión de hasta 700 MB basada en antiX.

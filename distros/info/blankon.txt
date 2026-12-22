@@ -1,0 +1,7 @@
+[blankon]
+nombre=BlankOn
+madre=debian
+salida=2005
+estado=desconocido
+gestor=apt
+descripcion=Indonesia, con escritorio y fuentes para los idiomas del país.

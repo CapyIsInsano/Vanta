@@ -1,0 +1,7 @@
+[drauger]
+nombre=Drauger OS
+madre=ubuntu
+salida=~2018
+estado=activa
+gestor=apt
+descripcion=Para jugar: kernel de baja latencia, Wine y Steam a la mano.

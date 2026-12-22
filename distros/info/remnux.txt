@@ -1,0 +1,7 @@
+[remnux]
+nombre=REMnux
+madre=ubuntu
+salida=~2010
+estado=activa
+gestor=apt
+descripcion=Caja de herramientas para analizar malware, creada por Lenny Zeltser.

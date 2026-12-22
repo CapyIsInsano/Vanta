@@ -1,0 +1,8 @@
+[clfs]
+nombre=CLFS (Cross)
+madre=lfs
+salida=2006
+estado=muerta
+fin=2017
+gestor=a mano
+descripcion=LFS para compilar de una arquitectura a otra. Archivada en 2017.

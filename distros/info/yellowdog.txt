@@ -1,0 +1,8 @@
+[yellowdog]
+nombre=Yellow Dog
+madre=redhat
+salida=1999
+estado=muerta
+fin=2012
+gestor=yum
+descripcion=Para Mac con PowerPC y la PlayStation 3. De ella salió yum: Yellowdog Updater, Modified.

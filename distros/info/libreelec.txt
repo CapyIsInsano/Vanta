@@ -1,0 +1,7 @@
+[libreelec]
+nombre=LibreELEC
+madre=openelec
+salida=2016
+estado=activa
+gestor=addons de Kodi
+descripcion=Salió de OpenELEC. Solo lo necesario para Kodi.

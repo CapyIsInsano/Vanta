@@ -1,0 +1,7 @@
+[plop]
+nombre=Plop
+madre=gnu
+salida=2007
+estado=desconocido
+gestor=ninguno
+descripcion=Austriaca y pequeña, para rescate y copias de seguridad. También hizo un gestor de arranque.

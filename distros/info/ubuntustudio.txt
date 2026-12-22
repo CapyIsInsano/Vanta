@@ -1,0 +1,7 @@
+[ubuntustudio]
+nombre=Ubuntu Studio
+madre=ubuntu
+salida=2007
+estado=activa
+gestor=apt, snap
+descripcion=Ubuntu para audio, video, gráficos y foto, con ajustes de baja latencia.

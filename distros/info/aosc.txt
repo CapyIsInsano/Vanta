@@ -1,0 +1,8 @@
+[aosc]
+nombre=AOSC OS
+madre=gnu
+salida=2013
+estado=activa
+gestor=oma
+glifo=f301
+descripcion=China, armada desde cero, con paquetes deb y muchas arquitecturas.

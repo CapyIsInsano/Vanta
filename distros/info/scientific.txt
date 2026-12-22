@@ -1,0 +1,8 @@
+[scientific]
+nombre=Scientific Linux
+madre=rhel
+salida=2004
+estado=muerta
+fin=2024
+gestor=yum
+descripcion=RHEL recompilada por Fermilab y el CERN para laboratorios de física.

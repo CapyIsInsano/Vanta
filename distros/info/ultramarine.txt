@@ -1,0 +1,7 @@
+[ultramarine]
+nombre=Ultramarine
+madre=fedora
+salida=2021
+estado=activa
+gestor=dnf, flatpak
+descripcion=Fedora con lo que le falta: códecs, controladores y varios escritorios.

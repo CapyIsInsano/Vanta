@@ -1,0 +1,7 @@
+[wattos]
+nombre=wattOS
+madre=debian
+salida=2009
+estado=desconocido
+gestor=apt
+descripcion=Muy ligera y pensada para gastar poca energía.

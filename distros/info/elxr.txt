@@ -1,0 +1,7 @@
+[elxr]
+nombre=eLxr
+madre=debian
+salida=~2024
+estado=desconocido
+gestor=apt
+descripcion=De Wind River, para servidores y equipos en el borde de la red.

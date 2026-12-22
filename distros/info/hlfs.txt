@@ -1,0 +1,8 @@
+[hlfs]
+nombre=HLFS (Hardened)
+madre=lfs
+salida=~2004
+estado=muerta
+fin=2011
+gestor=a mano
+descripcion=LFS endurecida, para aprender seguridad. Sin mantenimiento desde 2011.

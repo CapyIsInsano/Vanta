@@ -1,0 +1,8 @@
+[fedora]
+nombre=Fedora
+madre=redhat
+salida=2003
+estado=activa
+gestor=dnf
+glifo=f30a
+descripcion=Comunitaria y con apoyo de Red Hat. Aquí llega primero lo nuevo de Linux.

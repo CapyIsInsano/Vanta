@@ -1,0 +1,7 @@
+[pld]
+nombre=PLD
+madre=redhat
+salida=1998
+estado=desconocido
+gestor=poldek
+descripcion=Polaca, para usuarios avanzados, con miles de paquetes RPM propios.

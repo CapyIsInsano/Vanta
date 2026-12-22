@@ -1,0 +1,7 @@
+[fedora-asahi-remix]
+nombre=Asahi Remix
+madre=fedora
+salida=~2023
+estado=activa
+gestor=dnf
+descripcion=La oficial de Asahi Linux para las Mac con chip de Apple.

@@ -1,0 +1,8 @@
+[parabola]
+nombre=Parabola
+madre=arch
+salida=2009
+estado=activa
+gestor=pacman
+glifo=f340
+descripcion=Arch solo con software libre, avalada por la FSF.

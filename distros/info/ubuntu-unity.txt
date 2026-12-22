@@ -1,0 +1,7 @@
+[ubuntu-unity]
+nombre=Ubuntu Unity
+madre=ubuntu
+salida=~2020
+estado=activa
+gestor=apt, snap
+descripcion=Mantiene vivo Unity, el escritorio que Ubuntu dejó en 2017.

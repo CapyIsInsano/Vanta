@@ -1,0 +1,7 @@
+[backbox]
+nombre=BackBox
+madre=ubuntu
+salida=2010
+estado=desconocido
+gestor=apt
+descripcion=Italiana, para pruebas de seguridad, con Xfce y sus propias herramientas al día.

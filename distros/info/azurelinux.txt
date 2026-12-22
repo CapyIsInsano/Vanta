@@ -1,0 +1,8 @@
+[azurelinux]
+nombre=Azure Linux
+madre=gnu
+salida=~2020
+estado=activa
+gestor=tdnf, dnf
+alias=mariner
+descripcion=Antes CBL-Mariner: la que Microsoft usa en su nube.

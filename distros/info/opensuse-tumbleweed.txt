@@ -1,0 +1,8 @@
+[opensuse-tumbleweed]
+nombre=Tumbleweed
+madre=opensuse
+salida=2014
+estado=activa
+gestor=zypper
+glifo=f37d
+descripcion=openSUSE de publicación continua, con pruebas automáticas antes de cada entrega.

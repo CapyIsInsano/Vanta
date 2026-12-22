@@ -1,0 +1,7 @@
+[voyager]
+nombre=Voyager
+madre=xubuntu
+salida=2012
+estado=activa
+gestor=apt, snap
+descripcion=Francesa, conocida por su Xfce muy cuidado y vistoso.

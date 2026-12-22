@@ -1,0 +1,8 @@
+[lubuntu]
+nombre=Lubuntu
+madre=ubuntu
+salida=2009
+estado=activa
+gestor=apt, snap
+glifo=f363
+descripcion=Ubuntu ligera, primero con LXDE y hoy con LXQt.

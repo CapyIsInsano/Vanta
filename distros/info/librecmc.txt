@@ -1,0 +1,7 @@
+[librecmc]
+nombre=libreCMC
+madre=openwrt
+salida=2010
+estado=pausada
+gestor=opkg
+descripcion=OpenWrt solo con software libre, avalada por la FSF.

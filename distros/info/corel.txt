@@ -1,0 +1,8 @@
+[corel]
+nombre=Corel Linux
+madre=debian
+salida=1999
+estado=muerta
+fin=2001
+gestor=apt
+descripcion=Debian con KDE hecha por los de CorelDRAW para el escritorio de Windows. Duró muy poco.

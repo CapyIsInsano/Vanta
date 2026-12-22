@@ -1,0 +1,8 @@
+[foresight]
+nombre=Foresight
+madre=gnu
+salida=2005
+estado=muerta
+fin=2015
+gestor=conary
+descripcion=Mostraba lo último de GNOME con el gestor Conary, que guardaba cada cambio.

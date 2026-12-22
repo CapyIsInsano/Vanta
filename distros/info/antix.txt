@@ -1,0 +1,7 @@
+[antix]
+nombre=antiX
+madre=mepis
+salida=2007
+estado=activa
+gestor=apt
+descripcion=Ligerísima y sin systemd, con gestores de ventanas en vez de escritorio. Revive equipos muy viejos.

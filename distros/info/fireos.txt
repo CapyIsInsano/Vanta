@@ -1,0 +1,7 @@
+[fireos]
+nombre=Fire OS
+madre=android
+salida=~2011
+estado=activa
+gestor=Amazon Appstore
+descripcion=El Android de Amazon para sus tabletas y la Fire TV.

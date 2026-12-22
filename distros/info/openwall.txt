@@ -1,0 +1,8 @@
+[openwall]
+nombre=Openwall (Owl)
+madre=gnu
+salida=2001
+estado=desconocido
+gestor=rpm
+alias=owl
+descripcion=Servidor pequeño y muy seguro, de los autores de John the Ripper.

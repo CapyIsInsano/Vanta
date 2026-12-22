@@ -1,0 +1,7 @@
+[regataos]
+nombre=Regata OS
+madre=opensuse
+salida=~2018
+estado=activa
+gestor=zypper, flatpak
+descripcion=Brasileña, para jugar y crear, con su propia tienda.

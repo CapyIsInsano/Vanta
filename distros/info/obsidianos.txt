@@ -1,0 +1,7 @@
+[obsidianos]
+nombre=ObsidianOS
+madre=arch
+salida=2025
+estado=activa
+gestor=obsidianctl, pacman
+descripcion=Arch de sistema fijo con dos copias que se turnan al actualizar.

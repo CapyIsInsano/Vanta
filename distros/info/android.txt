@@ -1,0 +1,9 @@
+[android]
+nombre=Android (AOSP)
+madre=linux
+salida=2007
+estado=activa
+gestor=pm, tiendas de apps
+utilidades=Bionic y toybox
+glifo=e70e
+descripcion=El Linux más usado del mundo. Usa el kernel, pero casi todo lo demás es propio de Google.

@@ -21,6 +21,7 @@ typedef struct {
 } SysInfo;
 extern SysInfo sys;
 
+void sys_os(void);	/* solo os-release: id, like, name y os */
 void sys_load(void);	/* lo que sale en el primer cuadro */
 void sys_late(void);	/* lo lento (paquetes, shell): después de pintar */
 void sys_sample(void);	/* una muestra; las cargas salen de la diferencia con la anterior */

@@ -1,0 +1,7 @@
+[paldo]
+nombre=paldo
+madre=gnu
+salida=2004
+estado=desconocido
+gestor=upkg
+descripcion=Suiza: una aplicación por tarea, GNOME y su propio gestor, upkg.

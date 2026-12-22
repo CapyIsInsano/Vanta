@@ -1,0 +1,7 @@
+[macaroni]
+nombre=Macaroni OS
+madre=funtoo
+salida=~2021
+estado=activa
+gestor=luet
+descripcion=Italiana: nació sobre Funtoo y reparte paquetes ya compilados.

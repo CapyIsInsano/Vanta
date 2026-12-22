@@ -1,0 +1,7 @@
+[peppermint]
+nombre=Peppermint OS
+madre=debian
+salida=2010
+estado=activa
+gestor=apt
+descripcion=Ligera, con Xfce y apps web que se abren como programas. Empezó sobre Ubuntu.

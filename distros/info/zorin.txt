@@ -1,0 +1,8 @@
+[zorin]
+nombre=Zorin OS
+madre=ubuntu
+salida=2009
+estado=activa
+gestor=apt, flatpak, snap
+glifo=f32f
+descripcion=Irlandesa, pensada para quien viene de Windows. Cambia de apariencia con un clic.

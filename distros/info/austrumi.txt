@@ -1,0 +1,7 @@
+[austrumi]
+nombre=Austrumi
+madre=slackware
+salida=2004
+estado=desconocido
+gestor=pkgtools, slackpkg
+descripcion=Distro letona muy pequeña que puede correr entera desde la memoria.

@@ -1,0 +1,8 @@
+[pikaos]
+nombre=PikaOS
+madre=debian
+salida=~2023
+estado=activa
+gestor=pikman, apt
+alias=pika
+descripcion=Para jugar: Debian inestable con kernel y paquetes retocados, en la línea de Nobara.

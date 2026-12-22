@@ -1,0 +1,7 @@
+[fatdog]
+nombre=Fatdog64
+madre=puppy
+salida=~2008
+estado=desconocido
+gestor=gslapt
+descripcion=Puppy de 64 bits hecha desde cero.

@@ -1,0 +1,8 @@
+[absolute]
+nombre=Absolute
+madre=slackware
+salida=2006
+estado=muerta
+fin=2024
+gestor=pkgtools, slackpkg
+descripcion=Slackware recortada y ligera, con IceWM y lista para usarse en equipos viejos.

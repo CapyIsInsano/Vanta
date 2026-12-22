@@ -1,0 +1,7 @@
+[whonix]
+nombre=Whonix
+madre=debian
+salida=2012
+estado=activa
+gestor=apt
+descripcion=Dos máquinas virtuales: una solo hace de puerta a Tor y en la otra trabajas.

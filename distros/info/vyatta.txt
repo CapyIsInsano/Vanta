@@ -1,0 +1,8 @@
+[vyatta]
+nombre=Vyatta
+madre=debian
+salida=2006
+estado=muerta
+fin=2017
+gestor=apt
+descripcion=Convertía una PC en router. Brocade compró la empresa y cerró la versión libre.

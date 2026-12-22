@@ -1,0 +1,7 @@
+[bluefin]
+nombre=Bluefin
+madre=ublue
+salida=~2023
+estado=activa
+gestor=flatpak, brew
+descripcion=Imagen con GNOME para desarrollar, hecha para no tener que administrarla.

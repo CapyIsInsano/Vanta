@@ -1,0 +1,7 @@
+[snowflakeos]
+nombre=SnowflakeOS
+madre=nixos
+salida=~2022
+estado=desconocido
+gestor=nix
+descripcion=NixOS fácil: GNOME y ajustes gráficos en vez de editar archivos.

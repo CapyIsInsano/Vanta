@@ -1,0 +1,7 @@
+[porteus]
+nombre=Porteus
+madre=slax
+salida=2010
+estado=pausada
+gestor=módulos xzm
+descripcion=Portátil y modular, nacida como remezcla de Slax. Cabe en unos 300 MB y carga muy rápido.

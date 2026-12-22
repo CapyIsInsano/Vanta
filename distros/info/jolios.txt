@@ -1,0 +1,8 @@
+[jolios]
+nombre=Jolicloud
+madre=ubuntu
+salida=2010
+estado=muerta
+fin=2013
+gestor=apt
+descripcion=Jolicloud: netbooks con todo en la nube, antes de los Chromebooks.

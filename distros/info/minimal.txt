@@ -1,0 +1,8 @@
+[minimal]
+nombre=Minimal Linux Live
+madre=linux
+salida=2014
+estado=activa
+gestor=ninguno
+utilidades=glibc con BusyBox
+descripcion=Para aprender: un script que arma un Linux pequeñísimo que sí arranca.

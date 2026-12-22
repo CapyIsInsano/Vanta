@@ -1,0 +1,8 @@
+[kurumin]
+nombre=Kurumin
+madre=knoppix
+salida=2003
+estado=muerta
+fin=2009
+gestor=apt
+descripcion=Brasileña y muy querida: hizo fácil a Knoppix con scripts para todo, en portugués.

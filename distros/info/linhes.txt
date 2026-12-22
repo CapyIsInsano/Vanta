@@ -1,0 +1,7 @@
+[linhes]
+nombre=LinHES
+madre=arch
+salida=2009
+estado=desconocido
+gestor=pacman
+descripcion=Grabador de tele con MythTV. Antes KnoppMyth.

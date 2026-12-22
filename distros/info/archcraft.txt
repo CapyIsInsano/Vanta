@@ -1,0 +1,8 @@
+[archcraft]
+nombre=Archcraft
+madre=arch
+salida=2020
+estado=activa
+gestor=pacman
+glifo=f345
+descripcion=India: Openbox y bspwm muy arreglados y muy ligeros.

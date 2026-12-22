@@ -1,0 +1,7 @@
+[daphile]
+nombre=Daphile
+madre=gentoo
+salida=2013
+estado=activa
+gestor=imágenes
+descripcion=Servidor de música para audiófilos que se maneja desde el navegador.

@@ -1,0 +1,8 @@
+[parrot]
+nombre=Parrot
+madre=debian
+salida=2016
+estado=activa
+gestor=apt
+glifo=f329
+descripcion=Italiana, para seguridad y privacidad. También hay versión para uso diario.

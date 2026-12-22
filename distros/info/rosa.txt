@@ -1,0 +1,7 @@
+[rosa]
+nombre=ROSA
+madre=mandrake
+salida=2011
+estado=activa
+gestor=dnf
+descripcion=Rusa. Primero trabajó con Mandriva y luego siguió por su cuenta.

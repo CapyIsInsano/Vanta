@@ -1,0 +1,7 @@
+[zentyal]
+nombre=Zentyal
+madre=ubuntu
+salida=2008
+estado=activa
+gestor=apt
+descripcion=Servidor para empresas pequeñas, compatible con Active Directory y con panel web.

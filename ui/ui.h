@@ -104,6 +104,7 @@ uint32_t ui_mix(uint32_t a, uint32_t b, double t);	/* opaque blend */
 struct fcft_font *ui_font(int px, char kind);	/* cached: n normal, l light, b bold, i icons only */
 typedef struct { int pct; uint32_t color; } BlockSeg;	/* up to pct; color 0 = shades of the accent */
 void ui_blocks(Ui *ui, Rect r, const BlockSeg *seg, int n);	/* meter made of slanted blocks */
+bool ui_draw_to(Ui *ui, pixman_image_t *img, UiFrameFn draw, void *data);	/* a8r8g8b8, stride = 4 w */
 void ui_clip(Ui *ui, Rect *r);	/* NULL = no clip */
 
 /* widgets */

@@ -1,0 +1,7 @@
+[silverblue]
+nombre=Silverblue
+madre=fedora
+salida=2018
+estado=activa
+gestor=rpm-ostree, flatpak
+descripcion=Fedora con GNOME de sistema fijo: actualizas la imagen completa y puedes regresar.

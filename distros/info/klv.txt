@@ -1,0 +1,7 @@
+[klv]
+nombre=KLV-Airedale
+madre=void
+salida=~2022
+estado=activa
+gestor=xbps, módulos
+descripcion=Void portátil al estilo Puppy, de la comunidad de Kennel Linux.

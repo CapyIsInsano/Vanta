@@ -1,0 +1,8 @@
+[devuan]
+nombre=Devuan
+madre=debian
+salida=2014
+estado=activa
+gestor=apt
+glifo=f307
+descripcion=Debian sin systemd: escoges sysvinit, OpenRC o runit.

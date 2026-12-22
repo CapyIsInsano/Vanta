@@ -1,0 +1,8 @@
+[ubuntu-gnome]
+nombre=Ubuntu GNOME
+madre=ubuntu
+salida=2012
+estado=muerta
+fin=2017
+gestor=apt
+descripcion=Ubuntu con GNOME puro. Se acabó cuando la Ubuntu normal dejó Unity por GNOME.

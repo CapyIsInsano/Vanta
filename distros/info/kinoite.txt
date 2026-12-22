@@ -1,0 +1,7 @@
+[kinoite]
+nombre=Kinoite
+madre=silverblue
+salida=~2021
+estado=activa
+gestor=rpm-ostree, flatpak
+descripcion=Como Silverblue, pero con KDE Plasma.

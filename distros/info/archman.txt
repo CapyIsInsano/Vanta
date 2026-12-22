@@ -1,0 +1,7 @@
+[archman]
+nombre=Archman
+madre=arch
+salida=~2017
+estado=activa
+gestor=pacman
+descripcion=Turca: Arch con instalador gráfico y varios escritorios.

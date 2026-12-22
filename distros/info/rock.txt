@@ -1,0 +1,8 @@
+[rock]
+nombre=ROCK Linux
+madre=gnu
+salida=1998
+estado=muerta
+fin=2010
+gestor=scripts propios
+descripcion=Juego de piezas austriaco para armar tu propia distro.

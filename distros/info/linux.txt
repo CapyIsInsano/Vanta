@@ -1,0 +1,8 @@
+[linux]
+nombre=Linux
+madre=
+salida=1991-09
+estado=activa
+utilidades=solo el kernel, de aquí salen todas
+glifo=f31a
+descripcion=El kernel que Linus Torvalds publicó en 1991. Solo es el núcleo: cada distro le pone alrededor sus utilidades, su gestor de paquetes y su escritorio.

@@ -1,0 +1,7 @@
+[turnkey]
+nombre=TurnKey Linux
+madre=debian
+salida=2008
+estado=activa
+gestor=apt
+descripcion=Servidores listos para usarse: más de cien imágenes, cada una con una app ya puesta.

@@ -1,0 +1,7 @@
+[tucana]
+nombre=Tucana
+madre=lfs
+salida=~2021
+estado=activa
+gestor=mercury
+descripcion=Independiente, armada a partir de LFS, con su gestor Mercury.

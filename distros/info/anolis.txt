@@ -1,0 +1,7 @@
+[anolis]
+nombre=Anolis OS
+madre=gnu
+salida=~2021
+estado=activa
+gestor=dnf
+descripcion=China, de Alibaba y OpenAnolis, para tomar el lugar de CentOS.

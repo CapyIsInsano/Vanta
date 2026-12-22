@@ -1,0 +1,8 @@
+[neon]
+nombre=KDE neon
+madre=ubuntu
+salida=2016
+estado=activa
+gestor=pkcon, apt
+glifo=f331
+descripcion=Lo más nuevo de KDE sobre una Ubuntu LTS, hecha por la propia gente de KDE.

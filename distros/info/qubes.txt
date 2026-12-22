@@ -1,0 +1,8 @@
+[qubes]
+nombre=Qubes OS
+madre=fedora
+salida=2010
+estado=activa
+gestor=dnf, qubes-dom0-update
+glifo=f342
+descripcion=Seguridad por separación: cada cosa que haces vive en su propia máquina virtual.

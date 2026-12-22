@@ -1,0 +1,7 @@
+[pisi]
+nombre=Pisi Linux
+madre=gnu
+salida=2014
+estado=activa
+gestor=pisi
+descripcion=Turca: rescató el gestor PiSi cuando Pardus se pasó a Debian.

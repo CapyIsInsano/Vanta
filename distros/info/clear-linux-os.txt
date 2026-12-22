@@ -1,0 +1,8 @@
+[clear-linux-os]
+nombre=Clear Linux
+madre=gnu
+salida=2015
+estado=muerta
+fin=2025
+gestor=swupd
+descripcion=De Intel, optimizada al máximo para sus procesadores.

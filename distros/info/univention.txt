@@ -1,0 +1,7 @@
+[univention]
+nombre=Univention (UCS)
+madre=debian
+salida=2004
+estado=activa
+gestor=apt
+descripcion=Servidor alemán para manejar usuarios y equipos de una organización, compatible con Active Directory.

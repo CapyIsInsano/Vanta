@@ -1,0 +1,7 @@
+[porteus-kiosk]
+nombre=Porteus Kiosk
+madre=gentoo
+salida=2015
+estado=activa
+gestor=imágenes
+descripcion=Para pantallas públicas: solo un navegador, cerrado con llave.

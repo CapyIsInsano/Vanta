@@ -1,0 +1,8 @@
+[mcc]
+nombre=MCC Interim
+madre=gnu
+salida=1992
+estado=muerta
+fin=1996
+gestor=ninguno
+descripcion=Hecha en la Universidad de Mánchester. De las primeras que se podían instalar por cuenta propia.

@@ -1,0 +1,7 @@
+[magos]
+nombre=MagOS
+madre=rosa
+salida=~2011
+estado=desconocido
+gestor=urpmi
+descripcion=Rusa, portátil y modular: se guarda en una USB y se arma con módulos.

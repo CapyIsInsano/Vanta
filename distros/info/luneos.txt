@@ -1,0 +1,7 @@
+[luneos]
+nombre=LuneOS
+madre=webos
+salida=2014
+estado=activa
+gestor=opkg, ipk
+descripcion=Mantiene vivo el webOS de los teléfonos, hecho por aficionados.

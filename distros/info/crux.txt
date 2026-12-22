@@ -1,0 +1,7 @@
+[crux]
+nombre=CRUX
+madre=gnu
+salida=2001
+estado=activa
+gestor=pkgutils, prt-get
+descripcion=Mínima y con scripts sencillos al estilo BSD. Inspiró a Arch.

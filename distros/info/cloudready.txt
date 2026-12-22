@@ -1,0 +1,8 @@
+[cloudready]
+nombre=CloudReady
+madre=chromeos
+salida=2015
+estado=muerta
+fin=2022
+gestor=imágenes
+descripcion=ChromeOS para cualquier PC. Google la compró y la volvió ChromeOS Flex.

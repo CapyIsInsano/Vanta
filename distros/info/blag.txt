@@ -1,0 +1,8 @@
+[blag]
+nombre=BLAG
+madre=redhat
+salida=2002
+estado=muerta
+fin=2014
+gestor=apt-rpm, yum
+descripcion=Fedora solo con software libre, de un colectivo de Brixton, en Londres.

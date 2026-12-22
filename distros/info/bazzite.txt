@@ -1,0 +1,7 @@
+[bazzite]
+nombre=Bazzite
+madre=ublue
+salida=2023
+estado=activa
+gestor=rpm-ostree, flatpak
+descripcion=Para jugar, en PC y consolas portátiles: se siente como SteamOS sobre Fedora.

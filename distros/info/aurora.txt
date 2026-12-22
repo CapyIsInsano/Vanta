@@ -1,0 +1,7 @@
+[aurora]
+nombre=Aurora
+madre=ublue
+salida=~2024
+estado=activa
+gestor=flatpak, brew
+descripcion=Hermana de Bluefin con KDE Plasma.

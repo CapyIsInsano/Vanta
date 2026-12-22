@@ -1,0 +1,8 @@
+[slackware]
+nombre=Slackware
+madre=sls
+salida=1993-07
+estado=activa
+gestor=pkgtools, slackpkg
+glifo=f318
+descripcion=La distro viva más antigua. Simple y sin sorpresas: scripts de texto, paquetes tal como salen y dependencias a tu cargo.

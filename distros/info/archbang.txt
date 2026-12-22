@@ -1,0 +1,7 @@
+[archbang]
+nombre=ArchBang
+madre=arch
+salida=2010
+estado=activa
+gestor=pacman
+descripcion=Arch ligera con Openbox o Labwc, inspirada en CrunchBang.

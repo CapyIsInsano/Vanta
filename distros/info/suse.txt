@@ -1,0 +1,8 @@
+[suse]
+nombre=SUSE Linux
+madre=jurix
+salida=1996
+estado=muerta
+fin=2006
+gestor=rpm, YaST
+descripcion=La alemana clásica, con su lagarto y YaST. Siguió como openSUSE y SUSE Enterprise.

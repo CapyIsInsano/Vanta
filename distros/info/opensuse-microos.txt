@@ -1,0 +1,7 @@
+[opensuse-microos]
+nombre=MicroOS
+madre=opensuse-tumbleweed
+salida=~2018
+estado=activa
+gestor=transactional-update, zypper
+descripcion=openSUSE de sistema fijo para servidores y contenedores: se actualiza entera o no se actualiza.

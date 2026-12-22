@@ -1,0 +1,7 @@
+[brgvos]
+nombre=BRGV-OS
+madre=void
+salida=~2025
+estado=activa
+gestor=xbps
+descripcion=Rumana: Void lista con escritorio e instalador propio.

@@ -1,0 +1,7 @@
+[lineage]
+nombre=LineageOS
+madre=cyanogenmod
+salida=2016
+estado=activa
+gestor=pm, tiendas de apps
+descripcion=Sigue a CyanogenMod: mantiene al día muchos teléfonos que el fabricante abandonó.

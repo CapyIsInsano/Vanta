@@ -1,0 +1,7 @@
+[omarchy]
+nombre=Omarchy
+madre=arch
+salida=2025
+estado=activa
+gestor=pacman
+descripcion=Arch con Hyprland y todo decidido, de DHH, el creador de Ruby on Rails.

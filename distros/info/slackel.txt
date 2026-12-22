@@ -1,0 +1,7 @@
+[slackel]
+nombre=Slackel
+madre=slackware
+salida=2011
+estado=activa
+gestor=slapt-get
+descripcion=Hecha en Grecia: junta Slackware current con repositorios de Salix.

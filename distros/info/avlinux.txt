@@ -1,0 +1,7 @@
+[avlinux]
+nombre=AV Linux
+madre=mx
+salida=2020
+estado=desconocido
+gestor=apt
+descripcion=Para grabar y editar audio y video, con kernel de baja latencia. Hoy se basa en MX.

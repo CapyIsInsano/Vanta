@@ -1,0 +1,7 @@
+[gparted]
+nombre=GParted Live
+madre=debian
+salida=~2004
+estado=activa
+gestor=apt
+descripcion=Disco vivo pequeño para particionar con GParted.

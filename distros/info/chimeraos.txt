@@ -1,0 +1,7 @@
+[chimeraos]
+nombre=ChimeraOS
+madre=arch
+salida=~2021
+estado=activa
+gestor=pacman, imágenes
+descripcion=Convierte una PC en consola: arranca directo en Steam. Sistema fijo.

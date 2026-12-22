@@ -1,0 +1,7 @@
+[obarun]
+nombre=Obarun
+madre=arch
+salida=2015
+estado=desconocido
+gestor=pacman
+descripcion=Arch sin systemd: arranca con s6 y sus propias herramientas, 66.

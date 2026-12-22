@@ -1,0 +1,8 @@
+[arch32]
+nombre=Arch Linux 32
+madre=arch
+salida=2017
+estado=desconocido
+gestor=pacman
+glifo=f303
+descripcion=Mantiene Arch para procesadores de 32 bits, que la original dejó en 2017.

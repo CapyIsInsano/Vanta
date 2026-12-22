@@ -1,0 +1,8 @@
+[sabotage]
+nombre=Sabotage
+madre=linux
+salida=~2011
+estado=activa
+gestor=butch
+utilidades=musl y BusyBox
+descripcion=Experimento con musl y BusyBox que se compila sola.

@@ -1,0 +1,7 @@
+[mlfs]
+nombre=MLFS (Multilib)
+madre=lfs
+salida=~2019
+estado=activa
+gestor=a mano
+descripcion=LFS que corre programas de 32 y de 64 bits.

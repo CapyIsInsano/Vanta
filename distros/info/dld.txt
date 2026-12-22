@@ -1,0 +1,8 @@
+[dld]
+nombre=DLD
+madre=gnu
+salida=1993
+estado=muerta
+fin=1999
+gestor=ninguno
+descripcion=Deutsche Linux-Distribution: de las primeras alemanas. Red Hat compró a la empresa, delix.

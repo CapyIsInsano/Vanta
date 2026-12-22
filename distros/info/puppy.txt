@@ -1,0 +1,8 @@
+[puppy]
+nombre=Puppy
+madre=gnu
+salida=2003
+estado=activa
+gestor=petget, pkg
+glifo=f341
+descripcion=Pequeñísima y amable: corre en la memoria y revive equipos viejos. De Barry Kauler.

@@ -1,0 +1,8 @@
+[raspbian]
+nombre=Raspberry Pi OS
+madre=debian
+salida=2012
+estado=activa
+gestor=apt
+glifo=f315
+descripcion=La oficial de la Raspberry Pi.

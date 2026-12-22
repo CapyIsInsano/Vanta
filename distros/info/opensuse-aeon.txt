@@ -1,0 +1,8 @@
+[opensuse-aeon]
+nombre=Aeon
+madre=opensuse-microos
+salida=~2023
+estado=activa
+gestor=flatpak, transactional-update
+alias=aeon
+descripcion=MicroOS para el escritorio, con GNOME y casi nada que administrar.

@@ -1,0 +1,7 @@
+[eos]
+nombre=/e/OS (Murena)
+madre=lineage
+salida=~2018
+estado=activa
+gestor=App Lounge
+descripcion=Francesa, de la fundación /e/: LineageOS sin nada de Google.

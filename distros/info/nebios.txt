@@ -1,0 +1,7 @@
+[nebios]
+nombre=NebiOS
+madre=ubuntu
+salida=2023
+estado=desconocido
+gestor=apt, flatpak
+descripcion=Ubuntu con NebiDE, un escritorio propio hecho sobre Wayland.

@@ -1,0 +1,7 @@
+[endless]
+nombre=Endless OS
+madre=debian
+salida=2014
+estado=activa
+gestor=flatpak
+descripcion=Trae contenido para usarse sin internet. Sistema fijo que se actualiza por imágenes con OSTree.

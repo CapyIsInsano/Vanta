@@ -1,0 +1,7 @@
+[feren]
+nombre=feren OS
+madre=linuxmint
+salida=2015
+estado=desconocido
+gestor=apt, flatpak
+descripcion=Inglesa, con Plasma y herramientas para cambiarte de otro sistema. Empezó sobre Mint y luego pasó a Ubuntu.

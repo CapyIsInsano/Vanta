@@ -1,0 +1,7 @@
+[crunchbangplusplus]
+nombre=CrunchBang++
+madre=crunchbang
+salida=2015
+estado=activa
+gestor=apt
+descripcion=Otra continuación de CrunchBang, casi igual a la original pero al día.

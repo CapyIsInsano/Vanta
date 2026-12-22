@@ -1,0 +1,7 @@
+[boss]
+nombre=BOSS
+madre=debian
+salida=2007
+estado=desconocido
+gestor=apt
+descripcion=Del gobierno de la India, con soporte de los idiomas del país.

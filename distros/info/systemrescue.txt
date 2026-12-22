@@ -1,0 +1,8 @@
+[systemrescue]
+nombre=SystemRescue
+madre=arch
+salida=2008
+estado=activa
+gestor=pacman
+alias=sysrescue
+descripcion=Disco de rescate para reparar equipos y recuperar datos. Antes se basaba en Gentoo.

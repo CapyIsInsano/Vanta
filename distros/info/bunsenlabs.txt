@@ -1,0 +1,7 @@
+[bunsenlabs]
+nombre=BunsenLabs
+madre=crunchbang
+salida=2015
+estado=activa
+gestor=apt
+descripcion=La comunidad de CrunchBang la siguió con Openbox y Debian estable.

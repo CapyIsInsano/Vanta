@@ -1,0 +1,7 @@
+[slax]
+nombre=Slax
+madre=slackware
+salida=2002
+estado=pausada
+gestor=pkgtools, slackpkg
+descripcion=Sistema portátil que corre desde una USB y se arma con módulos. Desde 2017 también tiene versión basada en Debian.

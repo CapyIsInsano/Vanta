@@ -1,0 +1,8 @@
+[quirky]
+nombre=Quirky
+madre=puppy
+salida=2010
+estado=muerta
+fin=2018
+gestor=petget
+descripcion=Laboratorio de Barry Kauler, el creador de Puppy, para probar ideas nuevas.

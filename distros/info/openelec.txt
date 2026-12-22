@@ -1,0 +1,9 @@
+[openelec]
+nombre=OpenELEC
+madre=linux
+salida=2009
+estado=muerta
+fin=2017
+gestor=addons de Kodi
+utilidades=glibc con BusyBox
+descripcion=Lo justo para correr Kodi: arrancaba en segundos.

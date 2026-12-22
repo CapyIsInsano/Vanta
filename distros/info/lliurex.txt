@@ -1,0 +1,7 @@
+[lliurex]
+nombre=LliureX
+madre=debian
+salida=2005
+estado=activa
+gestor=apt
+descripcion=De la Generalitat Valenciana para sus escuelas, en valenciano y español.

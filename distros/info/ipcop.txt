@@ -1,0 +1,8 @@
+[ipcop]
+nombre=IPCop
+madre=smoothwall
+salida=2002
+estado=muerta
+fin=2018
+gestor=ninguno
+descripcion=Cortafuegos para casa y oficinas pequeñas, salido de SmoothWall.

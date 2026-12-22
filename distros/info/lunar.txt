@@ -1,0 +1,7 @@
+[lunar]
+nombre=Lunar Linux
+madre=sorcerer
+salida=2002
+estado=activa
+gestor=lunar
+descripcion=Se compila desde el código con módulos. Salió de Sorcerer.

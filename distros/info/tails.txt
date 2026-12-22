@@ -1,0 +1,8 @@
+[tails]
+nombre=Tails
+madre=debian
+salida=2009
+estado=activa
+gestor=apt
+glifo=f343
+descripcion=Arranca de una USB, manda todo por Tor y no deja rastro en el equipo.

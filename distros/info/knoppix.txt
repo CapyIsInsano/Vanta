@@ -1,0 +1,7 @@
+[knoppix]
+nombre=Knoppix
+madre=debian
+salida=2000
+estado=pausada
+gestor=apt
+descripcion=El disco vivo que popularizó probar Linux sin instalarlo, creado por Klaus Knopper.

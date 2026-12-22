@@ -1,0 +1,10 @@
+[mandrake]
+nombre=Mandrake / Mandriva
+madre=redhat
+salida=1998
+estado=muerta
+fin=2015
+gestor=urpmi
+alias=mandriva
+glifo=f311
+descripcion=Francesa: Red Hat con KDE y fácil de verdad. Su última versión fue de 2011 y la empresa cerró en 2015.

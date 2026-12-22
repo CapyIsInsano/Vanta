@@ -1,0 +1,8 @@
+[webos]
+nombre=webOS
+madre=linux
+salida=2009
+estado=activa
+gestor=ipk
+utilidades=BusyBox
+descripcion=Nació en los teléfonos de Palm, pasó a HP y hoy está en las teles de LG.

@@ -1,0 +1,7 @@
+[langitketujuh]
+nombre=LangitKetujuh
+madre=void
+salida=~2020
+estado=desconocido
+gestor=xbps
+descripcion=Indonesia: Void para diseñar y crear.

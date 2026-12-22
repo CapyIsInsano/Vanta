@@ -1,0 +1,8 @@
+[rocks]
+nombre=Rocks Cluster
+madre=redhat
+salida=2000
+estado=muerta
+fin=2020
+gestor=yum
+descripcion=Para armar supercómputo con muchos equipos, de la Universidad de California en San Diego.

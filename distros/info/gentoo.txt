@@ -1,0 +1,8 @@
+[gentoo]
+nombre=Gentoo
+madre=gnu
+salida=1999
+estado=activa
+gestor=portage
+glifo=f30d
+descripcion=Se compila en tu equipo con las opciones que escojas (USE). La fundó Daniel Robbins, primero como Enoch.

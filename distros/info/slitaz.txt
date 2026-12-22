@@ -1,0 +1,8 @@
+[slitaz]
+nombre=SliTaz
+madre=linux
+salida=2007
+estado=pausada
+gestor=tazpkg
+utilidades=glibc con BusyBox
+descripcion=Un escritorio completo en unos 40 MB, de origen suizo.

@@ -1,0 +1,8 @@
+[fuduntu]
+nombre=Fuduntu
+madre=fedora
+salida=2010
+estado=muerta
+fin=2013
+gestor=yum
+descripcion=Para laptops, con ahorro de energía y GNOME 2. Empezó en Fedora y luego se separó.

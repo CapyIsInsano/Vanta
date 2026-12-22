@@ -1,0 +1,7 @@
+[vendefoul]
+nombre=Vendefoul Wolf
+madre=devuan
+salida=~2022
+estado=desconocido
+gestor=apt
+descripcion=Devuan sin systemd, con varios escritorios ligeros para escoger.

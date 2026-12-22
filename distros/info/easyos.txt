@@ -1,0 +1,7 @@
+[easyos]
+nombre=EasyOS
+madre=quirky
+salida=~2017
+estado=activa
+gestor=petget, sfs
+descripcion=De Barry Kauler: mezcla las ideas de Puppy y Quirky con contenedores.

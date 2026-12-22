@@ -1,0 +1,8 @@
+[crystal]
+nombre=Crystal
+madre=arch
+salida=2022
+estado=pausada
+gestor=pacman, amethyst
+glifo=f348
+descripcion=Arch fácil y con Btrfs, con su propio gestor, Amethyst.

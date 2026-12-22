@@ -1,0 +1,8 @@
+[reborn]
+nombre=RebornOS
+madre=arch
+salida=~2018
+estado=activa
+gestor=pacman
+alias=rebornos
+descripcion=Arch con instalador gráfico y más de una docena de escritorios.

@@ -1,0 +1,7 @@
+[osmc]
+nombre=OSMC
+madre=debian
+salida=2015
+estado=activa
+gestor=apt
+descripcion=Centro multimedia con Kodi para Raspberry Pi y la cajita Vero.

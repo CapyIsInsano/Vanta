@@ -1,0 +1,7 @@
+[miraclelinux]
+nombre=MIRACLE LINUX
+madre=redhat
+salida=2000
+estado=activa
+gestor=dnf
+descripcion=Japonesa, para empresas. Hoy es compatible con RHEL.

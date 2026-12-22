@@ -1,0 +1,8 @@
+[mageia]
+nombre=Mageia
+madre=mandrake
+salida=2010
+estado=activa
+gestor=urpmi, dnf
+glifo=f310
+descripcion=La hizo la gente que salió de Mandriva para seguirla como comunidad.

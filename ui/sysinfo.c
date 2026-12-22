@@ -527,10 +527,9 @@ find_sources(void)
 }
 
 void
-sys_load(void)
+sys_os(void)
 {
-	char buf[4096] = "", vendor[32] = "";
-	int fam = 0, model = 0, step = 0;
+	char buf[4096] = "";
 	FILE *f = fopen(P("/etc/os-release"), "r");
 	if (!f) f = fopen(P("/usr/lib/os-release"), "r");
 	if (f) { size_t n = fread(buf, 1, sizeof buf - 1, f); buf[n] = 0; fclose(f); }
@@ -548,7 +547,15 @@ sys_load(void)
 	if (strstr(sys.name, "Linux")) snprintf(sys.os, sizeof sys.os, "%s", sys.name);	/* Linux Mint */
 	else snprintf(sys.os, sizeof sys.os, "%s %s", sys.name, *libc ? "GNU/Linux" :
 		 strstr(sh, "busybox") || !stat("/bin/busybox", &st) ? "BusyBox/Linux" : "Linux");
+}
 
+void
+sys_load(void)
+{
+	char vendor[32] = "";
+	int fam = 0, model = 0, step = 0;
+	FILE *f;
+	sys_os();
 	struct utsname u;
 	if (!uname(&u)) snprintf(sys.kernel, sizeof sys.kernel, "%s", u.release);
 

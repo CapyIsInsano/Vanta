@@ -1,0 +1,7 @@
+[kicksecure]
+nombre=Kicksecure
+madre=debian
+salida=~2018
+estado=activa
+gestor=apt
+descripcion=Debian endurecida. Es la base de Whonix.

@@ -1,0 +1,7 @@
+[venom]
+nombre=Venom
+madre=crux
+salida=~2018
+estado=activa
+gestor=scratchpkg
+descripcion=Malasia: se arma desde el código, con runit o sysvinit y recetas cortas.

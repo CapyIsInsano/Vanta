@@ -1,0 +1,7 @@
+[sparky]
+nombre=SparkyLinux
+madre=debian
+salida=2012
+estado=activa
+gestor=apt
+descripcion=Polaca, ligera, con muchos escritorios para escoger y versión estable o continua.

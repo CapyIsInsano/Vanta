@@ -1,0 +1,7 @@
+[xcp-ng]
+nombre=XCP-ng
+madre=centos
+salida=~2018
+estado=activa
+gestor=yum
+descripcion=Servidor de máquinas virtuales libre, basado en XenServer. Lo sostiene la francesa Vates.

@@ -66,19 +66,31 @@ Todo lo que se puede prender y apagar, en un solo lugar y con su dato en vivo. A
 
 Apagar *Red* la esconde, pero no te desconecta. Apagar *Volumen y brillo* no afecta a las teclas. Apagar *Bluetooth* sí apaga la antena.
 
-### Menú del sistema y mapa de distros
+### Menú del sistema
 
 ![sistema](docs/v08-sistema.png)
 
 Clic en tu distro. Mide el CPU y la GPU en vivo y da un diagnóstico del equipo. La barra de memoria tiene tres tonos: lo que está **en uso**, lo que es **caché** (se libera sola) y lo **confirmado** a los programas.
 
-Otro clic en tu distro abre el mapa, con el camino de la tuya marcado:
+### Mapa de distros
+
+Se abre desde el lanzador, o con otro clic en tu distro dentro del menú del sistema. El camino de la tuya sale marcado:
 
 ![mapa](docs/v081-mapa.png)
 
 Son 365 distros. De "Linux" salen dos ramas: las **GNU/Linux** y las que usan el kernel con **otras utilidades** (Chimera, Alpine, KISS, Android). Abajo dice cuáles usa la tuya. Un `~` antes del año quiere decir que es aproximado.
 
-Si a una distro le falta su logo o quieres otro, guarda `ID.svg` o `ID.png` en `~/.config/vanta/distros/` (el ID es el de `/etc/os-release`, por ejemplo `gentoo.svg`). Los tuyos salen con sus propios colores.
+**Busca** con solo escribir: `gentoo`, `debian` (la remarca y abajo salen todas sus derivadas), `2002`, `1993-1996`, `pacman`, `muertas`, o varias cosas a la vez, como `arch muertas`.
+
+![buscador](docs/v081-buscador.png)
+
+**Estadísticas** abre los totales: activas en verde, en pausa en amarillo, muertas en rojo y desconocidas en gris. En pausa quiere decir que no encontré novedades en unos dos años y nadie anunció su final; desconocida, que no pude confirmarlo.
+
+**Doble clic** en una distro abre su ficha. *Obtener ficha* la guarda como PNG en la carpeta `Vanta` de tus descargas, con los colores de tu tema:
+
+![ficha](docs/v081-ficha.png)
+
+Los datos están en [`distros/info`](distros/info), un archivo de texto por distro. Para corregir una o agregar la tuya, pon un `ID.txt` igual en `~/.config/vanta/distros/`. Si le falta su logo o quieres otro, guarda `ID.svg` o `ID.png` en esa misma carpeta (el ID es el de `/etc/os-release`, por ejemplo `gentoo.svg`). Los tuyos salen con sus propios colores.
 
 ### Portapapeles
 
@@ -157,6 +169,7 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 | `vanta-launcher [apps\|emoji\|clip\|calc\|run]` | Lanzador y sus modos |
 | `vanta-clipboard` · `vanta-clip clear` | Portapapeles · vaciarlo |
 | `vanta-calc` | Calculadora |
+| `vanta-distros` | Mapa de distros |
 | `vanta-timer MINUTOS\|toggle\|stop\|status` | Temporizador (`90s` para segundos) |
 | `vanta-popup wifi\|volume\|battery\|bluetooth\|calendar\|power\|notif\|system` | Menús de la barra |
 | `vanta-widgets [edit\|stop\|restart]` | Widgets y su editor |
@@ -193,7 +206,7 @@ GPL-3.0, igual que dwlb. Lo que viene de otros:
 
 - [dwlb](https://github.com/kolunmi/dwlb) de kolunmi (GPL-3.0), base de la barra.
 - [stb_image](https://github.com/nothings/stb) de Sean Barrett (dominio público) y [NanoSVG](https://github.com/memononen/nanosvg) de Mikko Mononen (zlib).
-- Logos: [Font Logos](https://github.com/Lukas-W/font-logos) y Nerd Fonts, [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (GPL-3.0), [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0), [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons), [Quickemu Icons](https://github.com/quickemu-project/quickemu-icons), [distro-grub-themes](https://github.com/AdisonCavani/distro-grub-themes) [Numix Circle](https://github.com/numixproject/numix-icon-theme-circle) (GPL-3.0), [Kora](https://github.com/bikass/kora), [homelab-svg-assets](https://github.com/loganmarchione/homelab-svg-assets), el arte ASCII de [fastfetch](https://github.com/fastfetch-cli/fastfetch) (MIT) y los repositorios de Bazzite, Edubuntu, GoboLinux, Grml, Rhino, Slax, SliTaz, Whonix y Clear Linux. Cada logo y nombre es de su proyecto; el detalle está en [`share/distros/FUENTES.md`](share/distros/FUENTES.md).
-- El árbol de distros sale en su mayoría de [Linux Distribution Timeline](https://github.com/FabioLolix/LinuxTimeline).
+- Logos: [Font Logos](https://github.com/Lukas-W/font-logos) y Nerd Fonts, [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (GPL-3.0), [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0), [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons), [Quickemu Icons](https://github.com/quickemu-project/quickemu-icons), [distro-grub-themes](https://github.com/AdisonCavani/distro-grub-themes), [Numix Circle](https://github.com/numixproject/numix-icon-theme-circle) (GPL-3.0), [Kora](https://github.com/bikass/kora), [homelab-svg-assets](https://github.com/loganmarchione/homelab-svg-assets), el arte ASCII de [fastfetch](https://github.com/fastfetch-cli/fastfetch) (MIT) y los repositorios de Bazzite, Edubuntu, GoboLinux, Grml, Rhino, Slax, SliTaz, Whonix y Clear Linux. Cada logo y nombre es de su proyecto; el detalle está en [`distros/FUENTES.md`](distros/FUENTES.md).
+- El árbol de distros sale en su mayoría de [Linux Distribution Timeline](https://github.com/FabioLolix/LinuxTimeline). El estado, de [Distroware](https://gitlab.com/distroware/distroware.gitlab.io), Wikipedia, DistroWatch y la fecha del último cambio en cada proyecto.
 - Nombres de GPU: base pci.ids (BSD-3-Clause o GPL-2.0+). Clima: Open-Meteo.com (CC BY 4.0).
 - Las imágenes de `wallpapers/` son de sus autores y no están bajo la GPL.

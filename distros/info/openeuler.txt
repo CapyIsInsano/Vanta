@@ -1,0 +1,7 @@
+[openeuler]
+nombre=openEuler
+madre=gnu
+salida=~2019
+estado=activa
+gestor=dnf
+descripcion=De Huawei, donada a la fundación OpenAtom. Para servidores y nube.

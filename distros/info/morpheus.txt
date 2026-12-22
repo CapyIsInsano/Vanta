@@ -1,0 +1,8 @@
+[morpheus]
+nombre=Morpheus
+madre=linux
+salida=~2013
+estado=desconocido
+gestor=pkgtools propios
+utilidades=musl y sbase
+descripcion=Mínima y estática, con musl y utilidades de suckless.

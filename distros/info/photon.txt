@@ -1,0 +1,7 @@
+[photon]
+nombre=Photon OS
+madre=gnu
+salida=~2015
+estado=activa
+gestor=tdnf
+descripcion=De VMware, pequeña y para contenedores.

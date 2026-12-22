@@ -1,0 +1,7 @@
+[huayra]
+nombre=Huayra
+madre=debian
+salida=~2012
+estado=desconocido
+gestor=apt
+descripcion=Del Estado argentino para las netbooks de Conectar Igualdad.

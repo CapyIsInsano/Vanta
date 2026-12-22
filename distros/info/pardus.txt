@@ -1,0 +1,7 @@
+[pardus]
+nombre=Pardus
+madre=debian
+salida=2013
+estado=activa
+gestor=apt
+descripcion=Del instituto TÜBİTAK de Turquía. Empezó en 2005 con su gestor PiSi y luego pasó a Debian.

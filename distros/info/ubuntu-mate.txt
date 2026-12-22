@@ -1,0 +1,8 @@
+[ubuntu-mate]
+nombre=Ubuntu MATE
+madre=ubuntu
+salida=2015
+estado=activa
+gestor=apt, snap
+glifo=f365
+descripcion=Ubuntu con MATE, la continuación de GNOME 2. En 2026 se saltó la 26.04 y tomó el relevo un equipo nuevo.

@@ -1,0 +1,7 @@
+[athena]
+nombre=Athena OS
+madre=arch
+salida=~2022
+estado=activa
+gestor=pacman
+descripcion=Para aprender seguridad. También tiene versión sobre NixOS.

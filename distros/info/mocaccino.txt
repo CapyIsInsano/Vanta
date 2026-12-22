@@ -1,0 +1,7 @@
+[mocaccino]
+nombre=MocaccinoOS
+madre=sabayon
+salida=~2020
+estado=activa
+gestor=luet
+descripcion=Sigue a Sabayon con luet, un gestor que arma paquetes con contenedores.

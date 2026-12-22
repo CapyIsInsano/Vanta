@@ -1,0 +1,9 @@
+[arcolinux]
+nombre=ArcoLinux
+madre=arch
+salida=2017
+estado=muerta
+fin=2025
+gestor=pacman
+glifo=f346
+descripcion=Belga, para aprender Arch paso a paso, con muchos videos. Su autor se retiró en 2025.

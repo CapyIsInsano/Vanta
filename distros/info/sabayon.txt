@@ -1,0 +1,9 @@
+[sabayon]
+nombre=Sabayon
+madre=gentoo
+salida=2005
+estado=muerta
+fin=2020
+gestor=entropy, portage
+glifo=f317
+descripcion=Italiana: Gentoo ya compilada, con su gestor Entropy. Siguió como MocaccinoOS.

@@ -1,0 +1,8 @@
+[morphix]
+nombre=Morphix
+madre=knoppix
+salida=2003
+estado=muerta
+fin=2010
+gestor=apt
+descripcion=Knoppix en módulos: armabas tu propio disco vivo cambiando piezas.

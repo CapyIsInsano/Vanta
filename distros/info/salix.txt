@@ -1,0 +1,7 @@
+[salix]
+nombre=Salix
+madre=slackware
+salida=2009
+estado=pausada
+gestor=slapt-get
+descripcion=Slackware para gente con prisa: trae manejo de dependencias y una sola aplicación por tarea.

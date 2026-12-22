@@ -1,0 +1,9 @@
+[carbs]
+nombre=Carbs Linux
+madre=kiss
+salida=2019
+estado=pausada
+gestor=cpt
+utilidades=musl y sbase
+alias=carbslinux
+descripcion=Sencilla y desde el código, con su gestor cpt. Salió de KISS.

@@ -1,0 +1,7 @@
+[sailfishos]
+nombre=Sailfish OS
+madre=meego
+salida=2013
+estado=activa
+gestor=zypper, pkcon
+descripcion=Finlandesa, de exempleados de Nokia. Teléfonos con gestos y apps de Android.

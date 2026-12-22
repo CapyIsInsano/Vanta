@@ -1,0 +1,8 @@
+[turbolinux]
+nombre=Turbolinux
+madre=redhat
+salida=1998
+estado=muerta
+fin=~2019
+gestor=rpm
+descripcion=Japonesa y muy usada en Asia a finales de los noventa.

@@ -1,0 +1,9 @@
+[redhat]
+nombre=Red Hat Linux
+madre=gnu
+salida=1994
+estado=muerta
+fin=2004
+gestor=rpm, up2date
+glifo=f316
+descripcion=La que hizo popular el formato RPM. En 2003 se partió en Fedora y Red Hat Enterprise.

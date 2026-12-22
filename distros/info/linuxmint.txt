@@ -1,0 +1,9 @@
+[linuxmint]
+nombre=Linux Mint
+madre=ubuntu
+salida=2006
+estado=activa
+gestor=apt, flatpak
+alias=mint
+glifo=f30e
+descripcion=Escritorio clásico y cómodo con Cinnamon. De las más recomendadas para empezar.

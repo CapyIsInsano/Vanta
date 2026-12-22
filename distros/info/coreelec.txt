@@ -1,0 +1,7 @@
+[coreelec]
+nombre=CoreELEC
+madre=libreelec
+salida=~2018
+estado=activa
+gestor=addons de Kodi
+descripcion=LibreELEC para cajitas con procesador Amlogic.

@@ -1,0 +1,7 @@
+[droidian]
+nombre=Droidian
+madre=debian
+salida=~2021
+estado=activa
+gestor=apt
+descripcion=Debian en teléfonos Android, usando los controladores que ya traen.

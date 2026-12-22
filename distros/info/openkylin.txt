@@ -1,0 +1,7 @@
+[openkylin]
+nombre=openKylin
+madre=debian
+salida=~2022
+estado=activa
+gestor=apt
+descripcion=Comunidad china que arma su sistema con paquetes propios y el escritorio UKUI.

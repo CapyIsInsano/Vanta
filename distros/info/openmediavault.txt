@@ -1,0 +1,7 @@
+[openmediavault]
+nombre=OpenMediaVault
+madre=debian
+salida=2011
+estado=activa
+gestor=apt
+descripcion=Servidor de archivos para casa con panel web.

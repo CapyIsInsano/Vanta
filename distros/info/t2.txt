@@ -1,0 +1,7 @@
+[t2]
+nombre=T2 SDE
+madre=rock
+salida=2004
+estado=activa
+gestor=t2, scripts
+descripcion=Sistema para construir distros en decenas de arquitecturas, hasta en equipos muy viejos.

@@ -1,0 +1,8 @@
+[lede]
+nombre=LEDE
+madre=openwrt
+salida=2016
+estado=muerta
+fin=2018
+gestor=opkg
+descripcion=Parte del equipo de OpenWrt se separó en 2016. En 2018 volvieron a unirse.

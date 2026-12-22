@@ -1,0 +1,8 @@
+[manjaro]
+nombre=Manjaro
+madre=arch
+salida=2011
+estado=activa
+gestor=pamac, pacman
+glifo=f312
+descripcion=Arch más tranquila: prueba los paquetes unos días más y trae herramientas gráficas.

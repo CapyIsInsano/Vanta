@@ -1,0 +1,8 @@
+[jurix]
+nombre=Jurix
+madre=gnu
+salida=1993
+estado=muerta
+fin=1997
+gestor=ninguno
+descripcion=De Florian La Roche. SUSE la tomó como base en 1996 y contrató a su autor.

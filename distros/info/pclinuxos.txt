@@ -1,0 +1,7 @@
+[pclinuxos]
+nombre=PCLinuxOS
+madre=mandrake
+salida=2003
+estado=activa
+gestor=apt-rpm, synaptic
+descripcion=Escritorio sencillo de publicación continua y sin systemd. Nació de paquetes para Mandrake.

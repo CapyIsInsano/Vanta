@@ -1,0 +1,8 @@
+[aptosid]
+nombre=aptosid (sidux)
+madre=debian
+salida=2006
+estado=muerta
+fin=~2015
+gestor=apt
+descripcion=Antes sidux: Debian inestable lista para usarse a diario.

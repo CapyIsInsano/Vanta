@@ -1,0 +1,7 @@
+[linspire]
+nombre=Linspire (Lindows)
+madre=debian
+salida=2001
+estado=activa
+gestor=apt
+descripcion=Antes Lindows, el Linux que se parecía a Windows y acabó en juicio con Microsoft. Hoy la vende PC/OpenSystems.

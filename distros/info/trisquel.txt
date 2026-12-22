@@ -1,0 +1,8 @@
+[trisquel]
+nombre=Trisquel
+madre=ubuntu
+salida=2005
+estado=activa
+gestor=apt
+glifo=f344
+descripcion=Totalmente libre y avalada por la FSF: Ubuntu sin nada privativo. Nació en Galicia.

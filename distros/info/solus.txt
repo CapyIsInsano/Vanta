@@ -1,0 +1,8 @@
+[solus]
+nombre=Solus
+madre=gnu
+salida=2015
+estado=activa
+gestor=eopkg
+glifo=f32d
+descripcion=Irlandesa de origen e independiente. De aquí salió el escritorio Budgie.

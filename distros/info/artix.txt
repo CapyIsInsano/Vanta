@@ -1,0 +1,8 @@
+[artix]
+nombre=Artix
+madre=arch
+salida=2017
+estado=activa
+gestor=pacman
+glifo=f31f
+descripcion=Arch sin systemd: escoges OpenRC, runit, s6 o dinit.

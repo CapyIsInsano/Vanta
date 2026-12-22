@@ -1,0 +1,8 @@
+[moblin]
+nombre=Moblin
+madre=ubuntu
+salida=2007
+estado=muerta
+fin=2008
+gestor=apt
+descripcion=Primer Moblin, el Linux de Intel para equipos móviles. La versión 2 cambió de base a Fedora.

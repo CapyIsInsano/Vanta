@@ -1,0 +1,9 @@
+[alpine]
+nombre=Alpine
+madre=linux
+salida=2005
+estado=activa
+gestor=apk
+utilidades=musl y BusyBox
+glifo=f300
+descripcion=Pequeña y segura, con musl y BusyBox. Está en muchísimos contenedores.

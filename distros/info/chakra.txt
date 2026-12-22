@@ -1,0 +1,8 @@
+[chakra]
+nombre=Chakra
+madre=arch
+salida=2008
+estado=muerta
+fin=2021
+gestor=pacman
+descripcion=KDE puro: base estable y aplicaciones al día. Salió de Arch y luego se separó.

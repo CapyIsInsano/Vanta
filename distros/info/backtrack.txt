@@ -1,0 +1,8 @@
+[backtrack]
+nombre=BackTrack
+madre=slax
+salida=2006
+estado=muerta
+fin=2013
+gestor=apt
+descripcion=La distro de seguridad que se volvió Kali. Juntó a WHAX y Auditor, y sus últimas versiones se basaban en Ubuntu.

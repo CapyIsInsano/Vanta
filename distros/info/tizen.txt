@@ -1,0 +1,7 @@
+[tizen]
+nombre=Tizen
+madre=meego
+salida=2011
+estado=activa
+gestor=rpm, tpk
+descripcion=De Samsung: está en sus teles y estuvo en sus relojes.

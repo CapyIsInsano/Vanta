@@ -1,0 +1,7 @@
+[altlinux]
+nombre=ALT Linux
+madre=mandrake
+salida=2001
+estado=activa
+gestor=apt-rpm
+descripcion=Rusa, con su propio repositorio, Sisyphus, y paquetes RPM manejados con apt.

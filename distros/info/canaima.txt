@@ -1,0 +1,7 @@
+[canaima]
+nombre=Canaima
+madre=debian
+salida=2007
+estado=activa
+gestor=apt
+descripcion=Del Estado venezolano. Venía en las computadoras Canaima que se dieron en las escuelas.

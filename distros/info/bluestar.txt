@@ -1,0 +1,7 @@
+[bluestar]
+nombre=Bluestar
+madre=arch
+salida=2011
+estado=activa
+gestor=pacman
+descripcion=Arch con KDE Plasma lista para usarse.

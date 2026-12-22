@@ -1,0 +1,7 @@
+[truenas]
+nombre=TrueNAS SCALE
+madre=debian
+salida=~2022
+estado=activa
+gestor=apps en Docker
+descripcion=Servidor de archivos con ZFS, de iXsystems. Sigue la línea de FreeNAS, que usaba FreeBSD.

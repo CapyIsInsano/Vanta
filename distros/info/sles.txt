@@ -1,0 +1,8 @@
+[sles]
+nombre=SUSE Enterprise
+madre=suse
+salida=2000
+estado=activa
+gestor=zypper
+alias=sled
+descripcion=La versión de SUSE para empresas, con soporte de muchos años.

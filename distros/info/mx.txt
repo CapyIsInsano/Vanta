@@ -1,0 +1,9 @@
+[mx]
+nombre=MX Linux
+madre=antix
+salida=2014
+estado=activa
+gestor=apt
+alias=mxlinux
+glifo=f33f
+descripcion=Hecha entre las comunidades de antiX y MEPIS. Xfce, herramientas propias y systemd opcional.

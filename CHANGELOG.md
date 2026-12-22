@@ -10,6 +10,11 @@ Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 - **GNU/Linux y Linux a secas, separados:** las que usan el kernel con otras utilidades (Chimera, Alpine, KISS, Android) tienen su propia rama, y abajo dice cuáles usan.
 - **111 logos más**, entre ellos Pentoo, Funtoo, Exherbo, Feren y KISS.
 - Un "~" antes del año quiere decir que es aproximado.
+- **El mapa ya es una app:** "Mapa de distros" en el lanzador (`vanta-distros`), y se sigue abriendo desde tu distro en el menú del sistema.
+- **Buscador en el mapa:** por nombre, familia (debian la remarca y pone abajo todas sus derivadas), estado (muertas), año (2002) o gestor (pacman). También se combinan: "arch muertas". Basta con empezar a escribir.
+- **Estadísticas:** cuántas distros hay, una barra de cuatro colores (activas, en pausa, muertas y desconocidas), las familias más grandes y los gestores más usados.
+- **Fichas:** doble clic en una distro para ver su logo, descripción, años, origen, gestor y estado. "Obtener ficha" la guarda como imagen en Descargas/Vanta, con los colores de tu tema.
+- Los datos viven en `distros/info` y los logos en `distros/logos`, un archivo por distro. Puedes agregar o corregir distros en `~/.config/vanta/distros`.
 
 ## 0.8 · Engranaje (2026-12-22)
 

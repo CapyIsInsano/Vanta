@@ -1,0 +1,7 @@
+[netrunner]
+nombre=Netrunner
+madre=debian
+salida=2009
+estado=activa
+gestor=apt
+descripcion=KDE Plasma con muchos programas incluidos, sobre Debian estable.

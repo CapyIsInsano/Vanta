@@ -1,0 +1,8 @@
+[korora]
+nombre=Korora
+madre=fedora
+salida=2010
+estado=muerta
+fin=2018
+gestor=dnf
+descripcion=Australiana: Fedora con códecs y programas listos. La primera, de 2005, usaba Gentoo.

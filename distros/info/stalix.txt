@@ -1,0 +1,8 @@
+[stalix]
+nombre=stal/IX
+madre=linux
+salida=~2022
+estado=activa
+gestor=ix
+utilidades=musl, todo estático
+descripcion=Estática y desde el código, con la idea de Nix pero más sencilla.

@@ -1,0 +1,9 @@
+[gobuntu]
+nombre=Gobuntu
+madre=ubuntu
+salida=2005
+estado=muerta
+fin=2008
+gestor=apt
+glifo=f31b
+descripcion=Ubuntu solo con software libre. Duró dos versiones y se integró a la Ubuntu normal.

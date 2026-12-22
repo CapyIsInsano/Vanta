@@ -1,0 +1,7 @@
+[clonezilla]
+nombre=Clonezilla Live
+madre=debian
+salida=2004
+estado=activa
+gestor=apt
+descripcion=Clona discos y particiones desde un disco vivo o por red. Hecha en Taiwán.

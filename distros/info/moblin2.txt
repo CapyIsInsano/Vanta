@@ -1,0 +1,8 @@
+[moblin2]
+nombre=Moblin 2
+madre=fedora
+salida=2008
+estado=muerta
+fin=2010
+gestor=zypper
+descripcion=El segundo Moblin de Intel, con interfaz para netbooks. Se unió con Maemo de Nokia y dio MeeGo.

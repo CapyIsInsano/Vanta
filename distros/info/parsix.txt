@@ -1,0 +1,8 @@
+[parsix]
+nombre=Parsix
+madre=kanotix
+salida=2005
+estado=muerta
+fin=2017
+gestor=apt
+descripcion=Escritorio GNOME sobre Debian, empezada en Irán para el público de habla persa.

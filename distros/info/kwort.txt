@@ -1,0 +1,7 @@
+[kwort]
+nombre=Kwort
+madre=crux
+salida=2003
+estado=desconocido
+gestor=kpkg
+descripcion=Argentina: CRUX rápida y ligera, con paquetes ya compilados.

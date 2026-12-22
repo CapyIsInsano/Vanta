@@ -1,0 +1,7 @@
+[siduction]
+nombre=siduction
+madre=aptosid
+salida=2011
+estado=activa
+gestor=apt
+descripcion=Debian inestable con kernel propio y varios escritorios. Salió de aptosid.

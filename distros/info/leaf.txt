@@ -1,0 +1,8 @@
+[leaf]
+nombre=LEAF
+madre=lrp
+salida=2000
+estado=activa
+gestor=apkg
+utilidades=uClibc y BusyBox
+descripcion=Siguió al Linux Router Project: router y cortafuegos en muy poco espacio.

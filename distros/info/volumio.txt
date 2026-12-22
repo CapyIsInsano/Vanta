@@ -1,0 +1,7 @@
+[volumio]
+nombre=Volumio
+madre=debian
+salida=2013
+estado=activa
+gestor=apt
+descripcion=Convierte una Raspberry Pi o una PC en reproductor de música de alta calidad.

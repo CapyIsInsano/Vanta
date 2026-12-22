@@ -1,0 +1,8 @@
+[kiss]
+nombre=KISS Linux
+madre=linux
+salida=2019
+estado=activa
+gestor=kiss
+utilidades=musl y BusyBox
+descripcion=Se entiende completa: el gestor es un script de shell. Hoy la mantiene la comunidad.

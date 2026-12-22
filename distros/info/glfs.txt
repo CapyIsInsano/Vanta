@@ -1,0 +1,7 @@
+[glfs]
+nombre=GLFS (Gaming)
+madre=blfs
+salida=~2023
+estado=activa
+gestor=a mano
+descripcion=Libro para jugar en tu LFS: controladores gráficos, Steam y Wine.

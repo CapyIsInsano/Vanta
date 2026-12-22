@@ -1,0 +1,7 @@
+[simplicity]
+nombre=Simplicity
+madre=puppy
+salida=2013
+estado=pausada
+gestor=petget
+descripcion=Inglesa: Puppy más arreglada y con programas de uso diario.

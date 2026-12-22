@@ -1,0 +1,8 @@
+[loc-os]
+nombre=Loc-OS
+madre=debian
+salida=~2019
+estado=activa
+gestor=apt
+alias=locos
+descripcion=Uruguaya, sin systemd, ligera y para equipos viejos. Usa LXDE.

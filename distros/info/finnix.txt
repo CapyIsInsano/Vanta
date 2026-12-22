@@ -1,0 +1,7 @@
+[finnix]
+nombre=Finnix
+madre=debian
+salida=2005
+estado=activa
+gestor=apt
+descripcion=Disco de rescate de texto para administradores. El original salió en 2000.

@@ -1,0 +1,7 @@
+[ubuntu-touch]
+nombre=Ubuntu Touch
+madre=ubuntu
+salida=2013
+estado=activa
+gestor=apt, click
+descripcion=Ubuntu para teléfonos. Canonical la soltó en 2017 y la sigue la comunidad UBports.

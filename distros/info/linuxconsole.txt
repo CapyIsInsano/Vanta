@@ -1,0 +1,7 @@
+[linuxconsole]
+nombre=LinuxConsole
+madre=gnu
+salida=2002
+estado=activa
+gestor=módulos
+descripcion=Francesa, para jugar y dar segunda vida a equipos viejos. Se compila desde cero.

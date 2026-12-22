@@ -1,0 +1,9 @@
+[void]
+nombre=Void
+madre=gnu
+salida=2008
+estado=activa
+gestor=xbps
+utilidades=glibc o musl, con utilidades de GNU
+glifo=f32e
+descripcion=Hecha desde cero, continua y con runit. Escoges entre glibc y musl.

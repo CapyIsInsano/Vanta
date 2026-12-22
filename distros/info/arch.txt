@@ -1,0 +1,8 @@
+[arch]
+nombre=Arch Linux
+madre=gnu
+salida=2002
+estado=activa
+gestor=pacman
+glifo=f303
+descripcion=Simple, al día y a tu manera: instalas solo lo que quieres. La creó Judd Vinet, y su wiki la usa todo el mundo.

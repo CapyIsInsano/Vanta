@@ -1,0 +1,8 @@
+[almalinux]
+nombre=AlmaLinux
+madre=rhel
+salida=2021
+estado=activa
+gestor=dnf
+glifo=f31d
+descripcion=Nació cuando se anunció el fin de CentOS. Compatible con RHEL y manejada por una fundación.

@@ -1,0 +1,8 @@
+[solydxk]
+nombre=SolydXK
+madre=debian
+salida=2013
+estado=pausada
+gestor=apt
+alias=solydk
+descripcion=Holandesa: Debian con Xfce o KDE. Empezó como versiones no oficiales de LMDE.

@@ -1,0 +1,8 @@
+[elementary]
+nombre=elementary OS
+madre=ubuntu
+salida=2011
+estado=activa
+gestor=apt, flatpak
+glifo=f309
+descripcion=Diseño propio y cuidado: escritorio Pantheon y tienda de apps donde pagas lo que quieras.

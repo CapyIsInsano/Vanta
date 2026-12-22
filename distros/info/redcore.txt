@@ -1,0 +1,7 @@
+[redcore]
+nombre=Redcore
+madre=gentoo
+salida=~2016
+estado=activa
+gestor=sisyphus, portage
+descripcion=Rumana: Gentoo ya compilada, con KDE Plasma.

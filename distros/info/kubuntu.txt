@@ -1,0 +1,8 @@
+[kubuntu]
+nombre=Kubuntu
+madre=ubuntu
+salida=2005
+estado=activa
+gestor=apt, snap
+glifo=f333
+descripcion=Ubuntu con el escritorio KDE Plasma.

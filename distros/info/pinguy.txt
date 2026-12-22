@@ -1,0 +1,8 @@
+[pinguy]
+nombre=Pinguy OS
+madre=ubuntu
+salida=2010
+estado=muerta
+fin=~2019
+gestor=apt
+descripcion=Ubuntu lista desde el inicio, con muchos programas y GNOME muy retocado.

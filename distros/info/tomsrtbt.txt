@@ -1,0 +1,9 @@
+[tomsrtbt]
+nombre=tomsrtbt
+madre=linux
+salida=1998
+estado=muerta
+fin=2002
+gestor=ninguno
+utilidades=BusyBox, en un disquete
+descripcion=Un disco de rescate completo en un solo disquete, "el Linux con más cosas por disquete".

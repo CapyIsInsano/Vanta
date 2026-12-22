@@ -1,0 +1,8 @@
+[tamu]
+nombre=TAMU
+madre=gnu
+salida=1992
+estado=muerta
+fin=1994
+gestor=ninguno
+descripcion=Distro de la Universidad Texas A&M, de las primeras en traer el sistema de ventanas X.

@@ -1,0 +1,8 @@
+[coreos-cl]
+nombre=CoreOS Container Linux
+madre=chromeos
+salida=2013
+estado=muerta
+fin=2020
+gestor=imágenes
+descripcion=La que puso de moda los servidores mínimos para contenedores. Red Hat la compró y cerró.

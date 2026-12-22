@@ -1,0 +1,8 @@
+[deepin]
+nombre=deepin
+madre=debian
+salida=2004
+estado=activa
+gestor=apt, linglong
+glifo=f321
+descripcion=China, con DDE, uno de los escritorios más vistosos. Empezó sobre Ubuntu y luego pasó a Debian.

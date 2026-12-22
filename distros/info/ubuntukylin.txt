@@ -1,0 +1,7 @@
+[ubuntukylin]
+nombre=Ubuntu Kylin
+madre=ubuntu
+salida=2013
+estado=activa
+gestor=apt, snap
+descripcion=Ubuntu para China, con el escritorio UKUI.

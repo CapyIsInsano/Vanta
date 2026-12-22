@@ -1,0 +1,7 @@
+[calyxos]
+nombre=CalyxOS
+madre=android
+salida=~2019
+estado=activa
+gestor=F-Droid, Aurora
+descripcion=Android enfocado en la privacidad. Se detuvo en agosto de 2025 y volvió en julio de 2026.

@@ -1,0 +1,7 @@
+[wifislax]
+nombre=Wifislax
+madre=slackware
+salida=2006
+estado=desconocido
+gestor=pkgtools, slackpkg
+descripcion=Distro española para auditar redes inalámbricas, con muchos controladores y herramientas wifi.

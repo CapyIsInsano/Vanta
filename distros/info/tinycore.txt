@@ -1,0 +1,8 @@
+[tinycore]
+nombre=Tiny Core
+madre=linux
+salida=2009
+estado=activa
+gestor=tce, extensiones tcz
+utilidades=glibc con BusyBox
+descripcion=Un escritorio en unos 20 MB: corre en la memoria y le agregas solo lo que ocupes.

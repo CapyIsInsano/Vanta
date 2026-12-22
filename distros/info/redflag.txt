@@ -1,0 +1,7 @@
+[redflag]
+nombre=Red Flag
+madre=redhat
+salida=1999
+estado=desconocido
+gestor=dnf
+descripcion=China, con apoyo del gobierno en sus primeros años. La empresa cerró en 2014 y otra tomó el nombre.

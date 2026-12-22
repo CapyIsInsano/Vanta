@@ -1,0 +1,7 @@
+[caine]
+nombre=CAINE
+madre=ubuntu
+salida=2008
+estado=activa
+gestor=apt
+descripcion=Italiana, para informática forense: monta los discos sin tocar la evidencia.

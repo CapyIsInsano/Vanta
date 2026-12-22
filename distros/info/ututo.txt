@@ -1,0 +1,8 @@
+[ututo]
+nombre=Ututo
+madre=gentoo
+salida=2000
+estado=muerta
+fin=~2015
+gestor=apt
+descripcion=Argentina, la primera avalada por Richard Stallman por ser del todo libre.

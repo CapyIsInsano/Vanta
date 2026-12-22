@@ -1,0 +1,7 @@
+[bodhi]
+nombre=Bodhi
+madre=ubuntu
+salida=2010
+estado=activa
+gestor=apt
+descripcion=Ligera, con Moksha, un escritorio que viene de Enlightenment 17.

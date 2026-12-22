@@ -1,0 +1,7 @@
+[armbian]
+nombre=Armbian
+madre=debian
+salida=2013
+estado=activa
+gestor=apt
+descripcion=Debian y Ubuntu para placas ARM que no son Raspberry Pi.

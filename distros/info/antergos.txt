@@ -1,0 +1,8 @@
+[antergos]
+nombre=Antergos (Cinnarch)
+madre=arch
+salida=2012
+estado=muerta
+fin=2019
+gestor=pacman
+descripcion=Antes Cinnarch: Arch con instalador gráfico. EndeavourOS tomó su lugar.

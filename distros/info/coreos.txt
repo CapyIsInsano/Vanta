@@ -1,0 +1,8 @@
+[coreos]
+nombre=Fedora CoreOS
+madre=fedora
+salida=2018
+estado=activa
+gestor=rpm-ostree
+glifo=f305
+descripcion=Fedora mínima para contenedores que se actualiza sola. Siguió a CoreOS Container Linux.

@@ -1,0 +1,7 @@
+[alter]
+nombre=Alter Linux
+madre=arch
+salida=~2019
+estado=activa
+gestor=pacman
+descripcion=Japonesa: Arch lista, con buen soporte del idioma.

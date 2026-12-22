@@ -1,0 +1,8 @@
+[garuda]
+nombre=Garuda
+madre=arch
+salida=2020
+estado=activa
+gestor=pacman, octopi
+glifo=f337
+descripcion=India: Arch para jugar, vistosa, con Btrfs y copias automáticas.

@@ -1,0 +1,8 @@
+[gnomeos]
+nombre=GNOME OS
+madre=gnu
+salida=~2020
+estado=activa
+gestor=flatpak, imágenes
+alias=org.gnome.os
+descripcion=La que GNOME usa para probar su escritorio, armada desde el código.

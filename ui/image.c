@@ -53,7 +53,21 @@ load_png(const char *path, int px)
 	if (!out) { stbi_image_free(s); return NULL; }
 	double k = MAX(w, h) / (double)px;
 	double ox = (px - w / k) / 2, oy = (px - h / k) / 2;
-	for (int y = 0; y < px; y++) for (int x = 0; x < px; x++) {
+	/* más chica que lo pedido: se agranda suavizando, sin cuadritos */
+	for (int y = 0; k < 1 && y < px; y++) for (int x = 0; x < px; x++) {
+		double fx = (x + 0.5 - ox) * k - 0.5, fy = (y + 0.5 - oy) * k - 0.5, c[4] = { 0 };
+		int x0 = (int)floor(fx), y0 = (int)floor(fy);
+		for (int j = 0; j < 4; j++) {
+			int xx = x0 + j % 2, yy = y0 + j / 2;
+			if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+			const unsigned char *q = s + ((size_t)yy * w + xx) * 4;
+			double f = (j % 2 ? fx - x0 : 1 - fx + x0) * (j / 2 ? fy - y0 : 1 - fy + y0) * q[3];
+			for (int i = 0; i < 3; i++) c[i] += q[i] * f / 255;
+			c[3] += f;
+		}
+		out[y * px + x] = (uint32_t)c[3] << 24 | (uint32_t)MIN(c[0], c[3]) << 16 | (uint32_t)MIN(c[1], c[3]) << 8 | (uint32_t)MIN(c[2], c[3]);
+	}
+	for (int y = 0; k >= 1 && y < px; y++) for (int x = 0; x < px; x++) {
 		double fx0 = (x - ox) * k, fy0 = (y - oy) * k;
 		int x0 = (int)floor(fx0 + 0.5), y0 = (int)floor(fy0 + 0.5);
 		int x1 = MAX(x0 + 1, (int)floor(fx0 + k + 0.5)), y1 = MAX(y0 + 1, (int)floor(fy0 + k + 0.5));

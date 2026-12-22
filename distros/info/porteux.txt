@@ -1,0 +1,7 @@
+[porteux]
+nombre=PorteuX
+madre=slackware
+salida=~2022
+estado=activa
+gestor=módulos xzm
+descripcion=Sigue la idea de Porteus con Slackware actual: pequeña, portátil y modular.

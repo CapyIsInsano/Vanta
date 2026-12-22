@@ -1,0 +1,7 @@
+[flatcar]
+nombre=Flatcar
+madre=coreos-cl
+salida=2018
+estado=activa
+gestor=imágenes
+descripcion=Continuación de CoreOS Container Linux, hoy de Microsoft y la CNCF.

@@ -1,0 +1,7 @@
+[nutyx]
+nombre=NuTyX
+madre=lfs
+salida=2007
+estado=activa
+gestor=cards
+descripcion=Francesa, nacida de LFS y BLFS, con su propio gestor, cards.

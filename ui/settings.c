@@ -1711,8 +1711,8 @@ page_credits(Ui *ui)
 		"stb_image de Sean Barrett  ·  imágenes (dominio público)",
 		"NanoSVG de Mikko Mononen  ·  iconos SVG (zlib)",
 		"Nerd Fonts y Font Logos  ·  iconos y logos de distros",
-		"Papirus (GPL-3.0), Simple Icons (CC0), Dashboard Icons, Quickemu Icons  ·  más logos de distros",
-		"Linux Distribution Timeline de Fabio Loli y más  ·  árbol de distros",
+		"Papirus, Numix y Kora (GPL-3.0), Simple Icons (CC0), fastfetch (MIT) y más  ·  logos de distros",
+		"Linux Distribution Timeline y Distroware de Fabio Loli  ·  datos de las distros",
 		"Open-Meteo.com  ·  datos del clima (CC BY 4.0)",
 		"swaybg, wlr-randr, wl-clipboard, wtype",
 	};

@@ -1,0 +1,8 @@
+[rhel]
+nombre=Red Hat Enterprise
+madre=redhat
+salida=2002
+estado=activa
+gestor=dnf
+glifo=f316
+descripcion=El Linux de empresas más usado, con diez años de soporte.

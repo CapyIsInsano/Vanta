@@ -1,0 +1,7 @@
+[edubuntu]
+nombre=Edubuntu
+madre=ubuntu
+salida=2005
+estado=activa
+gestor=apt, snap
+descripcion=Ubuntu para escuelas. Se detuvo en 2014 y volvió como sabor oficial en 2023.

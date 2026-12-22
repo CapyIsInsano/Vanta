@@ -1,0 +1,8 @@
+[iglunix]
+nombre=Iglunix
+madre=linux
+salida=~2020
+estado=activa
+gestor=iglupkg
+utilidades=musl y LLVM, nada de GNU salvo make
+descripcion=Sin nada de GNU: LLVM, musl y utilidades de otros proyectos.

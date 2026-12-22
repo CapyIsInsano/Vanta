@@ -1,0 +1,8 @@
+[opensuse-leap]
+nombre=Leap
+madre=opensuse
+salida=2015
+estado=activa
+gestor=zypper
+glifo=f37e
+descripcion=openSUSE de versiones estables, hermana de la edición para empresas.

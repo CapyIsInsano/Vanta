@@ -1,0 +1,8 @@
+[caldera]
+nombre=Caldera OpenLinux
+madre=lst
+salida=1996
+estado=muerta
+fin=2002
+gestor=rpm
+descripcion=Linux comercial para empresas. Con el tiempo la compañía se volvió SCO, la de las demandas.

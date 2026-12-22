@@ -1,0 +1,8 @@
+[kali]
+nombre=Kali
+madre=debian
+salida=2013
+estado=activa
+gestor=apt
+glifo=f327
+descripcion=La distro de seguridad más conocida, con cientos de herramientas. Siguió a BackTrack.

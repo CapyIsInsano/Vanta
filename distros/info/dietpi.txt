@@ -1,0 +1,7 @@
+[dietpi]
+nombre=DietPi
+madre=debian
+salida=~2013
+estado=activa
+gestor=apt
+descripcion=Debian adelgazada para placas y servidores, con menús para instalar programas.

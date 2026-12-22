@@ -1,0 +1,7 @@
+[bottlerocket]
+nombre=Bottlerocket
+madre=gnu
+salida=~2020
+estado=activa
+gestor=imágenes
+descripcion=De Amazon, solo para correr contenedores. Sistema fijo y casi todo en Rust.

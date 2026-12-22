@@ -1,0 +1,8 @@
+[slackwarearm]
+nombre=Slackware ARM
+madre=slackware
+salida=2007
+estado=activa
+gestor=pkgtools, slackpkg
+glifo=f318
+descripcion=Slackware oficial para procesadores ARM, hoy en su versión AArch64.

@@ -1,0 +1,8 @@
+[rocky]
+nombre=Rocky Linux
+madre=rhel
+salida=2021
+estado=activa
+gestor=dnf
+glifo=f32b
+descripcion=De un fundador de CentOS, para seguir con la misma idea: RHEL gratis y comunitaria.

@@ -1,0 +1,8 @@
+[aerynos]
+nombre=AerynOS (Serpent OS)
+madre=gnu
+salida=~2021
+estado=activa
+gestor=moss
+alias=serpentos
+descripcion=Antes Serpent OS, de Ikey Doherty, el fundador de Solus. Actualiza todo o nada.

@@ -1,0 +1,8 @@
+[sls]
+nombre=SLS
+madre=gnu
+salida=1992
+estado=muerta
+fin=1994
+gestor=ninguno
+descripcion=Softlanding Linux System, una de las primeras distros completas, con X11 y red. Sus fallas empujaron a que nacieran Slackware y Debian.

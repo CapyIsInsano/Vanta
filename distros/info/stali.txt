@@ -1,0 +1,8 @@
+[stali]
+nombre=stali
+madre=linux
+salida=~2010
+estado=desconocido
+gestor=ninguno
+utilidades=musl y sbase, todo estático
+descripcion=De la gente de suckless: todo estático, sin gestor, se actualiza con git.

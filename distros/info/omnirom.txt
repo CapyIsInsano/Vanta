@@ -1,0 +1,7 @@
+[omnirom]
+nombre=OmniROM
+madre=android
+salida=2013
+estado=activa
+gestor=pm, tiendas de apps
+descripcion=Android alternativo hecho por gente que salió de CyanogenMod.

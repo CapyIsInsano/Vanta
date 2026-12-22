@@ -1,0 +1,8 @@
+[chimera]
+nombre=Chimera
+madre=linux
+salida=2021
+estado=activa
+gestor=apk
+utilidades=musl y utilidades de FreeBSD
+descripcion=Usa el kernel Linux con las utilidades de FreeBSD, musl, LLVM y dinit. Nada de GNU en la base.

@@ -1,0 +1,7 @@
+[geckolinux]
+nombre=GeckoLinux
+madre=opensuse
+salida=2016
+estado=pausada
+gestor=zypper
+descripcion=openSUSE con todo listo: códecs, fuentes y un disco vivo por escritorio.

@@ -1,0 +1,7 @@
+[openmandriva]
+nombre=OpenMandriva
+madre=mandrake
+salida=2013
+estado=activa
+gestor=dnf
+descripcion=Continuación comunitaria de Mandriva. Compila casi todo con Clang.

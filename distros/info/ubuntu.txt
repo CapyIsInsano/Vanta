@@ -1,0 +1,8 @@
+[ubuntu]
+nombre=Ubuntu
+madre=debian
+salida=2004
+estado=activa
+gestor=apt, snap
+glifo=f31b
+descripcion=Hecha por Canonical para que Linux fuera fácil. Versión nueva cada seis meses y una LTS cada dos años.

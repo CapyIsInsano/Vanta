@@ -1,0 +1,8 @@
+[adelie]
+nombre=Adélie
+madre=gnu
+salida=2015
+estado=activa
+gestor=apk
+utilidades=musl con utilidades de GNU
+descripcion=Usa musl, pero con utilidades de GNU. Corre también en PowerPC y en equipos viejos.

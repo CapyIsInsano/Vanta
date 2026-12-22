@@ -1,0 +1,8 @@
+[archarm]
+nombre=Arch Linux ARM
+madre=arch
+salida=2009
+estado=activa
+gestor=pacman
+glifo=f303
+descripcion=Arch para procesadores ARM.

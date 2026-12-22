@@ -1,0 +1,8 @@
+[lst]
+nombre=LST
+madre=gnu
+salida=1993
+estado=muerta
+fin=1997
+gestor=ninguno
+descripcion=Alemana. La compró Caldera, que hizo con ella OpenLinux.

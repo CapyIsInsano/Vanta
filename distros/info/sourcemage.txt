@@ -1,0 +1,8 @@
+[sourcemage]
+nombre=Source Mage
+madre=sorcerer
+salida=2002
+estado=activa
+gestor=sorcery
+alias=smgl
+descripcion=Sigue la magia de Sorcerer: lanzas hechizos para compilar programas.

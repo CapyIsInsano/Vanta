@@ -1,0 +1,8 @@
+[crunchbang]
+nombre=CrunchBang
+madre=debian
+salida=2008
+estado=muerta
+fin=2015
+gestor=apt
+descripcion=Debian con Openbox, oscura y minimalista. Dejó una comunidad que la continuó.

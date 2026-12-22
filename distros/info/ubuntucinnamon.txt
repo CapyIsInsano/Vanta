@@ -1,0 +1,8 @@
+[ubuntucinnamon]
+nombre=Ubuntu Cinnamon
+madre=ubuntu
+salida=2019
+estado=activa
+gestor=apt, snap
+glifo=f35f
+descripcion=Ubuntu con Cinnamon, el escritorio de Mint. Es sabor oficial desde 2023.

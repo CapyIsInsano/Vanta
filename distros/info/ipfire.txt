@@ -1,0 +1,7 @@
+[ipfire]
+nombre=IPFire
+madre=ipcop
+salida=2005
+estado=activa
+gestor=pakfire
+descripcion=Cortafuegos alemán con extras, salido de IPCop y luego rehecho desde cero.

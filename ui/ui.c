@@ -255,6 +255,32 @@ ui_clip(Ui *ui, Rect *r)
 	}
 }
 
+/* the same drawing calls, on an image of any size instead of the window */
+bool
+ui_draw_to(Ui *ui, pixman_image_t *img, UiFrameFn draw, void *data)
+{
+	struct UiPriv *p = ui->priv;
+	Ui was = *ui;
+	uint32_t *px = p->data;
+	Rect clip = p->clip;
+	bool has = p->has_clip;
+	int w = pixman_image_get_width(img);
+	if (pixman_image_get_stride(img) != w * 4) return false;
+	ui->img = img;
+	ui->w = w;
+	ui->h = pixman_image_get_height(img);
+	ui->mx = ui->my = -1;
+	ui->clicked = ui->rclicked = ui->pressed = ui->mdown = false;
+	p->data = pixman_image_get_data(img);
+	p->has_clip = false;
+	draw(ui, data);
+	*ui = was;
+	p->data = px;
+	p->clip = clip;
+	p->has_clip = has;
+	return true;
+}
+
 static uint32_t
 utf8_next(const char **s)
 {
@@ -1193,7 +1219,7 @@ static void on_let_go(int sig) { (void)sig; let_go = 1; }
 static void
 take_keys(void)
 {
-	static const char *const names[] = { "vanta-settings", "vanta-modules", "vanta-clipboard", "vanta-calc" };
+	static const char *const names[] = { "vanta-settings", "vanta-modules", "vanta-clipboard", "vanta-calc", "vanta-distros" };
 	for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
 		int pid = instance(names[i]);
 		if (pid > 0) kill(pid, SIGURG);

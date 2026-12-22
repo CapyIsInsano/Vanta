@@ -1,0 +1,8 @@
+[conectiva]
+nombre=Conectiva
+madre=redhat
+salida=1997
+estado=muerta
+fin=2005
+gestor=apt-rpm
+descripcion=Brasileña, la primera grande de Latinoamérica. Llevó apt a los paquetes RPM. Se unió con Mandrake.

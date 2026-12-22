@@ -1,0 +1,9 @@
+[archlabs]
+nombre=ArchLabs
+madre=arch
+salida=2017
+estado=muerta
+fin=2023
+gestor=pacman
+glifo=f31e
+descripcion=Australiana, con Openbox. También heredó el estilo de CrunchBang.

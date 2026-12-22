@@ -1,0 +1,7 @@
+[exherbo]
+nombre=Exherbo
+madre=gnu
+salida=2008
+estado=activa
+gestor=cave
+descripcion=Todo se compila, sin ayudarte de más: está hecha para quienes la desarrollan. Salió de gente de Gentoo.

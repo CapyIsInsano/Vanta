@@ -1,0 +1,7 @@
+[partedmagic]
+nombre=Parted Magic
+madre=slackware
+salida=2007
+estado=activa
+gestor=ninguno
+descripcion=Disco de rescate comercial para particionar, clonar, recuperar datos y borrar discos.

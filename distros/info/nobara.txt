@@ -1,0 +1,8 @@
+[nobara]
+nombre=Nobara
+madre=fedora
+salida=2022
+estado=activa
+gestor=dnf, flatpak
+glifo=f380
+descripcion=Fedora para jugar y transmitir, de GloriousEggroll, el autor de Proton-GE.

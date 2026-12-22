@@ -1,0 +1,8 @@
+[mythbuntu]
+nombre=Mythbuntu
+madre=ubuntu
+salida=2007
+estado=muerta
+fin=2016
+gestor=apt
+descripcion=Ubuntu para armar un grabador de tele con MythTV.

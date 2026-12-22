@@ -1,0 +1,7 @@
+[linuxlite]
+nombre=Linux Lite
+madre=ubuntu
+salida=2012
+estado=activa
+gestor=apt
+descripcion=Neozelandesa, sencilla y con Xfce, para quien llega de Windows.

@@ -1,0 +1,7 @@
+[nitrux]
+nombre=Nitrux
+madre=debian
+salida=~2017
+estado=activa
+gestor=AppImage, nx-overlayroot
+descripcion=Mexicana, de sistema fijo y con aspecto propio. No usa systemd.

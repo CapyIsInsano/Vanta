@@ -1,0 +1,8 @@
+[oasis]
+nombre=oasis
+madre=linux
+salida=2017
+estado=activa
+gestor=git
+utilidades=musl y sbase, todo estático
+descripcion=Estática, pequeña y muy bien hecha, del autor de cproc.

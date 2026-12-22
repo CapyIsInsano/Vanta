@@ -1,0 +1,8 @@
+[biglinux]
+nombre=BigLinux
+madre=manjaro
+salida=2021
+estado=activa
+gestor=pamac, pacman
+glifo=f347
+descripcion=Brasileña, con Plasma. Pasó por Kurumin y Ubuntu antes de llegar a Manjaro.

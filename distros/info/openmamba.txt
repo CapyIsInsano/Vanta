@@ -1,0 +1,7 @@
+[openmamba]
+nombre=openmamba
+madre=gnu
+salida=2007
+estado=desconocido
+gestor=dnf
+descripcion=Italiana, armada desde cero, para escritorio y equipos ARM.

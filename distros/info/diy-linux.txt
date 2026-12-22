@@ -1,0 +1,7 @@
+[diy-linux]
+nombre=DIY Linux
+madre=lfs
+salida=~2004
+estado=muerta
+gestor=a mano
+descripcion=Guía parecida a LFS, centrada en construir bien la base de compilación.

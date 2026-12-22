@@ -1,0 +1,7 @@
+[ol]
+nombre=Oracle Linux
+madre=rhel
+salida=2006
+estado=activa
+gestor=dnf
+descripcion=RHEL recompilada por Oracle, con su kernel propio opcional.

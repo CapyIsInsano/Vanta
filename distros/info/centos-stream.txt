@@ -1,0 +1,7 @@
+[centos-stream]
+nombre=CentOS Stream
+madre=centos
+salida=2019
+estado=activa
+gestor=dnf
+descripcion=Lo que va a ser el próximo RHEL menor, a la vista de todos.

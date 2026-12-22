@@ -1,0 +1,7 @@
+[smoothwall]
+nombre=SmoothWall
+madre=gnu
+salida=2000
+estado=desconocido
+gestor=ninguno
+descripcion=Inglesa: convierte una PC vieja en cortafuegos con panel web.

@@ -1,0 +1,8 @@
+[debian]
+nombre=Debian
+madre=gnu
+salida=1993-08
+estado=activa
+gestor=apt
+glifo=f306
+descripcion=Comunitaria, estable y con decenas de miles de paquetes. Es la base de más distros que ninguna otra.

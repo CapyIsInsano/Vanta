@@ -1,0 +1,8 @@
+[endeavouros]
+nombre=EndeavourOS
+madre=arch
+salida=2019
+estado=activa
+gestor=pacman
+glifo=f322
+descripcion=Casi Arch pura con instalador gráfico y una comunidad muy amable. Siguió a Antergos.

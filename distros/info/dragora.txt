@@ -1,0 +1,7 @@
+[dragora]
+nombre=Dragora
+madre=gnu
+salida=2009
+estado=pausada
+gestor=qi
+descripcion=Argentina y del todo libre, armada desde cero, con runit y musl.

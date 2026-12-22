@@ -1,0 +1,8 @@
+[vector]
+nombre=VectorLinux
+madre=slackware
+salida=2000
+estado=muerta
+fin=2019
+gestor=slapt-get
+descripcion=Slackware ligera y más fácil de instalar, pensada para equipos modestos.

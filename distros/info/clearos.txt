@@ -1,0 +1,8 @@
+[clearos]
+nombre=ClearOS
+madre=redhat
+salida=2000
+estado=muerta
+fin=~2021
+gestor=yum
+descripcion=Antes ClarkConnect: servidor y puerta de red con panel web, para negocios pequeños.

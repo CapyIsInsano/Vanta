@@ -1,0 +1,8 @@
+[hyperbola]
+nombre=Hyperbola
+madre=arch
+salida=2017
+estado=activa
+gestor=pacman
+glifo=f33a
+descripcion=Brasileña, libre y estable, con LTS y sin systemd. Planea pasarse a un kernel de BSD.

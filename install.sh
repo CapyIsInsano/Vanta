@@ -56,7 +56,8 @@ done
 
 $SUDO install -D -m 0644 "$REPO_DIR/share/emoji.txt" "$PREFIX/share/vanta/emoji.txt"
 $SUDO install -D -m 0644 -t "$PREFIX/share/vanta" "$REPO_DIR/CHANGELOG.md"
-$SUDO install -D -m 0644 -t "$PREFIX/share/vanta/distros" "$REPO_DIR"/share/distros/*.png
+# hasta la 0.8.1 los logos iban sueltos aquí; ahora los instala ui/Makefile en distros/logos
+$SUDO rm -f "$PREFIX"/share/vanta/distros/*.png
 
 # entradas del lanzador (solo se ven en dwl: OnlyShowIn=dwl)
 APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
@@ -98,7 +99,7 @@ if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 	rm -rf "$tmp"
 fi
 
-# logos de distros tuyos para el mapa: ID.svg o ID.png
+# distros tuyas para el mapa: ID.txt con sus datos, ID.svg o ID.png con su logo
 mkdir -p "$CONF_DIR/distros"
 
 # foto de perfil: ~/.config/vanta/face/ (si ya tenías ~/.face, se copia ahí)

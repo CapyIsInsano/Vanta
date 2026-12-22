@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Mapa de distros
+Comment=Buscador, estadísticas y fichas de más de 360 distros de Linux
+Icon=applications-science
+Exec=vanta-distros
+OnlyShowIn=dwl;
+Categories=Utility;Education;
+Keywords=linux;distribuciones;timeline;arbol;

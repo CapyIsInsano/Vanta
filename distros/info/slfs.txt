@@ -1,0 +1,7 @@
+[slfs]
+nombre=SLFS (Supplemental)
+madre=blfs
+salida=~2024
+estado=activa
+gestor=a mano
+descripcion=Libro con lo que no cabe en BLFS, como otros escritorios y programas.

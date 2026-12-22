@@ -1,0 +1,9 @@
+[tinfoilhat]
+nombre=Tinfoil Hat
+madre=linux
+salida=2002
+estado=muerta
+fin=2003
+gestor=ninguno
+utilidades=BusyBox, en un disquete
+descripcion=Para paranoicos: cabía en un disquete, cifraba con GPG y podía mostrar el texto parpadeando en los LED del teclado.

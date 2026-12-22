@@ -1,0 +1,7 @@
+[glf-os]
+nombre=GLF OS
+madre=nixos
+salida=~2024
+estado=activa
+gestor=nix, flatpak
+descripcion=Francesa: NixOS para jugar, de la comunidad Gaming Linux FR.

@@ -1,0 +1,9 @@
+[elfs]
+nombre=Embedded LFS
+madre=clfs
+salida=~2012
+estado=muerta
+fin=2017
+gestor=a mano
+utilidades=musl y BusyBox
+descripcion=La parte de CLFS para equipos embebidos, con musl y BusyBox.

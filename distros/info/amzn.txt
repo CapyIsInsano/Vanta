@@ -1,0 +1,7 @@
+[amzn]
+nombre=Amazon Linux
+madre=fedora
+salida=~2010
+estado=activa
+gestor=dnf
+descripcion=La que Amazon hace para sus servidores en la nube.

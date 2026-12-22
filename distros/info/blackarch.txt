@@ -1,0 +1,7 @@
+[blackarch]
+nombre=BlackArch
+madre=arch
+salida=2012
+estado=activa
+gestor=pacman
+descripcion=Arch para seguridad, con más de 2800 herramientas.

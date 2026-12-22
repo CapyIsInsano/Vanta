@@ -1,0 +1,8 @@
+[nixos]
+nombre=NixOS
+madre=gnu
+salida=2004
+estado=activa
+gestor=nix
+glifo=f313
+descripcion=Todo el sistema se describe en un archivo: lo cambias, lo aplicas y siempre puedes regresar.

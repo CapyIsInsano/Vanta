@@ -1,0 +1,8 @@
+[yggdrasil]
+nombre=Yggdrasil
+madre=gnu
+salida=1992
+estado=muerta
+fin=1995
+gestor=ninguno
+descripcion=De las primeras en CD y con arranque directo del disco. Se anunciaba como Linux "plug and play".

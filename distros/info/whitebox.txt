@@ -1,0 +1,8 @@
+[whitebox]
+nombre=White Box
+madre=rhel
+salida=2003
+estado=muerta
+fin=2009
+gestor=yum, up2date
+descripcion=De las primeras copias libres de RHEL, hecha en una biblioteca de Luisiana.

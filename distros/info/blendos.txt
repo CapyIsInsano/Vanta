@@ -1,0 +1,7 @@
+[blendos]
+nombre=blendOS
+madre=arch
+salida=~2023
+estado=activa
+gestor=pacman, contenedores
+descripcion=India: sistema fijo que mezcla programas de varias distros en contenedores.

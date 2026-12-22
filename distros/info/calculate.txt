@@ -1,0 +1,7 @@
+[calculate]
+nombre=Calculate
+madre=gentoo
+salida=2007
+estado=activa
+gestor=portage
+descripcion=Rusa: Gentoo ya compilada, para el escritorio y para empresas.

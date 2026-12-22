@@ -1,0 +1,7 @@
+[aryalinux]
+nombre=AryaLinux
+madre=lfs
+salida=2015
+estado=desconocido
+gestor=alps
+descripcion=India: LFS y BLFS ya armadas, con escritorio y gestor propio.

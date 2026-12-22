@@ -1,0 +1,7 @@
+[springdale]
+nombre=Springdale (PUIAS)
+madre=rhel
+salida=2003
+estado=desconocido
+gestor=yum, dnf
+descripcion=Antes PUIAS: RHEL recompilada por Princeton y el Instituto de Estudios Avanzados.

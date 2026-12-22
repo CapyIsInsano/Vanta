@@ -1,0 +1,7 @@
+[lfs]
+nombre=Linux From Scratch
+madre=gnu
+salida=1999
+estado=activa
+gestor=a mano
+descripcion=No es para instalarse: es un libro que te lleva a compilar tu propio Linux desde cero.

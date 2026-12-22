@@ -1,0 +1,7 @@
+[minios]
+nombre=MiniOS
+madre=debian
+salida=~2021
+estado=activa
+gestor=apt, módulos
+descripcion=Portátil y modular al estilo de Slax, con Xfce y sobre Debian.

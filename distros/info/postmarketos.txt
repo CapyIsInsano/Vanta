@@ -1,0 +1,8 @@
+[postmarketos]
+nombre=postmarketOS
+madre=alpine
+salida=2017
+estado=activa
+gestor=apk
+glifo=f374
+descripcion=Alpine para teléfonos, para que duren diez años en vez de dos.

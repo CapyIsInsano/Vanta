@@ -1,0 +1,8 @@
+[vine]
+nombre=Vine
+madre=redhat
+salida=1999
+estado=muerta
+fin=~2021
+gestor=apt-rpm
+descripcion=Japonesa y clásica, famosa por su buen manejo del idioma.

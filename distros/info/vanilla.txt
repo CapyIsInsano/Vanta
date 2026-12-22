@@ -1,0 +1,8 @@
+[vanilla]
+nombre=Vanilla OS
+madre=debian
+salida=2022
+estado=activa
+gestor=apx, flatpak
+glifo=f366
+descripcion=Sistema fijo con dos copias que se turnan. Los programas de cualquier distro van en contenedores.

@@ -9,8 +9,8 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview
-all: $(BINS)
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros
+all: $(BINS) distros.txt
 
 xdg-shell-protocol.h:
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
@@ -38,10 +38,18 @@ vanta-wall: wall.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-settings: settings.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o sysmenu.o sysinfo.o image.o ui.o $(PROTO_O)
+vanta-popup: popup.o sysmenu.o distromap.o png.o sysinfo.o image.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 popup.o: popup.c ui.h sysmenu.h
-sysmenu.o: sysmenu.c sysmenu.h sysinfo.h distros.h image.h ui.h
+sysmenu.o: sysmenu.c sysmenu.h distromap.h sysinfo.h ui.h
+vanta-distros: distros.o distromap.o png.o sysinfo.o image.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+distros.o: distros.c distromap.h sysinfo.h ui.h
+distromap.o: distromap.c distromap.h image.h png.h sysinfo.h ui.h
+png.o: png.c png.h
+# las fichas de distros/info, juntas: así se abre un archivo y no cientos
+distros.txt: $(wildcard ../distros/info/*.txt)
+	cat ../distros/info/*.txt > $@
 sysinfo.o: sysinfo.c sysinfo.h ui.h gpu_ids.h
 vanta-osd: osd.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -76,8 +84,10 @@ calc.o: calc.c calc.h
 
 install: all
 	install -D -m0755 -t $(DESTDIR)$(PREFIX)/bin $(BINS)
+	install -D -m0644 distros.txt $(DESTDIR)$(PREFIX)/share/vanta/distros/info.txt
+	install -D -m0644 -t $(DESTDIR)$(PREFIX)/share/vanta/distros/logos ../distros/logos/*.png
 
 clean:
-	rm -f $(BINS) *.o *-protocol.[ch]
+	rm -f $(BINS) distros.txt *.o *-protocol.[ch]
 
 .PHONY: all install clean

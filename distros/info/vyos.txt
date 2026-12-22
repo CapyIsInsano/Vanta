@@ -1,0 +1,7 @@
+[vyos]
+nombre=VyOS
+madre=vyatta
+salida=2013
+estado=activa
+gestor=imágenes
+descripcion=La comunidad siguió a Vyatta: router y cortafuegos que se configura como los de marca.

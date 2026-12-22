@@ -1,0 +1,7 @@
+[mabox]
+nombre=Mabox
+madre=manjaro
+salida=~2014
+estado=activa
+gestor=pamac, pacman
+descripcion=Manjaro con Openbox, ligera y con mucho menú.

@@ -1,0 +1,8 @@
+[uhu]
+nombre=UHU-Linux
+madre=gnu
+salida=2003
+estado=muerta
+fin=2017
+gestor=apt
+descripcion=Húngara, hecha para tener un escritorio completo en su idioma.

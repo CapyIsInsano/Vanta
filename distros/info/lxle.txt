@@ -1,0 +1,9 @@
+[lxle]
+nombre=LXLE
+madre=lubuntu
+salida=2013
+estado=muerta
+fin=2023
+gestor=apt
+glifo=f33e
+descripcion=Lubuntu LTS arreglada para revivir equipos viejos, con muchos fondos y programas.

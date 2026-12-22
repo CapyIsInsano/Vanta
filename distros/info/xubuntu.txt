@@ -1,0 +1,8 @@
+[xubuntu]
+nombre=Xubuntu
+madre=ubuntu
+salida=2006
+estado=activa
+gestor=apt, snap
+glifo=f368
+descripcion=Ubuntu con Xfce: ligera y clásica.

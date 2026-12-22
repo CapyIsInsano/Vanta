@@ -1,0 +1,7 @@
+[zenwalk]
+nombre=Zenwalk
+madre=slackware
+salida=2004
+estado=activa
+gestor=netpkg
+descripcion=Antes Minislack. Una aplicación por tarea, ligera y con Xfce.

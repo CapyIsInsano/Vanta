@@ -1,0 +1,8 @@
+[galliumos]
+nombre=GalliumOS
+madre=xubuntu
+salida=2015
+estado=muerta
+fin=~2022
+gestor=apt
+descripcion=Hecha para Chromebooks, con controladores y ajustes para su hardware.

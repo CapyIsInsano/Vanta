@@ -1,0 +1,9 @@
+[openwrt]
+nombre=OpenWrt
+madre=linux
+salida=2004
+estado=activa
+gestor=apk, opkg
+utilidades=musl y BusyBox
+glifo=f382
+descripcion=Para routers: les cambias el sistema de fábrica por uno completo y con paquetes.

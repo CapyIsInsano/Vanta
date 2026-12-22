@@ -1,0 +1,7 @@
+[massos]
+nombre=MassOS
+madre=gnu
+salida=~2021
+estado=activa
+gestor=ninguno, flatpak
+descripcion=Inglesa, armada desde cero al estilo LFS, con Xfce y sin gestor tradicional.

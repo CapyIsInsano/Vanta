@@ -1,0 +1,8 @@
+[cyanogenmod]
+nombre=CyanogenMod
+madre=android
+salida=2009
+estado=muerta
+fin=2016
+gestor=pm, tiendas de apps
+descripcion=El Android alternativo más popular. Cuando la empresa cerró, siguió como LineageOS.

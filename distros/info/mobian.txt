@@ -1,0 +1,7 @@
+[mobian]
+nombre=Mobian
+madre=debian
+salida=~2020
+estado=activa
+gestor=apt
+descripcion=Debian para teléfonos como el PinePhone y el Librem 5.

@@ -1,0 +1,7 @@
+[iodeos]
+nombre=iodéOS
+madre=lineage
+salida=~2020
+estado=activa
+gestor=F-Droid, Aurora
+descripcion=Francesa: LineageOS sin Google y con bloqueo de rastreadores.

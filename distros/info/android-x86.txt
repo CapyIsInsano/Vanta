@@ -1,0 +1,7 @@
+[android-x86]
+nombre=Android-x86
+madre=android
+salida=2009
+estado=pausada
+gestor=pm, tiendas de apps
+descripcion=Android para PC. La última versión es de 2022.

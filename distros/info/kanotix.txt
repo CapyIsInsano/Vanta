@@ -1,0 +1,7 @@
+[kanotix]
+nombre=Kanotix
+madre=knoppix
+salida=2003
+estado=desconocido
+gestor=apt
+descripcion=Alemana, basada en Debian y pensada para instalarse, con kernel nuevo y buena detección de hardware.

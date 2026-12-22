@@ -1,0 +1,7 @@
+[blfs]
+nombre=BLFS (Beyond)
+madre=lfs
+salida=~2001
+estado=activa
+gestor=a mano
+descripcion=El libro que sigue a LFS: escritorio, red, programas y todo lo demás.

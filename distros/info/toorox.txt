@@ -1,0 +1,8 @@
+[toorox]
+nombre=Toorox
+madre=gentoo
+salida=2007
+estado=muerta
+fin=2016
+gestor=portage
+descripcion=Alemana: disco vivo de Gentoo con KDE o GNOME.

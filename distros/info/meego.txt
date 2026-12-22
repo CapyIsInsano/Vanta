@@ -1,0 +1,8 @@
+[meego]
+nombre=MeeGo
+madre=moblin2
+salida=2010
+estado=muerta
+fin=2011
+gestor=zypper
+descripcion=De Intel y Nokia, para teléfonos y netbooks. El Nokia N9 llevaba una variante.

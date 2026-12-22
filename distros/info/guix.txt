@@ -1,0 +1,8 @@
+[guix]
+nombre=Guix System
+madre=gnu
+salida=2012
+estado=activa
+gestor=guix
+glifo=f325
+descripcion=Del proyecto GNU y del todo libre. Se inspiró en Nix, pero es independiente y se configura en Scheme.

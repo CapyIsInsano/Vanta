@@ -1,0 +1,8 @@
+[opensuse-kalpa]
+nombre=Kalpa
+madre=opensuse-microos
+salida=~2023
+estado=activa
+gestor=flatpak, transactional-update
+alias=kalpa
+descripcion=Como Aeon, pero con KDE Plasma.

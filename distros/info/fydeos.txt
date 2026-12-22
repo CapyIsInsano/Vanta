@@ -1,0 +1,7 @@
+[fydeos]
+nombre=FydeOS
+madre=chromeos
+salida=~2018
+estado=activa
+gestor=imágenes
+descripcion=China: ChromiumOS para PC y tabletas, con apps de Android y sin cuenta de Google.

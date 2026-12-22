@@ -1,0 +1,7 @@
+[frugalware]
+nombre=Frugalware
+madre=slackware
+salida=2004
+estado=pausada
+gestor=pacman-g2
+descripcion=Mezcla la sencillez de Slackware con un gestor derivado de pacman. Hecha en Hungría.

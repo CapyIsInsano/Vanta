@@ -1,0 +1,8 @@
+[yoper]
+nombre=Yoper
+madre=gnu
+salida=2003
+estado=muerta
+fin=2011
+gestor=smart
+descripcion=Neozelandesa: "Your Operating System", optimizada para la rapidez.

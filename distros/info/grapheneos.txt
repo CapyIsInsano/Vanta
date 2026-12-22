@@ -1,0 +1,7 @@
+[grapheneos]
+nombre=GrapheneOS
+madre=android
+salida=2019
+estado=activa
+gestor=App Store propia
+descripcion=Android muy seguro, para los Pixel de Google.

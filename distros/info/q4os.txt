@@ -1,0 +1,7 @@
+[q4os]
+nombre=Q4OS
+madre=debian
+salida=2014
+estado=activa
+gestor=apt
+descripcion=Rápida y conservadora, con Trinity (la continuación de KDE 3) o Plasma.

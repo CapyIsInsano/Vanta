@@ -1,0 +1,7 @@
+[emmabuntus]
+nombre=Emmabuntüs
+madre=debian
+salida=~2011
+estado=activa
+gestor=apt, flatpak
+descripcion=Francesa, para alargar la vida de equipos donados a asociaciones como Emaús.

@@ -1,0 +1,7 @@
+[gnu]
+nombre=GNU/Linux
+madre=linux
+salida=1992
+estado=activa
+utilidades=kernel Linux con las utilidades de GNU
+descripcion=El kernel Linux con las utilidades del proyecto GNU: coreutils, bash, gcc y casi siempre glibc. De aquí sale la mayoría de las distros.

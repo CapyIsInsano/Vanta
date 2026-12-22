@@ -1,0 +1,9 @@
+[lrp]
+nombre=Linux Router Project
+madre=linux
+salida=1997
+estado=muerta
+fin=2002
+gestor=lrpkg
+utilidades=BusyBox, en un disquete
+descripcion=Un router completo en un disquete. Demostró que Linux cabía en cualquier lado.

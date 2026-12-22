@@ -1,0 +1,7 @@
+[elive]
+nombre=Elive
+madre=debian
+salida=2005
+estado=activa
+gestor=apt
+descripcion=Belga, con el escritorio Enlightenment. Se ve muy bien en equipos muy viejos.

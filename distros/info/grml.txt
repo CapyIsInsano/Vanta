@@ -1,0 +1,7 @@
+[grml]
+nombre=Grml
+madre=debian
+salida=2004
+estado=activa
+gestor=apt
+descripcion=Disco vivo para administradores: rescate, texto y zsh, sin adornos.

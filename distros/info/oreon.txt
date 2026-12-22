@@ -1,0 +1,7 @@
+[oreon]
+nombre=Oreon
+madre=almalinux
+salida=~2024
+estado=desconocido
+gestor=dnf, flatpak
+descripcion=AlmaLinux arreglada para el escritorio.

@@ -1,0 +1,7 @@
+[anduinos]
+nombre=AnduinOS
+madre=ubuntu
+salida=2024
+estado=activa
+gestor=apt, flatpak
+descripcion=Ubuntu con GNOME arreglado para que se sienta como Windows 11.

@@ -1,0 +1,7 @@
+[eurolinux]
+nombre=EuroLinux
+madre=rhel
+salida=2015
+estado=activa
+gestor=dnf
+descripcion=Polaca, compatible con RHEL y con soporte para empresas.

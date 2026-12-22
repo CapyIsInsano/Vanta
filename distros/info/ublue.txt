@@ -1,0 +1,7 @@
+[ublue]
+nombre=Universal Blue
+madre=silverblue
+salida=~2021
+estado=activa
+gestor=rpm-ostree, flatpak
+descripcion=Imágenes de Fedora Atomic hechas como contenedores, con controladores y códecs ya puestos.

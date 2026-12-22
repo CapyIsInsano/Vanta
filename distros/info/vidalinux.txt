@@ -1,0 +1,8 @@
+[vidalinux]
+nombre=VidaLinux
+madre=gentoo
+salida=2004
+estado=muerta
+fin=2013
+gestor=portage
+descripcion=Puertorriqueña: Gentoo con instalador gráfico y paquetes ya compilados.

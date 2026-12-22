@@ -1,0 +1,7 @@
+[kaos]
+nombre=KaOS
+madre=gnu
+salida=2014
+estado=activa
+gestor=pacman
+descripcion=Independiente y pequeña: un solo escritorio de Qt, hecho con cuidado.

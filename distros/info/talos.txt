@@ -1,0 +1,8 @@
+[talos]
+nombre=Talos
+madre=linux
+salida=~2018
+estado=activa
+gestor=imágenes, API
+utilidades=musl, sin shell ni utilidades
+descripcion=Solo para Kubernetes: sin terminal ni SSH, todo se maneja por una API.

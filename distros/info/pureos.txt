@@ -1,0 +1,7 @@
+[pureos]
+nombre=PureOS
+madre=debian
+salida=2016
+estado=activa
+gestor=apt
+descripcion=De Purism para sus Librem. Solo software libre, avalada por la FSF.

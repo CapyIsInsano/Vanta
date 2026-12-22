@@ -1,0 +1,7 @@
+[lakka]
+nombre=Lakka
+madre=libreelec
+salida=2016
+estado=activa
+gestor=RetroArch
+descripcion=Consola retro: arranca directo en RetroArch.

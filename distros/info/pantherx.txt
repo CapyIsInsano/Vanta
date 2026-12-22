@@ -1,0 +1,7 @@
+[pantherx]
+nombre=PantherX
+madre=guix
+salida=~2020
+estado=desconocido
+gestor=guix
+descripcion=Guix lista para el escritorio, con LXQt.

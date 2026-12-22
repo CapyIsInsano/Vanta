@@ -1,0 +1,7 @@
+[pentoo]
+nombre=Pentoo
+madre=gentoo
+salida=2005
+estado=activa
+gestor=portage
+descripcion=Gentoo para pruebas de seguridad, en disco vivo o encima de tu Gentoo.

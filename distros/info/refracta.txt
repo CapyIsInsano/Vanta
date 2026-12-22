@@ -1,0 +1,7 @@
+[refracta]
+nombre=Refracta
+madre=devuan
+salida=2015
+estado=activa
+gestor=apt
+descripcion=Devuan con Xfce y herramientas para hacer un disco vivo de tu propio sistema.

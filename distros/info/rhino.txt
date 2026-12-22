@@ -1,0 +1,7 @@
+[rhino]
+nombre=Rhino Linux
+madre=ubuntu
+salida=2023
+estado=activa
+gestor=rhino-pkg, pacstall
+descripcion=Ubuntu de publicación continua, con su propio Unicorn Desktop.

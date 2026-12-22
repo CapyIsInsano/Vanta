@@ -1,0 +1,7 @@
+[yunohost]
+nombre=YunoHost
+madre=debian
+salida=2012
+estado=activa
+gestor=apt
+descripcion=Para tener tu propio servidor en casa: instala apps con unos clics.

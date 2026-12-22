@@ -1,0 +1,8 @@
+[pop]
+nombre=Pop!_OS
+madre=ubuntu
+salida=2017
+estado=activa
+gestor=apt, flatpak
+glifo=f32a
+descripcion=De System76, que vende equipos con Linux. Usa COSMIC, su propio escritorio escrito en Rust.

@@ -1,0 +1,7 @@
+[nst]
+nombre=NST
+madre=fedora
+salida=2003
+estado=activa
+gestor=dnf
+descripcion=Disco vivo para analizar redes, con cientos de herramientas y panel web.

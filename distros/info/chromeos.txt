@@ -1,0 +1,9 @@
+[chromeos]
+nombre=ChromeOS
+madre=gentoo
+salida=2009
+estado=activa
+gestor=imágenes
+alias=chromiumos
+glifo=f268
+descripcion=De Google, para los Chromebooks. Por dentro se arma con Portage.

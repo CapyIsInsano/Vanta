@@ -1,0 +1,7 @@
+[nethsecurity]
+nombre=NethSecurity
+madre=openwrt
+salida=~2024
+estado=activa
+gestor=opkg
+descripcion=Cortafuegos italiano para empresas, sobre OpenWrt.

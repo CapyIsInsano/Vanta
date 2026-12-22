@@ -1,0 +1,8 @@
+[glaucus]
+nombre=glaucus
+madre=linux
+salida=~2020
+estado=activa
+gestor=radula
+utilidades=musl y toybox
+descripcion=Mínima, con musl y toybox, hecha para ser simple y rápida.

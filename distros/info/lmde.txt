@@ -1,0 +1,8 @@
+[lmde]
+nombre=LMDE
+madre=debian
+salida=2010
+estado=activa
+gestor=apt, flatpak
+glifo=f30f
+descripcion=Linux Mint directo sobre Debian, por si algún día faltara Ubuntu.

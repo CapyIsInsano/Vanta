@@ -1,0 +1,7 @@
+[bedrock]
+nombre=Bedrock Linux
+madre=gnu
+salida=2012
+estado=activa
+gestor=pmm
+descripcion=No reemplaza a tu distro: le junta partes de otras para usarlas al mismo tiempo.

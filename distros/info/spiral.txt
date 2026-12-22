@@ -1,0 +1,7 @@
+[spiral]
+nombre=SpiralLinux
+madre=debian
+salida=~2022
+estado=pausada
+gestor=apt
+descripcion=Debian lista para usarse, con Btrfs y copias automáticas. Del autor de GeckoLinux.

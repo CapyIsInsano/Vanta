@@ -1,0 +1,8 @@
+[sorcerer]
+nombre=Sorcerer
+madre=gnu
+salida=2001
+estado=muerta
+fin=~2004
+gestor=sorcery
+descripcion=Compilaba todo con "hechizos". De ella salieron Lunar y Source Mage.

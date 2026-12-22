@@ -1,0 +1,8 @@
+[libranet]
+nombre=Libranet
+madre=debian
+salida=1999
+estado=muerta
+fin=2005
+gestor=apt
+descripcion=Debian comercial canadiense, famosa por su panel de administración.

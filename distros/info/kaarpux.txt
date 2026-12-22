@@ -1,0 +1,7 @@
+[kaarpux]
+nombre=KaarPux
+madre=lfs
+salida=2012
+estado=desconocido
+gestor=scripts propios
+descripcion=Danesa: se compila sola desde el código con sus propias recetas.

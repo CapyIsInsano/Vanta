@@ -1,0 +1,8 @@
+[steamos]
+nombre=SteamOS 3
+madre=arch
+salida=2022
+estado=activa
+gestor=flatpak, pacman
+glifo=f1b6
+descripcion=La de la Steam Deck, de Valve. Sistema fijo con modo consola y escritorio KDE.

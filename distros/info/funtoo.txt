@@ -1,0 +1,7 @@
+[funtoo]
+nombre=Funtoo
+madre=gentoo
+salida=2008
+estado=pausada
+gestor=portage
+descripcion=Del fundador de Gentoo. La comunidad se disolvió en 2025 y Robbins anunció que la rehace desde cero.

@@ -1,0 +1,7 @@
+[ximper]
+nombre=Ximper
+madre=altlinux
+salida=~2023
+estado=desconocido
+gestor=apt-rpm
+descripcion=Rusa, con GNOME y Hyprland, sobre los repositorios de ALT.

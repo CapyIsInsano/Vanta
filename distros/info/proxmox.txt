@@ -1,0 +1,8 @@
+[proxmox]
+nombre=Proxmox VE
+madre=debian
+salida=2008
+estado=activa
+gestor=apt
+alias=pve
+descripcion=Servidor para máquinas virtuales y contenedores con panel web. Muy usado en casa y en empresas.

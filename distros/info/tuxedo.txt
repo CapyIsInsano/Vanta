@@ -1,0 +1,7 @@
+[tuxedo]
+nombre=TUXEDO OS
+madre=ubuntu
+salida=2022
+estado=activa
+gestor=apt, flatpak
+descripcion=De la alemana TUXEDO Computers para sus equipos, con Plasma y sin snaps.

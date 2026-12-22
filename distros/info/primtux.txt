@@ -1,0 +1,7 @@
+[primtux]
+nombre=PrimTux
+madre=debian
+salida=2016
+estado=activa
+gestor=apt
+descripcion=Hecha por maestros franceses para la primaria.

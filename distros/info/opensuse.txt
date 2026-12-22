@@ -1,0 +1,8 @@
+[opensuse]
+nombre=openSUSE
+madre=suse
+salida=2005
+estado=activa
+gestor=zypper
+glifo=f314
+descripcion=La comunitaria de SUSE. Hoy se divide en Leap, Tumbleweed y las de sistema fijo.

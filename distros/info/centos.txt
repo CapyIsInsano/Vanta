@@ -1,0 +1,9 @@
+[centos]
+nombre=CentOS
+madre=rhel
+salida=2003
+estado=muerta
+fin=2024
+gestor=yum, dnf
+glifo=f304
+descripcion=RHEL gratis, usada en millones de servidores. Red Hat la cambió por CentOS Stream.

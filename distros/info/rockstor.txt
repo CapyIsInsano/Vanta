@@ -1,0 +1,7 @@
+[rockstor]
+nombre=Rockstor
+madre=opensuse
+salida=2020
+estado=activa
+gestor=zypper
+descripcion=Servidor de archivos con Btrfs y panel web. Empezó sobre CentOS y se pasó a openSUSE.

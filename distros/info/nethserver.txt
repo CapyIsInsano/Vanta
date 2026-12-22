@@ -1,0 +1,7 @@
+[nethserver]
+nombre=NethServer
+madre=centos
+salida=2015
+estado=activa
+gestor=dnf, módulos
+descripcion=Italiana: servidor para negocios con panel web. La versión 8 trabaja con contenedores.

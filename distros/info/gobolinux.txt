@@ -1,0 +1,7 @@
+[gobolinux]
+nombre=GoboLinux
+madre=gnu
+salida=2003
+estado=activa
+gestor=compile
+descripcion=Brasileña y distinta: cada programa vive en su carpeta, en /Programs.

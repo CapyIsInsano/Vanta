@@ -1,0 +1,8 @@
+[cachyos]
+nombre=CachyOS
+madre=arch
+salida=2021
+estado=activa
+gestor=pacman
+glifo=f385
+descripcion=Arch compilada para procesadores nuevos, con kernel y planificador propios. Muy rápida.

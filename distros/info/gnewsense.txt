@@ -1,0 +1,8 @@
+[gnewsense]
+nombre=gNewSense
+madre=debian
+salida=2006
+estado=muerta
+fin=2016
+gestor=apt
+descripcion=Totalmente libre y avalada por la FSF. Empezó sobre Ubuntu y luego pasó a Debian.

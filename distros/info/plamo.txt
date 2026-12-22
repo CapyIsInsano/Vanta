@@ -1,0 +1,7 @@
+[plamo]
+nombre=Plamo
+madre=slackware
+salida=2002
+estado=desconocido
+gestor=pkgtools
+descripcion=Slackware hecha en Japón, con buen soporte del japonés desde el principio.
