@@ -7,7 +7,8 @@
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
 STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_WARN=f2a65a BAR_ACCENT=d9303a
-BAT_LOW=15 BAT_CRITICAL=5
+BAT_LOW=15 BAT_CRITICAL=5 BAR_POSITION= BAR_BOTTOM=0
+MODULE_CLOCK=1 MODULE_CALENDAR=1 MODULE_BATTERY=1 MODULE_NETWORK=1 MODULE_VOLUME=1 MODULE_BLUETOOTH=1 MODULE_TIMER=1
 [ -r "$CONF" ] && . "$CONF"
 case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 
@@ -48,7 +49,8 @@ case $ID in
 	aosc) dicon='' ;; solus) dicon='' ;;
 	*) dicon='' ;;
 esac
-DISTRO="$dicon  $NAME"
+NL='
+'
 
 battery() {
 	BAT=
@@ -63,9 +65,9 @@ battery() {
 		else i=''; fi
 		case $st in
 			Charging) i='󰂄' ;;
-			Discharging) [ "$cap" -lt 15 ] && { BAT="^fg($BAR_WARN)$i $cap%^fg($BAR_FG)"; return; } ;;
+			Discharging) [ "$cap" -lt 15 ] && { BAT="^fg($BAR_WARN)$i$GAP$cap%^fg($BAR_FG)"; return; } ;;
 		esac
-		BAT="$i $cap%"
+		BAT="$i$GAP$cap%"
 		return
 	done
 }
@@ -95,7 +97,7 @@ network() {
 				ssid_tick=$(( 30 / STATUS_INTERVAL ))
 			fi
 			ssid_tick=$(( ssid_tick - 1 ))
-			[ -n "$SSID" ] && NET="$NET $SSID"
+			[ -n "$SSID" ] && [ -z "$side" ] && NET="$NET $SSID"
 		fi
 		return
 	  done; } 2>/dev/null < /proc/net/wireless
@@ -106,7 +108,7 @@ network() {
 
 bluetooth() {
 	BT=
-	[ "$BAR_BLUETOOTH" = 0 ] && return
+	[ "$BAR_BLUETOOTH" = 0 ] || [ "$MODULE_BLUETOOTH" = 0 ] && return
 	[ -d /sys/class/bluetooth/hci0 ] || return
 	for r in /sys/class/rfkill/rfkill*; do
 		[ -r "$r/type" ] || continue
@@ -120,13 +122,40 @@ bluetooth() {
 	done
 }
 
+# temporizador en marcha (vanta-timer): lo que falta
+timer() {
+	TIMER=
+	[ "$MODULE_TIMER" = 0 ] && return
+	{ read -r mode at _ < "$RUN/vanta-timer"; } 2>/dev/null || return
+	case $at in ''|*[!0-9]*) return ;; esac
+	i='󰔛'
+	case $mode in
+		run) left=$(( at - now )) ;;
+		pause) left=$at i='󰏤' ;;
+		*) return ;;
+	esac
+	[ "$left" -gt 0 ] || return
+	if [ "$left" -ge 60 ]; then TIMER="$i$GAP$(( (left + 59) / 60 ))m"; else TIMER="$i$GAP${left}s"; fi
+}
+
 last_s= last_c= n=0 bat_warned=
 while :; do
-	dt=$(date "+$CLOCK_FMT|$DATE_FMT")
+	# barra vertical (izquierda o derecha): cada cosa en su línea
+	side= GAP=' ' SP='   '
+	case $BAR_POSITION in left|right) side=1 GAP=$NL SP=$NL ;; esac
+	if [ -n "$side" ]; then dt=$(date "+%s|$CLOCK_FMT|%a$NL%d")
+	else dt=$(date "+%s|$CLOCK_FMT|$DATE_FMT"); fi
+	now=${dt%%|*} dt=${dt#*|}
 	clock=${dt%%|*} day=${dt#*|}
-	battery; volume; network; bluetooth
+	if [ -n "$side" ]; then	# 14:28 -> 14 / 28
+		t=$clock clock=
+		while :; do
+			case $t in *[:\ ]*) clock=$clock${t%%[: ]*}$NL t=${t#*[: ]} ;; *) clock=$clock$t; break ;; esac
+		done
+	fi
+	battery; volume; network; bluetooth; timer
 	# aviso de batería baja: una vez por nivel en cada descarga
-	if [ -n "$BAT" ] && [ "${BAT_LOW:-0}" -gt 0 ] && [ "${st:-}" = Discharging ]; then
+	if [ -n "$BAT" ] && [ "$MODULE_BATTERY" != 0 ] && [ "${BAT_LOW:-0}" -gt 0 ] && [ "${st:-}" = Discharging ]; then
 		if [ "$cap" -le "$BAT_CRITICAL" ] && [ "$bat_warned" != crit ]; then
 			vanta-notify -u critical "Batería crítica: $cap%" "Conecta el cargador ya o guarda tu trabajo."
 			bat_warned=crit
@@ -145,11 +174,16 @@ while :; do
 			last_st=${st:-} ;;
 	esac
 	SEP="^fg($BAR_DIM)│^fg($BAR_FG)"
+	[ -n "$side" ] && SEP='─'
 
-	case $BAR_CENTER in
-		clock)  c=$clock; right=$day ;;
-		distro) c=$DISTRO; right="$day  $clock" ;;
-		*)      c=' '; right="$day  $clock" ;;
+	# un módulo apagado (Vanta Modules) no deja nada en la barra
+	center=$BAR_CENTER
+	[ "$MODULE_CLOCK" = 0 ] && { clock=; [ "$center" = clock ] && center=distro; }
+	[ "$MODULE_CALENDAR" = 0 ] && day=
+	case $center in
+		clock)  c=$clock clock= ;;
+		distro) if [ -n "$side" ]; then c=$dicon; else c="$dicon  $NAME"; fi ;;
+		*)      c=' ' ;;
 	esac
 
 	P=vanta-popup
@@ -158,21 +192,28 @@ while :; do
 		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"
 		elif [ "$HIST" -nt "$HIST.seen" ]; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver
 		else b='󰂚'; fi
-		s="^lm($P notif)$b^lm()   "
+		s="^lm($P notif)$b^lm()$SP"
 	fi
-	[ -n "$BAT" ] && s="$s^lm($P battery)$BAT^lm()   "
-	s="$s^lm($P volume)^rm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^rm()^lm()   "
-	[ -n "$BT" ] && s="$s^lm($P bluetooth)$BT^lm()   "
-	s="$s^lm($P wifi)^rm(vanta-action wifi)$NET^rm()^lm()   $SEP   ^lm($P calendar)$day"
-	[ "$BAR_CENTER" = clock ] || s="$s  $clock"
-	s="$s^lm()   ^lm($P power)^lm()"
+	[ -n "$TIMER" ] && s="$s^lm(vanta-modules)^rm(vanta-timer toggle)$TIMER^rm()^lm()$SP"
+	[ -n "$BAT" ] && [ "$MODULE_BATTERY" != 0 ] && s="$s^lm($P battery)$BAT^lm()$SP"
+	[ "$MODULE_VOLUME" = 0 ] ||
+		s="$s^lm($P volume)^rm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^rm()^lm()$SP"
+	[ -n "$BT" ] && s="$s^lm($P bluetooth)$BT^lm()$SP"
+	[ "$MODULE_NETWORK" = 0 ] || s="$s^lm($P wifi)^rm(vanta-action wifi)$NET^rm()^lm()$SP"
+	s="$s$SEP$SP"
+	if [ -n "$day" ]; then
+		s="$s^lm($P calendar)$day"
+		[ -n "$clock" ] && { [ -n "$side" ] && s="$s$NL─$NL$clock" || s="$s  $clock"; }
+		s="$s^lm()$SP"
+	elif [ -n "$clock" ]; then s="$s$clock$SP"; fi
+	s="$s^lm($P power)^lm()"
 
 	# reenvía todo cada ~minuto por si dwlb se reinició
 	n=$(( n + 1 )); [ $(( n % (60 / STATUS_INTERVAL + 1) )) -eq 0 ] && last_s= last_c=
 	[ "$s" != "$last_s" ] && dwlb -status all "$s" && last_s=$s
 	# clic en la hora: calendario; en la distro: info del sistema. Clic derecho alterna.
-	cp=calendar; [ "$BAR_CENTER" = distro ] && cp=system
-	[ "$c" != "$last_c" ] && dwlb -center all "^lm(vanta-popup $cp)^rm(vanta-action center)$c^rm()^lm()" && last_c=$c
+	cp=calendar; [ "$center" = distro ] || [ "$MODULE_CALENDAR" = 0 ] && cp=system
+	[ "$c$cp" != "$last_c" ] && dwlb -center all "^lm(vanta-popup $cp)^rm(vanta-action center)$c^rm()^lm()" && last_c=$c$cp
 
 	sleep "$STATUS_INTERVAL" & sp=$!
 	wait "$sp"

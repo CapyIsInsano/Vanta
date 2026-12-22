@@ -11,7 +11,7 @@
 SHARE=${VANTA_SHARE:-/usr/local/share/vanta}
 
 case ${1:-apps} in
-	apps|calc|run)
+	apps|run)
 		exec vanta-menu "${1:-apps}" ;;
 	fz)
 		shift; exec vanta-menu dmenu "$@" ;;
@@ -21,6 +21,8 @@ case ${1:-apps} in
 		printf '%s' "$e" | wl-copy
 		command -v wtype >/dev/null && { sleep 0.15; wtype "$e"; } ;;
 	clip)
-		exec vanta-clip pick ;;
+		exec vanta-clipboard ;;
+	calc)
+		exec vanta-calc ;;
 	*) echo "uso: vanta-launcher [apps|emoji|clip|calc|run]" >&2; exit 1 ;;
 esac

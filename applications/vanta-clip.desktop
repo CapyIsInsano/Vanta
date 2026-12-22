@@ -3,6 +3,6 @@ Type=Application
 Name=Portapapeles
 Comment=Lo que copiaste antes
 Icon=edit-paste
-Exec=vanta-launcher clip
+Exec=vanta-clipboard
 OnlyShowIn=dwl;
 Categories=Utility;

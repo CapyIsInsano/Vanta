@@ -1,7 +1,7 @@
 /* Árbol de distros para el mapa de vanta-popup. Años y parentescos: Linux
  * Distribution Timeline (github.com/FabioLolix/LinuxTimeline); algunas de las más
  * nuevas no venían ahí y su año está puesto de memoria. Es una selección. Los logos son glifos de Font Logos
- * (vienen en Symbols Nerd Font): sin logo, sale una inicial.
+ * (vienen en Symbols Nerd Font) o siluetas de share/distros; sin logo, sale una inicial.
  * Cada madre va antes que sus hijas. id = ID de /etc/os-release. */
 typedef struct { const char *id, *name, *parent; short year; unsigned glyph; const char *alias; } Distro;
 static const Distro distros[] = {
@@ -92,7 +92,7 @@ static const Distro distros[] = {
 	{ "chromeos", "ChromeOS", "gentoo", 2009, 0xf268, "chromiumos" },
 	{ "flatcar", "Flatcar", "chromeos", 2018, 0, "" },
 	{ "arch", "Arch Linux", "", 2002, 0xf303, "" },
-	{ "archarm", "Arch Linux ARM", "arch", 2009, 0, "" },
+	{ "archarm", "Arch Linux ARM", "arch", 2009, 0xf303, "" },
 	{ "archbang", "ArchBang", "arch", 2010, 0, "" },
 	{ "parabola", "Parabola", "arch", 2010, 0xf340, "" },
 	{ "manjaro", "Manjaro", "arch", 2011, 0xf312, "" },

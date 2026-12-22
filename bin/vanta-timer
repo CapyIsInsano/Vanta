@@ -1,0 +1,77 @@
+#!/bin/sh
+# vanta-timer: temporizador (lo que falta se ve en la barra y en Vanta Modules).
+#   vanta-timer MINUTOS          empieza (25, 1.5…); también "vanta-timer 90s"
+#   vanta-timer toggle           pausa o sigue
+#   vanta-timer stop
+#   vanta-timer status           run|pause SEGUNDOS_QUE_FALTAN TOTAL; nada si no hay
+# Un solo archivo de estado y un sleep: mientras no suena no gasta nada.
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+F=$RUN/vanta-timer        # "run FIN TOTAL" (FIN en epoch) | "pause FALTAN TOTAL"
+PID=$RUN/vanta-timer.pid
+
+mode= at= total=
+[ -r "$F" ] && read -r mode at total < "$F"
+now=$(date +%s)
+
+unwatch() {
+	[ -r "$PID" ] || return 0
+	read -r p < "$PID"
+	# solo si de verdad es el nuestro: los pid se reciclan
+	case $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) in *vanta-timer*) kill "$p" 2>/dev/null ;; esac
+	rm -f "$PID"
+}
+run() { # SEGUNDOS TOTAL
+	unwatch
+	echo "run $(( now + $1 )) $2" > "$F"
+	setsid "$0" watch >/dev/null 2>&1 < /dev/null &
+	vanta-status -r
+}
+
+case ${1:-} in
+	watch)
+		echo $$ > "$PID"
+		while :; do
+			read -r mode at total < "$F" 2>/dev/null || exit 0
+			[ "$mode" = run ] || exit 0
+			left=$(( at - $(date +%s) ))
+			[ "$left" -le 0 ] && break
+			# de a 30 s como mucho: si suspendes el equipo, al volver no se pasa de largo
+			[ "$left" -gt 30 ] && left=30
+			sleep "$left"
+		done
+		rm -f "$F" "$PID"
+		m=$(( total / 60 )) s=$(( total % 60 )) t=
+		[ "$m" -gt 0 ] && t="$m min"
+		[ "$s" -gt 0 ] && t="$t${t:+ }$s s"
+		vanta-notify -u critical "Se acabó el tiempo" "Temporizador de $t"
+		for a in /usr/share/sounds/freedesktop/stereo/complete.oga /usr/share/sounds/freedesktop/stereo/bell.oga; do
+			[ -r "$a" ] && command -v pw-play >/dev/null 2>&1 && { pw-play "$a"; break; }
+		done
+		vanta-status -r ;;
+	toggle)
+		case $mode in
+			run)
+				left=$(( at - now ))
+				[ "$left" -gt 0 ] || exit 0
+				unwatch
+				echo "pause $left $total" > "$F"
+				vanta-status -r ;;
+			pause) run "$at" "$total" ;;
+		esac ;;
+	stop)
+		unwatch
+		rm -f "$F"
+		vanta-status -r ;;
+	status)
+		case $mode in
+			run) [ "$at" -gt "$now" ] && echo "run $(( at - now )) $total" ;;
+			pause) echo "pause $at $total" ;;
+		esac ;;
+	[0-9]*|.[0-9]*)
+		# minutos con decimales, o segundos con "s"
+		n=$(LC_ALL=C awk -v v="$1" 'BEGIN { m = v ~ /s$/ ? 1 : 60; sub(/s$/, "", v); if (v !~ /^[0-9]*\.?[0-9]*$/) exit; printf "%d", v * m }')
+		[ "${n:-0}" -ge 1 ] && [ "$n" -le 86400 ] || { echo "vanta-timer: de 1 segundo a 24 horas" >&2; exit 1; }
+		run "$n" "$n" ;;
+	*) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
+exit 0

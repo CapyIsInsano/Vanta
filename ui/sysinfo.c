@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -807,14 +808,18 @@ sys_sample(void)
 	}
 	if ((f = fopen(P("/proc/meminfo"), "r"))) {
 		char line[128];
-		long tot = 0, avail = 0;
+		long tot = 0, avail = 0, unused = 0, commit = 0;
 		while (fgets(line, sizeof line, f)) {
 			if (sscanf(line, "MemTotal: %ld", &tot) == 1) continue;
-			if (sscanf(line, "MemAvailable: %ld", &avail) == 1) break;
+			if (sscanf(line, "MemFree: %ld", &unused) == 1) continue;
+			if (sscanf(line, "MemAvailable: %ld", &avail) == 1) continue;
+			if (sscanf(line, "Committed_AS: %ld", &commit) == 1) break;
 		}
 		fclose(f);
 		sys.mem_total = tot / 1024;
 		sys.mem_used = (tot - avail) / 1024;
+		sys.mem_cache = MAX(0, avail - unused) / 1024;	/* se libera sola si hace falta */
+		sys.mem_commit = commit / 1024;			/* prometida a los programas, la usen o no */
 	}
 	struct statvfs vf;
 	if (!statvfs("/", &vf)) {

@@ -1,7 +1,7 @@
 /* vanta-popup: small menus that open right under a bar icon.
  *   vanta-popup wifi|volume|battery|calendar|power|bluetooth|notif
- * dwlb exports VANTA_X/VANTA_Y/VANTA_OUTPUT/VANTA_BOTTOM for the click, so the
- * popup lands under the icon on the right monitor. A click outside or Esc
+ * dwlb exports VANTA_X (along the bar), VANTA_Y (away from it) and VANTA_OUTPUT for
+ * the click, so the popup lands next to the icon on the right monitor. A click outside or Esc
  * closes it; the same icon toggles it. Data is read once when it opens. */
 #include <ctype.h>
 #include <dirent.h>
@@ -921,8 +921,8 @@ main(int argc, char **argv)
 	const char *ex = getenv("VANTA_X");
 	UiAnchor at = {
 		.x = ex ? atoi(ex) : -1,
-		.y = getenv("VANTA_Y") ? atoi(getenv("VANTA_Y")) : 48,
-		.bottom = getenv("VANTA_BOTTOM") && !strcmp(getenv("VANTA_BOTTOM"), "1"),
+		.y = getenv("VANTA_Y") ? atoi(getenv("VANTA_Y")) : ui_bar_space() + 4,
+		.edge = ui_bar_edge(),
 		.margin = getenv("VANTA_MARGIN") ? atoi(getenv("VANTA_MARGIN")) : 10,
 		.output = getenv("VANTA_OUTPUT"),
 		.close_outside = true,

@@ -11,7 +11,7 @@
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 CONF=$CONF_DIR/vanta.conf
 BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff
-BAR_WARN=f2a65a BAR_LINE= BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_BOTTOM=0
+BAR_WARN=f2a65a BAR_LINE= BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_POSITION= BAR_BOTTOM=0
 [ -r "$CONF" ] && . "$CONF"
 
 # nombre  fondo(+alfa)  texto  tenue  acento  texto-sobre-acento  aviso  [líneas]
@@ -50,9 +50,14 @@ rgb() { printf '%s' "$1" | cut -c1-6; }
 mako_conf() {
 	bg=$(hex "$BAR_BG") || bg=0d0a0be6
 	[ ${#bg} -eq 6 ] && bg=${bg}f0
-	top=$(( ${BAR_MARGIN_TOP:-8} + 44 ))
-	anchor=top-right
-	[ "$BAR_BOTTOM" = 1 ] && anchor=bottom-right
+	# en la esquina de arriba a la derecha (o donde esté la barra), sin taparla
+	edge=$(( ${BAR_MARGIN_TOP:-8} + 44 )) top=2 right=2 bottom=2 anchor=top-right
+	case ${BAR_POSITION:-$([ "$BAR_BOTTOM" = 1 ] && echo bottom)} in
+		bottom) bottom=$edge anchor=bottom-right ;;
+		right) right=$(( edge + 4 )) ;;
+		left) ;;
+		*) top=$edge ;;
+	esac
 	mkdir -p "$CONF_DIR"
 	cat > "$CONF_DIR/mako.conf" <<EOF
 # generado por vanta-theme: los cambios se pierden al cambiar de tema
@@ -65,7 +70,7 @@ border-size=2
 border-radius=12
 padding=12,14
 margin=8
-outer-margin=$top,2,$top,0
+outer-margin=$top,$right,$bottom,0
 width=360
 height=160
 anchor=$anchor

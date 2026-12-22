@@ -1,7 +1,9 @@
 /* vanta-ui: see ui.h */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -79,6 +81,26 @@ struct UiPriv {
 	Buffer catch_buf;
 	int catch_w, catch_h;
 	struct wl_surface *ptr_surf;
+
+	/* popup hanging from the bar */
+	UiAnchor at;
+	bool anchored;
+
+	/* movable windows. The keyboard goes to an invisible surface that only exists
+	 * while the pointer is over the window: dwl gives the keyboard to an overlay for
+	 * as long as it asks for it, and then you could not type anywhere else. */
+	bool movable, placed, dragging;
+	struct wl_output *out;
+	struct wl_surface *key_surf;
+	struct zwlr_layer_surface_v1 *key_lsurf;
+	struct wl_buffer *key_buf;
+	struct wl_callback *move_cb;
+	int wx, wy;		/* where we want it */
+	int cx, cy;		/* sent */
+	int sx, sy;		/* where the compositor has it: pointer coordinates are relative to this */
+	int gx, gy;		/* point of the window that was grabbed */
+	int s0x, s0y;		/* where the window was when grabbed */
+	int moves;		/* moves done in this drag; -1 = it hit an edge */
 
 	/* desktop widgets (UiAnchor.desktop) */
 	bool desktop;
@@ -362,6 +384,27 @@ ui_text_in(Ui *ui, struct fcft_font *f, Rect r, const char *s, uint32_t rgba, in
 }
 
 void
+ui_blocks(Ui *ui, Rect r, const BlockSeg *seg, int nseg)
+{
+	const Theme *t = &ui->th;
+	int n = r.w / 9, from = 0;
+	float y0 = r.y, y1 = r.y + r.h;
+	for (int s = 0; s <= nseg; s++) {
+		int to = s == nseg ? n : (MAX(0, MIN(seg[s].pct, 100)) * n + 50) / 100;
+		/* something is something: at least one block */
+		if (s < nseg && to <= from && seg[s].pct > (s ? seg[s - 1].pct : 0)) to = from + 1;
+		to = MIN(to, n);
+		for (int i = from; i < to; i++) {
+			float a = r.x + i * 9;
+			uint32_t c = s == nseg ? ui_alpha(t->accent, 0x22) : seg[s].color ? seg[s].color
+				   : ui_mix(ui_mix(t->bg, t->accent, 0.55), t->accent, (double)i / n * 1.6);
+			ui_poly(ui, (float[]){ a + 3, y0, a + 8.5f, y0, a + 5.5f, y1, a, y1 }, 4, c);
+		}
+		from = MAX(from, to);
+	}
+}
+
+void
 ui_image(Ui *ui, pixman_image_t *src, Rect r)
 {
 	if (!src)
@@ -377,6 +420,39 @@ ui_image(Ui *ui, pixman_image_t *src, Rect r)
 	pixman_image_composite32(PIXMAN_OP_OVER, src, NULL, ui->img, 0, 0, 0, 0, r.x, r.y, r.w, r.h);
 	if (sw != r.w || sh != r.h)
 		pixman_image_set_transform(src, NULL);
+}
+
+/* lo que instala Vanta: va junto a sus programas (bin/../share/vanta) */
+const char *
+ui_share(char *out, size_t n, const char *name)
+{
+	const char *e = getenv("VANTA_SHARE");
+	char exe[512];
+	ssize_t l = e && *e ? -1 : readlink("/proc/self/exe", exe, sizeof exe - 1);
+	char *s = NULL;
+	if (l > 0) {
+		exe[l] = 0;
+		if ((s = strrchr(exe, '/'))) { *s = 0; if ((s = strrchr(exe, '/'))) *s = 0; }
+	}
+	if (s) snprintf(out, n, "%s/share/vanta/%s", exe, name);
+	else snprintf(out, n, "%s/%s", e && *e ? e : "/usr/local/share/vanta", name);
+	return out;
+}
+
+void
+ui_mask(Ui *ui, pixman_image_t *m, Rect r, uint32_t rgba)
+{
+	if (!m || r.w <= 0 || r.h <= 0) return;
+	pixman_transform_t t;
+	pixman_transform_init_scale(&t, pixman_double_to_fixed((double)pixman_image_get_width(m) / r.w),
+				    pixman_double_to_fixed((double)pixman_image_get_height(m) / r.h));
+	pixman_image_set_transform(m, &t);
+	pixman_image_set_filter(m, PIXMAN_FILTER_BILINEAR, NULL, 0);
+	pixman_color_t c = pcolor(rgba);
+	pixman_image_t *fill = pixman_image_create_solid_fill(&c);
+	pixman_image_composite32(PIXMAN_OP_OVER, fill, m, ui->img, 0, 0, 0, 0, r.x, r.y, r.w, r.h);
+	pixman_image_unref(fill);
+	pixman_image_set_transform(m, NULL);
 }
 
 /* ------------------------------------------------------------------ */
@@ -537,6 +613,113 @@ ui_swatch(Ui *ui, Rect r, uint32_t rgba, bool selected)
 /* ------------------------------------------------------------------ */
 /* helpers                                                             */
 
+uint32_t ui_alpha(uint32_t c, int a) { return (c & ~0xffu) | (uint32_t)a; }
+
+uint32_t
+ui_mix(uint32_t a, uint32_t b, double t)
+{
+	uint32_t o = 0xff;
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	for (int sh = 8; sh < 32; sh += 8)
+		o |= (uint32_t)(((a >> sh) & 0xff) * (1 - t) + ((b >> sh) & 0xff) * t + 0.5) << sh;
+	return o;
+}
+
+void
+ui_shq(char *out, size_t cap, const char *in)
+{
+	size_t o = 0;
+	out[o++] = '\'';
+	for (; *in && o + 6 < cap; in++) {
+		if (*in == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
+		else out[o++] = *in;
+	}
+	out[o++] = '\'';
+	out[o] = 0;
+}
+
+/* first line of a small file; false = not there */
+static bool
+read_word(const char *dir, const char *name, const char *file, char *out, size_t cap)
+{
+	char p[600];
+	snprintf(p, sizeof p, "%s/%s/%s", dir, name, file);
+	*out = 0;
+	FILE *f = fopen(p, "r");
+	if (!f) return false;
+	bool ok = fgets(out, (int)cap, f) != NULL;
+	fclose(f);
+	out[strcspn(out, "\n")] = 0;
+	return ok;
+}
+
+void
+ui_battery(Battery *b)
+{
+	const char *root = getenv("VANTA_SYSROOT");	/* tests */
+	char dir[300], v[64];
+	snprintf(dir, sizeof dir, "%s/sys/class/power_supply", root ? root : "");
+	*b = (Battery){ .minutes = -1 };
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	double now = 0, full = 0, rate = 0, pct = 0;
+	int n = 0;
+	bool discharging = false, all_full = true, gauges = true;
+	while (d && (e = readdir(d))) {
+		if (e->d_name[0] == '.') continue;
+		read_word(dir, e->d_name, "type", v, sizeof v);
+		if (strcmp(v, "Battery")) {
+			if (*v && read_word(dir, e->d_name, "online", v, sizeof v) && atoi(v) > 0) b->plugged = true;
+			continue;
+		}
+		/* the mouse and the headphones also say "Battery" */
+		if (read_word(dir, e->d_name, "scope", v, sizeof v) && !strcmp(v, "Device")) continue;
+		if (!read_word(dir, e->d_name, "capacity", v, sizeof v)) continue;
+		n++;
+		pct += atoi(v);
+		read_word(dir, e->d_name, "status", v, sizeof v);
+		if (!strcmp(v, "Charging")) b->charging = true;
+		if (!strcmp(v, "Discharging")) discharging = true;
+		if (strcmp(v, "Full")) all_full = false;
+		/* µWh and µW, or µAh and µA */
+		double one[3] = { 0 };
+		static const char *k[2][3] = { { "energy_now", "energy_full", "power_now" }, { "charge_now", "charge_full", "current_now" } };
+		for (int t = 0; t < 2 && !one[1]; t++)
+			for (int i = 0; i < 3; i++) one[i] = read_word(dir, e->d_name, k[t][i], v, sizeof v) ? fabs(atof(v)) : 0;
+		if (one[1] <= 0) gauges = false;
+		now += one[0]; full += one[1]; rate += one[2];
+	}
+	if (d) closedir(d);
+	if (!n) { b->plugged = true; return; }
+	b->present = true;
+	b->full = all_full;
+	b->charging = b->charging && !discharging;
+	if (!discharging) b->plugged = true;
+	b->pct = (int)(n > 1 && gauges ? now * 100 / full + 0.5 : pct / n + 0.5);
+	b->pct = MAX(0, MIN(100, b->pct));
+	if (gauges && rate > 0 && (b->charging || discharging)) {
+		double h = (b->charging ? full - now : now) / rate;
+		if (h > 0 && h < 48) b->minutes = (long)(h * 60);
+	}
+}
+
+int
+ui_bar_edge(void)
+{
+	const char *p = conf_get("BAR_POSITION", "");
+	if (!strcmp(p, "bottom")) return UI_BOTTOM;
+	if (!strcmp(p, "left")) return UI_LEFT;
+	if (!strcmp(p, "right")) return UI_RIGHT;
+	return !*p && conf_get_int("BAR_BOTTOM", 0) == 1 ? UI_BOTTOM : UI_TOP;
+}
+
+int
+ui_bar_space(void)
+{
+	int e = ui_bar_edge();
+	return conf_get_int("BAR_MARGIN_TOP", 8) + (e == UI_LEFT || e == UI_RIGHT ? 40 : 36);
+}
+
 uint32_t
 ui_hex(const char *s, uint32_t def)
 {
@@ -598,6 +781,9 @@ ui_spawn(const char *cmd)
 	if (pid < 0) return -1;
 	if (pid == 0) {
 		if (fork() == 0) {
+			sigset_t none;
+			sigemptyset(&none);
+			sigprocmask(SIG_SETMASK, &none, NULL);
 			setsid();
 			execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
 			_exit(127);
@@ -622,7 +808,7 @@ ui_run_cmd(const char *cmd, char *out, size_t cap)
 /* config                                                              */
 
 typedef struct { char key[48]; char val[256]; } ConfEntry;
-static ConfEntry conf[128];
+static ConfEntry conf[256];
 static int nconf;
 static char confpath[512];
 
@@ -651,7 +837,11 @@ parse_line(const char *l, char *key, size_t kcap, char *val, size_t vcap)
 	size_t v = 0;
 	if (*l == '\'' || *l == '"') {
 		char q = *l++;
-		while (*l && *l != q && v + 1 < vcap) val[v++] = *l++;
+		while (*l && v + 1 < vcap) {
+			if (q == '\'' && !strncmp(l, "'\\''", 4)) { val[v++] = '\''; l += 4; continue; }	/* it'\''s */
+			if (*l == q) break;
+			val[v++] = *l++;
+		}
 		if (*l == q) l++;
 	} else {
 		while (*l && *l != ' ' && *l != '\t' && *l != '#' && *l != '\n' && v + 1 < vcap) val[v++] = *l++;
@@ -715,9 +905,11 @@ conf_set(const char *key, const char *val)
 		quoted[o] = 0;
 	}
 
-	char tmp[600];
-	snprintf(tmp, sizeof tmp, "%s.tmp", conf_path());
-	FILE *in = fopen(conf_path(), "r");
+	/* if it is a symlink (dotfiles), write to the real file and keep the link */
+	char real[PATH_MAX], tmp[PATH_MAX + 8];
+	if (!realpath(conf_path(), real)) snprintf(real, sizeof real, "%s", conf_path());
+	snprintf(tmp, sizeof tmp, "%s.tmp", real);
+	FILE *in = fopen(real, "r");
 	FILE *out = fopen(tmp, "w");
 	if (!out) {
 		/* config dir missing: create it */
@@ -729,8 +921,9 @@ conf_set(const char *key, const char *val)
 		if (!out) { if (in) fclose(in); return; }
 	}
 	bool done = false;
-	char line[512];
-	while (in && fgets(line, sizeof line, in)) {
+	char *line = NULL;
+	size_t cap = 0;
+	while (in && getline(&line, &cap, in) >= 0) {
 		char k[48], v[256];
 		const char *rest = parse_line(line, k, sizeof k, v, sizeof v);
 		if (rest && !strcmp(k, key)) {
@@ -752,9 +945,10 @@ conf_set(const char *key, const char *val)
 	}
 	if (!done)
 		fprintf(out, "%s=%s\n", key, quoted);
+	free(line);
 	if (in) fclose(in);
-	fclose(out);
-	rename(tmp, conf_path());
+	bool ok = !ferror(out);
+	if (fclose(out) || !ok || rename(tmp, real)) unlink(tmp);	/* disk full: keep the old one */
 	conf_load();
 }
 
@@ -925,6 +1119,190 @@ static const struct wl_keyboard_listener kb_listener = {
 	.key = kb_key, .modifiers = kb_mods, .repeat_info = kb_repeat,
 };
 
+/* ---- movable windows ---- */
+
+static void
+key_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, uint32_t w, uint32_t h)
+{
+	(void)w; (void)h;
+	struct UiPriv *p = ((Ui *)data)->priv;
+	zwlr_layer_surface_v1_ack_configure(s, serial);
+	if (!p->key_buf) {
+		int fd = memfd_create("vanta-keys", MFD_CLOEXEC);
+		if (fd < 0 || ftruncate(fd, 4) < 0) { if (fd >= 0) close(fd); return; }
+		struct wl_shm_pool *pool = wl_shm_create_pool(p->shm, fd, 4);
+		p->key_buf = wl_shm_pool_create_buffer(pool, 0, 1, 1, 4, WL_SHM_FORMAT_ARGB8888);
+		wl_shm_pool_destroy(pool);
+		close(fd);
+	}
+	wl_surface_attach(p->key_surf, p->key_buf, 0, 0);
+	wl_surface_commit(p->key_surf);
+}
+
+static void
+keys_off(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	if (!p->key_surf) return;
+	zwlr_layer_surface_v1_destroy(p->key_lsurf);
+	wl_surface_destroy(p->key_surf);
+	p->key_surf = NULL;
+	p->key_lsurf = NULL;
+}
+
+static void key_closed(void *data, struct zwlr_layer_surface_v1 *s) { (void)s; keys_off(data); }
+static const struct zwlr_layer_surface_v1_listener key_listener = { .configure = key_configure, .closed = key_closed };
+
+static void
+pid_path(char *out, size_t cap, const char *name)
+{
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	snprintf(out, cap, "%s/%s.pid", rt && *rt ? rt : "/tmp", name);
+}
+
+/* pid of another running copy of that program, 0 = none */
+static int
+instance(const char *name)
+{
+	char path[512], comm[64] = "", procp[64];
+	int pid = 0;
+	pid_path(path, sizeof path, name);
+	FILE *f = fopen(path, "r");
+	if (!f) return 0;
+	bool ok = fscanf(f, "%d", &pid) == 1 && pid > 0 && pid != getpid();
+	fclose(f);
+	if (!ok) return 0;
+	snprintf(procp, sizeof procp, "/proc/%d/comm", pid);
+	if ((f = fopen(procp, "r"))) {
+		if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0;
+		fclose(f);
+	}
+	/* a dead process nobody collected keeps its name, but not its cmdline */
+	snprintf(procp, sizeof procp, "/proc/%d/cmdline", pid);
+	ok = (f = fopen(procp, "r")) && fgetc(f) != EOF;
+	if (f) fclose(f);
+	return ok && !strncmp(comm, name, 15) ? pid : 0;
+}
+
+/* dwl gives the keyboard to the oldest window that wants it, so whoever arrives
+ * asks the movable ones to let go. They take it back when the pointer moves
+ * over them. SIGURG because by default it does nothing. */
+static volatile sig_atomic_t let_go;
+static void on_let_go(int sig) { (void)sig; let_go = 1; }
+
+static void
+take_keys(void)
+{
+	static const char *const names[] = { "vanta-settings", "vanta-modules", "vanta-clipboard", "vanta-calc" };
+	for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+		int pid = instance(names[i]);
+		if (pid > 0) kill(pid, SIGURG);
+	}
+}
+
+static void
+keys_on(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	if (p->key_surf) return;
+	take_keys();
+	p->key_surf = wl_compositor_create_surface(p->comp);
+	struct wl_region *none = wl_compositor_create_region(p->comp);
+	wl_surface_set_input_region(p->key_surf, none);
+	wl_region_destroy(none);
+	p->key_lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->key_surf, p->out,
+							     ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "vanta-keys");
+	zwlr_layer_surface_v1_add_listener(p->key_lsurf, &key_listener, ui);
+	zwlr_layer_surface_v1_set_size(p->key_lsurf, 1, 1);
+	zwlr_layer_surface_v1_set_exclusive_zone(p->key_lsurf, -1);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(p->key_lsurf, 1);
+	wl_surface_commit(p->key_surf);
+}
+
+static void move_commit(Ui *ui);
+
+static void
+move_done(void *data, struct wl_callback *cb, uint32_t t)
+{
+	(void)t;
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	wl_callback_destroy(cb);
+	p->move_cb = NULL;
+	if (p->moves >= 0) p->moves++;
+	p->sx = p->cx;
+	p->sy = p->cy;
+	if (p->wx != p->cx || p->wy != p->cy) move_commit(ui);
+}
+static const struct wl_callback_listener move_listener = { .done = move_done };
+
+static void
+move_commit(Ui *ui)
+{
+	struct UiPriv *p = ui->priv;
+	if (p->move_cb) return;		/* one at a time: we must know which position the pointer refers to */
+	p->cx = p->wx;
+	p->cy = p->wy;
+	zwlr_layer_surface_v1_set_anchor(p->lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+	zwlr_layer_surface_v1_set_margin(p->lsurf, p->cy, 0, 0, p->cx);
+	wl_surface_commit(p->surf);
+	p->move_cb = wl_display_sync(p->dpy);
+	wl_callback_add_listener(p->move_cb, &move_listener, ui);
+}
+
+/* size of the output the window is on; false = the compositor does not say */
+static bool
+out_size(Ui *ui, int *w, int *h)
+{
+	struct UiPriv *p = ui->priv;
+	for (int i = 0; i < p->nouts; i++)
+		if (p->cur_output == p->outs[i].name && p->outs[i].r.w > 0) {
+			*w = p->outs[i].r.w;
+			*h = p->outs[i].r.h;
+			return true;
+		}
+	return false;
+}
+
+/* The window moves under the pointer, so what do local coordinates refer to? dwl
+ * counts from where the window is now; sway, from where it was when the button went
+ * down. The first drag tells: in dwl the pointer stays near the grabbed point, in
+ * sway it gets as far from it as the window has moved. */
+static void
+move_to(Ui *ui, int mx, int my)
+{
+	struct UiPriv *p = ui->priv;
+	static enum { UNKNOWN, NOW, GRAB } from;
+	int W, H, dx = p->sx - p->s0x, dy = p->sy - p->s0y, lx = mx - p->gx, ly = my - p->gy;
+	if (!out_size(ui, &W, &H)) return;
+	if (from == UNKNOWN && p->moves >= 3 && abs(dx) + abs(dy) >= 24)
+		from = abs(lx - dx) + abs(ly - dy) < abs(lx) + abs(ly) ? GRAB : NOW;
+	int x = (from == GRAB ? p->s0x : p->sx) + lx, y = (from == GRAB ? p->s0y : p->sy) + ly;
+	p->wx = MAX(0, MIN(x, W - ui->w));
+	p->wy = MAX(0, MIN(y, H - ui->h));
+	if (p->wx != x || p->wy != y) p->moves = -1;
+	if (p->wx != p->cx || p->wy != p->cy) move_commit(ui);
+}
+
+void
+ui_move_handle(Ui *ui, Rect r)
+{
+	struct UiPriv *p = ui->priv;
+	int W, H;
+	if (!p->movable || !ui->pressed || !ui->mdown || !ui_hover(ui, r) || !out_size(ui, &W, &H)) return;
+	if (!p->placed) {	/* until now the compositor centered it */
+		p->placed = true;
+		p->wx = p->cx = p->sx = (W - ui->w) / 2;
+		p->wy = p->cy = p->sy = (H - ui->h) / 2;
+	}
+	p->dragging = true;
+	p->gx = ui->mx;
+	p->gy = ui->my;
+	p->s0x = p->sx;
+	p->s0y = p->sy;
+	p->moves = 0;
+}
+
 /* pointer */
 static void
 pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
@@ -932,6 +1310,7 @@ pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface 
 	Ui *ui = data;
 	struct UiPriv *p = ui->priv;
 	p->ptr_surf = s;
+	if (p->movable && s == p->surf) keys_on(ui);
 	ui->mx = s == p->surf ? wl_fixed_to_int(x) : -1;
 	ui->my = s == p->surf ? wl_fixed_to_int(y) : -1;
 	if (p->cursor_theme) {
@@ -948,7 +1327,7 @@ pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface 
 	if (!p->desktop) ui->dirty = true;
 }
 static void pt_leave(void *data, struct wl_pointer *p, uint32_t s, struct wl_surface *f)
-{ (void)p; (void)s; (void)f; Ui *ui = data; ui->mx = ui->my = -1; if (!ui->priv->desktop) ui->dirty = true; }
+{ (void)p; (void)s; Ui *ui = data; if (ui->priv->movable && f == ui->priv->surf) keys_off(ui); ui->mx = ui->my = -1; if (!ui->priv->desktop) ui->dirty = true; }
 static void
 pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 {
@@ -956,6 +1335,8 @@ pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t
 	Ui *ui = data;
 	if (ui->priv->ptr_surf && ui->priv->ptr_surf != ui->priv->surf)
 		return;
+	if (ui->priv->dragging) { move_to(ui, wl_fixed_to_int(x), wl_fixed_to_int(y)); return; }
+	if (ui->priv->movable) keys_on(ui);
 	ui->mx = wl_fixed_to_int(x);
 	ui->my = wl_fixed_to_int(y);
 	/* desktop: the program redraws only when the hovered button changes */
@@ -972,7 +1353,9 @@ pt_button(void *data, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, 
 		return;
 	}
 	if (b == BTN_LEFT) {
-		if (!down && ui->mdown) ui->clicked = true;
+		if (down) ui->pressed = true;
+		if (ui->priv->dragging) ui->priv->dragging = false;	/* dropped: not a click */
+		else if (!down && ui->mdown) ui->clicked = true;
 		ui->mdown = down;
 	} else if (b == BTN_RIGHT && !down) {
 		ui->rclicked = true;
@@ -1104,6 +1487,50 @@ ui_load_font(const char *spec)
 
 static const struct zwlr_layer_surface_v1_listener catch_listener;
 
+/* next to the clicked icon, kept inside the output */
+static void
+place_popup(Ui *ui, int w, int h)
+{
+	struct UiPriv *p = ui->priv;
+	const UiAnchor *at = &p->at;
+	bool side = at->edge == UI_LEFT || at->edge == UI_RIGHT;
+	int m = at->margin, len = side ? p->catch_h : p->catch_w, size = side ? h : w, pos = at->x - size / 2, off = at->y + 6;
+	if (len && pos + size > len - m) pos = len - m - size;
+	if (pos < m) pos = m;
+	static const uint32_t anchor[] = { ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+					   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT };
+	zwlr_layer_surface_v1_set_anchor(p->lsurf, anchor[at->edge] |
+		(side ? ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP : ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT));
+	zwlr_layer_surface_v1_set_margin(p->lsurf, side ? pos : off, off, off, side ? off : pos);
+}
+
+static struct { int px; char kind; struct fcft_font *f; } fonts_px[32];
+static int nfonts_px;
+
+static void
+drop_fonts_px(void)
+{
+	for (int i = 0; i < nfonts_px; i++) if (fonts_px[i].f) fcft_destroy(fonts_px[i].f);
+	nfonts_px = 0;
+}
+
+struct fcft_font *
+ui_font(int px, char kind)
+{
+	for (int i = 0; i < nfonts_px; i++)
+		if (fonts_px[i].px == px && fonts_px[i].kind == kind) return fonts_px[i].f;
+	if (nfonts_px == (int)(sizeof fonts_px / sizeof *fonts_px)) drop_fonts_px();	/* zooming asks for many */
+	char spec[300];
+	const char *fam = conf_get("UI_FONT", "sans");
+	if (kind == 'i') snprintf(spec, sizeof spec, "Symbols Nerd Font:pixelsize=%d", px);
+	else snprintf(spec, sizeof spec, "%s:pixelsize=%d%s,Symbols Nerd Font:pixelsize=%d", *fam ? fam : "sans", px,
+		      kind == 'b' ? ":weight=bold" : kind == 'l' ? ":weight=light" : "", px);
+	fonts_px[nfonts_px].px = px;
+	fonts_px[nfonts_px].kind = kind;
+	fonts_px[nfonts_px].f = ui_load_font(spec);
+	return fonts_px[nfonts_px++].f;
+}
+
 int
 ui_init(Ui *ui, const char *name, int w, int h)
 {
@@ -1126,6 +1553,14 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 
 	p->dpy = wl_display_connect(NULL);
 	if (!p->dpy) { fprintf(stderr, "%s: no wayland display\n", name); return -1; }
+	if (at && at->movable) {	/* only arrives inside ppoll(), so it is never missed */
+		sigset_t m;
+		sigemptyset(&m);
+		sigaddset(&m, SIGURG);
+		sigprocmask(SIG_BLOCK, &m, NULL);
+		signal(SIGURG, on_let_go);
+	}
+	else if (!at || (!at->passive && !at->desktop)) take_keys();
 	p->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
 	p->reg = wl_display_get_registry(p->dpy);
 	wl_registry_add_listener(p->reg, &reg_listener, ui);
@@ -1178,8 +1613,10 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		for (int i = 0; i < 20 && !p->catch_w; i++)
 			wl_display_roundtrip(p->dpy);
 		/* pantalla chica: que quepa */
-		if (p->catch_w) w = ui->w = MIN(w, p->catch_w - 2 * at->margin);
-		if (p->catch_h) h = ui->h = MIN(h, p->catch_h - at->y - 6 - at->margin);
+		bool side = at->edge == UI_LEFT || at->edge == UI_RIGHT;
+		int off = at->y + 6 + at->margin;
+		if (p->catch_w) w = ui->w = MIN(w, p->catch_w - (side ? off : 2 * at->margin));
+		if (p->catch_h) h = ui->h = MIN(h, p->catch_h - (side ? 2 * at->margin : off));
 	}
 
 	p->surf = wl_compositor_create_surface(p->comp);
@@ -1190,7 +1627,7 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	p->desktop = at && at->desktop;
 	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
 	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
-	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, !(at && (at->passive || at->desktop)));
+	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, !(at && (at->passive || at->desktop || at->movable)));
 	if (at && at->passive) {
 		struct wl_region *none = wl_compositor_create_region(p->comp);
 		wl_surface_set_input_region(p->surf, none);	/* empty: clicks pass through */
@@ -1206,20 +1643,18 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
 	} else if (at && at->passive && at->x < 0) {
 		zwlr_layer_surface_v1_set_anchor(p->lsurf,
-			at->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
-		if (at->bottom) zwlr_layer_surface_v1_set_margin(p->lsurf, 0, 0, at->y, 0);
-		else zwlr_layer_surface_v1_set_margin(p->lsurf, at->y, 0, 0, 0);
+			at->edge == UI_BOTTOM ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP);
+		zwlr_layer_surface_v1_set_margin(p->lsurf, at->y, 0, at->y, 0);
 	} else if (at && at->x >= 0) {
-		/* centered under the clicked icon, kept inside the output */
-		int m = at->margin, x = at->x - w / 2;
-		if (p->catch_w && x + w > p->catch_w - m) x = p->catch_w - m - w;
-		if (x < m) x = m;
-		zwlr_layer_surface_v1_set_anchor(p->lsurf, ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-			(at->bottom ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP));
-		if (at->bottom)
-			zwlr_layer_surface_v1_set_margin(p->lsurf, 0, 0, at->y + 6, x);
-		else
-			zwlr_layer_surface_v1_set_margin(p->lsurf, at->y + 6, 0, 0, x);
+		p->at = *at;
+		p->anchored = true;
+		place_popup(ui, w, h);
+	}
+	if (at && at->movable) {
+		p->movable = true;
+		p->out = out;
+		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
+		keys_on(ui);
 	}
 	wl_surface_commit(p->surf);
 	ui->running = true;
@@ -1386,6 +1821,15 @@ ui_resize(Ui *ui, int w, int h)
 	struct UiPriv *p = ui->priv;
 	if (!p->lsurf || (w == ui->w && h == ui->h)) return;
 	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
+	if (p->anchored) place_popup(ui, w, h);
+	if (p->movable && p->placed && !p->move_cb) {	/* the bigger window must still fit */
+		int W, H;
+		if (out_size(ui, &W, &H)) {
+			p->wx = MAX(0, MIN(p->wx, W - w));
+			p->wy = MAX(0, MIN(p->wy, H - h));
+			if (p->wx != p->cx || p->wy != p->cy) move_commit(ui);
+		}
+	}
 	wl_surface_commit(p->surf);	/* the configure that follows sets ui->w/h and redraws */
 }
 
@@ -1424,7 +1868,7 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	wl_surface_commit(p->surf);
 	b->busy = true;
 	/* input of this frame is consumed */
-	ui->clicked = ui->rclicked = false;
+	ui->clicked = ui->rclicked = ui->pressed = false;
 	ui->scroll = 0;
 	ui->scroll_px = 0;
 	ui->key = 0;
@@ -1474,7 +1918,11 @@ ui_run_many(Ui **uis, int n, UiFrameFn frame, UiIdleFn idle, void *data)
 			if (p->configured && uis[i]->dirty && !p->waiting && !p->no_buf) timeout = 0;
 			pfd[i] = (struct pollfd){ .fd = wl_display_get_fd(p->dpy), .events = POLLIN };
 		}
-		int r = poll(pfd, (nfds_t)n, timeout);
+		struct timespec ts = { timeout / 1000, timeout % 1000 * 1000000L };
+		sigset_t none;
+		sigemptyset(&none);
+		int r = ppoll(pfd, (nfds_t)n, timeout < 0 ? NULL : &ts, &none);
+		if (let_go) { let_go = 0; for (int i = 0; i < n; i++) keys_off(uis[i]); }
 		bool lost = false;
 		for (int i = 0; i < n; i++) {
 			struct UiPriv *p = uis[i]->priv;
@@ -1517,29 +1965,11 @@ ui_finish(Ui *ui)
 bool
 ui_toggle_instance(const char *name)
 {
-	const char *rt = getenv("XDG_RUNTIME_DIR");
-	char path[512], comm[64] = "", procp[64];
-	bool closed = false;
-	snprintf(path, sizeof path, "%s/%s.pid", rt && *rt ? rt : "/tmp", name);
-	FILE *f = fopen(path, "r");
-	if (f) {
-		int pid = 0;
-		if (fscanf(f, "%d", &pid) == 1 && pid > 0 && pid != getpid()) {
-			snprintf(procp, sizeof procp, "/proc/%d/comm", pid);
-			FILE *c = fopen(procp, "r");
-			if (c) {
-				if (fgets(comm, sizeof comm, c)) comm[strcspn(comm, "\n")] = 0;
-				fclose(c);
-			}
-			/* un proceso muerto que nadie recogió conserva su nombre, pero no su cmdline */
-			snprintf(procp, sizeof procp, "/proc/%d/cmdline", pid);
-			bool alive = (c = fopen(procp, "r")) && fgetc(c) != EOF;
-			if (c) fclose(c);
-			closed = alive && !strncmp(comm, name, 15) && kill(pid, SIGTERM) == 0;
-		}
-		fclose(f);
-	}
-	f = fopen(path, "w");
+	int pid = instance(name);
+	bool closed = pid > 0 && kill(pid, SIGTERM) == 0;
+	char path[512];
+	pid_path(path, sizeof path, name);
+	FILE *f = fopen(path, "w");
 	if (f) { fprintf(f, "%d\n", getpid()); fclose(f); }
 	return closed;
 }

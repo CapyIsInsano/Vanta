@@ -14,7 +14,7 @@ VALS=$RUN/vanta-ddc-values    # N<TAB>porcentaje<TAB>máximo
 LOCK=$RUN/vanta-bright.lock
 STEP=5
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-OSD=1
+OSD=1 MODULE_VOLUME=1
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
 
@@ -139,7 +139,7 @@ case $1 in
 				save "$n" "$pct" "${max:-100}"     # ya, para que la siguiente tecla parta de aquí
 				"$0" apply "$n" >/dev/null 2>&1 & ;;
 		esac
-		[ "$OSD" = 1 ] && has vanta-osd && { vanta-osd brightness ${pct:+"$pct"} >/dev/null 2>&1 & }
+		[ "$OSD" = 1 ] && [ "$MODULE_VOLUME" != 0 ] && has vanta-osd && { vanta-osd brightness ${pct:+"$pct"} >/dev/null 2>&1 & }
 		;;
 	*) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

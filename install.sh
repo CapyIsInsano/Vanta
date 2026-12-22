@@ -43,7 +43,7 @@ fi
 $SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
 
 # --- ventanas en C (ajustes y fondos) --------------------------------
-say "Compilando vanta-settings, vanta-wall, vanta-menu, vanta-popup, vanta-osd y vanta-widgets"
+say "Compilando las ventanas (ajustes, menús, módulos, portapapeles, calculadora, widgets)"
 make -C "$REPO_DIR/ui" clean >/dev/null
 make -C "$REPO_DIR/ui" >/dev/null
 $SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null
@@ -55,6 +55,8 @@ for f in "$REPO_DIR"/bin/*; do
 done
 
 $SUDO install -D -m 0644 "$REPO_DIR/share/emoji.txt" "$PREFIX/share/vanta/emoji.txt"
+$SUDO install -D -m 0644 -t "$PREFIX/share/vanta" "$REPO_DIR/CHANGELOG.md"
+$SUDO install -D -m 0644 -t "$PREFIX/share/vanta/distros" "$REPO_DIR"/share/distros/*.png
 
 # entradas del lanzador (solo se ven en dwl: OnlyShowIn=dwl)
 APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
@@ -95,6 +97,9 @@ if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 	fi
 	rm -rf "$tmp"
 fi
+
+# logos de distros tuyos para el mapa: ID.svg o ID.png
+mkdir -p "$CONF_DIR/distros"
 
 # foto de perfil: ~/.config/vanta/face/ (si ya tenías ~/.face, se copia ahí)
 mkdir -p "$CONF_DIR/face"

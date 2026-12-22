@@ -1,7 +1,6 @@
 /* vanta-menu: el lanzador de Vanta. Abre, eliges y se va: cerrado no ocupa nada.
  *   vanta-menu apps      aplicaciones con icono, las que más usas primero;
  *                        si escribes una cuenta (12*3) da el resultado
- *   vanta-menu calc      calculadora con historial; Enter copia
  *   vanta-menu run       ejecutar un comando
  *   vanta-menu dmenu     líneas por stdin, la elegida por stdout
  *       --prompt ICONO  --placeholder TEXTO  --lines N  --width PX
@@ -29,7 +28,7 @@
 #define TOP (PAD + SEARCH_H + 10)
 #define BOT 12
 
-enum { APPS, CALC, RUN, DMENU };
+enum { APPS, RUN, DMENU };
 
 typedef struct {
 	char *text;		/* lo que se ve */
@@ -151,19 +150,17 @@ filter(void)
 	free(f);
 	nview = 0;
 	*result = 0;
-	if (mode == CALC || mode == APPS) {
+	if (mode == APPS) {
 		bool op = false;
-		if (!calc(query, result, sizeof result, &op) || (!op && mode == APPS)) *result = 0;
+		if (!calc(query, result, sizeof result, &op, NULL) || !op) *result = 0;
 	}
-	if (mode != CALC)
-		for (int i = 0; i < nit; i++) {
-			it[i].score = n ? score(&it[i], words, n) : 1;
-			/* lo que más usas sube, sin pasar por encima de una coincidencia mejor */
-			if (it[i].score && n && it[i].app) it[i].score += MIN(it[i].app->uses, 15);
-			if (it[i].score) view[nview++] = i;
-		}
-	else for (int i = nit - 1; i >= 0; i--) view[nview++] = i;	/* lo último, arriba */
-	if (n || mode == APPS || mode == RUN) if (mode != CALC && nview) qsort(view, (size_t)nview, sizeof *view, cmp);
+	for (int i = 0; i < nit; i++) {
+		it[i].score = n ? score(&it[i], words, n) : 1;
+		/* lo que más usas sube, sin pasar por encima de una coincidencia mejor */
+		if (it[i].score && n && it[i].app) it[i].score += MIN(it[i].app->uses, 15);
+		if (it[i].score) view[nview++] = i;
+	}
+	if ((n || mode != DMENU) && nview) qsort(view, (size_t)nview, sizeof *view, cmp);
 	sel = top = 0;
 }
 
@@ -275,20 +272,6 @@ accept(Ui *ui, int row)
 	else if (row - x < nview) picked = view[row - x];
 	else if (mode == DMENU && !opt_index && *query) typed_pick = true;
 	else return;
-	if (mode == CALC && typed_pick) {
-		/* sigue abierta: la cuenta pasa al historial y el resultado se copia */
-		char b[640];
-		snprintf(b, sizeof b, "%s  =  %s", query, result);
-		Item *i = push(b);
-		if (i) i->hay = strdup("");
-		snprintf(b, sizeof b, "printf %%s '%s' | wl-copy", result);
-		ui_spawn(b);
-		snprintf(query, sizeof query, "%s", result);
-		filter();
-		typed_pick = false;
-		ui->dirty = true;
-		return;
-	}
 	ui_quit(ui);
 }
 
@@ -408,9 +391,7 @@ frame(Ui *ui, void *data)
 		if (*i->glyph) { txt += strlen(i->glyph); txt += strspn(txt, " "); }
 		ui_text_in(ui, font, icon ? tr : R(r.x + 16, r.y, r.w - 32, r.h), txt, c, -1);
 	}
-	if (!n && (mode != CALC || *query)) ui_text_in(ui, font, R(list.x, list.y, list.w, MIN(list.h, ROW * 2)),
-		mode == CALC ? "Sigue escribiendo la cuenta…" : *query ? "Nada con ese nombre" : "Vacío", t->dim, 0);
-	else if (!n) ui_text_in(ui, font, R(list.x, list.y, list.w, MIN(list.h, ROW * 2)), "200+16%   ·   sqrt(2)*5   ·   20% de 350", t->dim, 0);
+	if (!n) ui_text_in(ui, font, R(list.x, list.y, list.w, MIN(list.h, ROW * 2)), *query ? "Nada con ese nombre" : "Vacío", t->dim, 0);
 	if (n > rows) {
 		int h = MAX(24, list.h * rows / n);
 		ui_rect(ui, R(ui->w - 10, list.y + (list.h - h) * top / (n - rows), 3, h), 1, alpha(t->accent, 0x90));
@@ -440,15 +421,14 @@ idle(Ui *ui, void *data)
 int
 main(int argc, char **argv)
 {
-	static const char *names[] = { "apps", "calc", "run", "dmenu" };
+	static const char *names[] = { "apps", "run", "dmenu" };
 	int lines = 0, width = 640;
 	mode = argc < 2 ? APPS : -1;
-	for (int i = 0; argc > 1 && i < 4; i++) if (!strcmp(argv[1], names[i])) mode = i;
+	for (int i = 0; argc > 1 && i < 3; i++) if (!strcmp(argv[1], names[i])) mode = i;
 	if (mode < 0) {
-		fprintf(stderr, "uso: vanta-menu [apps|calc|run|dmenu [--index] [--glyph] [--prompt ICONO] [--placeholder TEXTO] [--lines N] [--width PX]]\n");
+		fprintf(stderr, "uso: vanta-menu [apps|run|dmenu [--index] [--glyph] [--prompt ICONO] [--placeholder TEXTO] [--lines N] [--width PX]]\n");
 		return 2;
 	}
-	if (mode == CALC) { prompt = "\U000f00ec"; hint = "Calcular…"; }
 	if (mode == RUN) { prompt = "\U000f018d"; hint = "Ejecutar…"; }
 	for (int i = 2; i < argc; i++) {
 		bool v = i + 1 < argc;
@@ -503,12 +483,6 @@ main(int argc, char **argv)
 		return ui_spawn(b) < 0;
 	}
 	if (mode == RUN) return ui_spawn(typed_pick ? query : it[picked].text) < 0;
-	if (mode == CALC) {
-		const char *eq = strstr(it[picked].text, "  =  ");
-		char b[128];
-		snprintf(b, sizeof b, "printf %%s '%s' | wl-copy", eq ? eq + 5 : "");
-		return ui_spawn(b) < 0;
-	}
 	char *cmd = app_command(it[picked].app);
 	if (!cmd) return 1;
 	apps_used(it[picked].app);

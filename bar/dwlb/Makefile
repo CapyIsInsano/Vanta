@@ -6,7 +6,7 @@ CFLAGS += -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -g
 
 all: $(BINS)
 
-config.h:
+config.h: config.def.h
 	cp config.def.h $@
 
 clean:

@@ -1,0 +1,88 @@
+# Cambios de Vanta
+
+Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
+
+## 0.8 · Engranaje (2026-12-22)
+
+- **Vanta Modules:** una ventana con todo lo que se prende y apaga (reloj, clima, sistema, calendario, música, notas, red, batería, volumen y brillo, Bluetooth, luz nocturna y temporizador), cada uno con su dato en vivo. Apagar un módulo quita todo lo suyo: barra, menú y widget. Se abre desde el lanzador o con el engranaje del diagnóstico.
+- **Barra donde quieras:** arriba, abajo, izquierda o derecha, y se mueve al instante. Los menús, avisos y widgets la siguen.
+- **Portapapeles nuevo:** lista, buscador y vista previa, con copiar, editar, ajustar líneas y borrar. Reconoce enlaces, correos, colores, rutas y código. Lo que copias dos veces ya no se repite.
+- **Calculadora nueva:** botones para el mouse, modo científico (grados o radianes, potencias, raíces, logaritmos, factorial) e historial. Con el teclado sigue funcionando todo.
+- El portapapeles, la calculadora, Vanta Modules y Ajustes se agarran del encabezado y se mueven. El teclado va a la ventana que tenga el mouse encima.
+- **Mapa de monitores** en Ajustes > Pantallas: arrástralos para acomodarlos.
+- **Widget de batería** en el escritorio. En una PC de torre solo dice AC.
+- **Temporizador** en la barra, con pausa y aviso al terminar.
+- **RAM en tres tonos** en el diagnóstico: en uso, caché y confirmada.
+- **Logos de 43 distros más** en el mapa, con los colores del tema. En ~/.config/vanta/distros puedes poner los tuyos.
+- Arreglos: los ajustes ya no se pierden si el disco está lleno, y respetan un vanta.conf enlazado desde tus dotfiles.
+- README nuevo y esta lista de cambios dentro de Ajustes.
+
+## 0.7.1 · Cristal (2026-12-22)
+
+- Transparencia del fondo de los widgets, de todos a la vez o uno por uno.
+- Los números de CPU y GPU del menú del sistema van inclinados y parpadean al llegar al 100 %.
+
+## 0.7 · Raíces (2026-12-22)
+
+- Menú del sistema nuevo: gráfica de GPU, CPU y GPU en siete segmentos y un diagnóstico completo, con el socket del procesador.
+- Mapa de distros: tu distro con todo su camino marcado, para arrastrar y acercar.
+- Lanzador propio en C, con cuentas incluidas. Ya no hacen falta fuzzel ni bc.
+- Arreglos en los atajos, la temperatura de CPUs AMD, las redes guardadas y el gasto de CPU de las ventanas.
+
+## 0.6.1 · Dueto (2026-12-22)
+
+- Cada widget puede ir en el monitor que quieras; el editor se abre en todos a la vez.
+- Si desconectas un monitor, sus widgets pasan al otro y regresan solos.
+
+## 0.6 · Mural (2026-12-22)
+
+- Widgets en el escritorio: reloj, sistema, clima, calendario, música y notas, con su editor.
+- Tema vanta (negro y rojo), el nuevo por defecto.
+- Fondos incluidos, que se copian sin repetir ni pisar los tuyos.
+
+## 0.5.1 · Inventario (2026-12-15)
+
+- Ajustes > Dependencias: qué usa Vanta, para qué sirve y si lo tienes instalado.
+
+## 0.5 · Faro (2026-12-15)
+
+- Brillo por monitor, también en pantallas externas con ddcutil.
+- Historial de notificaciones y aviso de batería baja.
+- Batería de los aparatos Bluetooth, tipo y velocidad de la RAM, y botones para elegir tus apps.
+
+## 0.4.3 · Lija (2026-12-15)
+
+- Desplazamiento suave en Ajustes y varios cierres inesperados corregidos.
+
+## 0.4.2 · Recorte (2026-12-15)
+
+- Capturas: eliges el área con calma y Espacio captura. Foto de perfil redonda.
+
+## 0.4.1 · Placa (2026-12-15)
+
+- El nombre de tu tarjeta gráfica sale completo, sin instalar nada más.
+
+## 0.4 · Candado (2026-12-15)
+
+- Bloqueo de pantalla, avisos de volumen y brillo, y fondos de video.
+- Clic en tu distro para ver la info del sistema. Mod+B oculta la barra.
+- Separación y borde también con una sola ventana.
+
+## 0.3.1 · Rótulo (2026-12-14)
+
+- La barra enseña el icono y el nombre de la app, no el título entero.
+
+## 0.3 · Paleta (2026-12-14)
+
+- Menús debajo de cada icono de la barra.
+- Temas, notificaciones, capturas y cursores.
+- Bordes y separación entre ventanas.
+
+## 0.2 · Puerta (2026-12-14)
+
+- Lanzador, selector de fondos y Ajustes con pestañas.
+- Atajos de teclado editables sin tocar el código de dwl.
+
+## 0.1 · Viga (2026-12-14)
+
+- La barra: flotante, redondeada y con la hora o tu distro al centro.

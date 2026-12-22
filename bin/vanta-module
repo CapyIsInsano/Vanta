@@ -1,0 +1,110 @@
+#!/bin/sh
+# vanta-module: prende y apaga los módulos de Vanta (la ventana es vanta-modules).
+#   vanta-module list                      NOMBRE<TAB>0|1, uno por módulo
+#   vanta-module NOMBRE on|off|toggle      apagar quita TODO lo del módulo: su icono
+#                                          de la barra, sus avisos y su widget
+#   vanta-module info                      (lo usa vanta-modules) datos que tardan en leerse
+# Nombres: clock weather system calendar music notes network battery volume
+#          bluetooth night timer
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+RUN=${XDG_RUNTIME_DIR:-/tmp}
+ALL='clock weather system calendar music notes network battery volume bluetooth night timer'
+[ -r "$CONF" ] && . "$CONF"
+has() { command -v "$1" >/dev/null 2>&1; }
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+
+setconf() { # KEY VALOR (solo 0 y 1: no hace falta escapar nada)
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		sed "s/^$1=[^ 	#]*/$1=$2/" "$CONF" > "$CONF.tmp.$$" && cat "$CONF.tmp.$$" > "$CONF"
+		rm -f "$CONF.tmp.$$"
+	else
+		mkdir -p "${CONF%/*}" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
+	fi
+	eval "$1=$2"
+}
+
+get() { eval "echo \"\${$1:-$2}\""; }
+
+# clave del módulo y de su widget ("-" = no tiene)
+keys() {
+	mod=- wid=-
+	case $1 in
+		clock) mod=MODULE_CLOCK wid=WIDGET_CLOCK ;;
+		calendar) mod=MODULE_CALENDAR wid=WIDGET_CALENDAR ;;
+		battery) mod=MODULE_BATTERY wid=WIDGET_BATTERY ;;
+		weather) wid=WIDGET_WEATHER ;;      # solo viven en el escritorio
+		system) wid=WIDGET_SYSTEM ;;
+		music) wid=WIDGET_MUSIC ;;
+		notes) wid=WIDGET_NOTES ;;
+		network) mod=MODULE_NETWORK ;;
+		volume) mod=MODULE_VOLUME ;;
+		bluetooth) mod=MODULE_BLUETOOTH ;;
+		timer) mod=MODULE_TIMER ;;
+		night) mod=NIGHT_LIGHT ;;
+		*) return 1 ;;
+	esac
+}
+
+is_on() {
+	keys "$1" || return 1
+	if [ "$mod" = NIGHT_LIGHT ]; then [ "$(get NIGHT_LIGHT 0)" = 1 ]
+	elif [ "$mod" != - ]; then [ "$(get "$mod" 1)" != 0 ]
+	else [ "$(get WIDGETS 1)" != 0 ] && [ "$(get "$wid" 1)" != 0 ]; fi
+}
+
+turn() { # NOMBRE 0|1
+	keys "$1" || usage
+	[ "$mod" = - ] || setconf "$mod" "$2"
+	if [ "$wid" != - ]; then
+		if [ "$2" = 1 ] && [ "$(get WIDGETS 1)" = 0 ]; then
+			# los widgets estaban apagados todos juntos: prende solo este
+			for w in CLOCK SYSTEM WEATHER CALENDAR MUSIC NOTES BATTERY; do setconf "WIDGET_$w" 0; done
+			setconf WIDGETS 1
+		fi
+		setconf "$wid" "$2"
+		vanta-widgets >/dev/null 2>&1 &
+	fi
+	case $1 in
+		night)
+			pkill -x -u "$(id -u)" wlsunset 2>/dev/null
+			[ "$2" = 1 ] && has wlsunset && { wlsunset -t 4000 -T 6500 -l 0 -L 0 >/dev/null 2>&1 & } ;;
+		bluetooth)
+			has bluetoothctl && { if [ "$2" = 1 ]; then bluetoothctl power on; else bluetoothctl power off; fi; } >/dev/null 2>&1 ;;
+		timer) [ "$2" = 0 ] && vanta-timer stop ;;
+	esac
+	vanta-status -r
+}
+
+info() {
+	out=$RUN/vanta-modules.info
+	{
+		if has nmcli; then
+			echo "wifi=$(LC_ALL=C nmcli radio wifi 2>/dev/null)"
+			LC_ALL=C nmcli -t -f TYPE,STATE,CONNECTION dev 2>/dev/null |
+				awk -F: '($1 == "wifi" || $1 == "ethernet") && $2 ~ /^connected/ { sub(/^[^:]*:[^:]*:/, ""); gsub(/\\:/, ":"); print "net=" $0; exit }'
+		fi
+		has wpctl && echo "vol=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null)"
+		vanta-bright list 2>/dev/null | sed 's/^/bright=/'
+		if has bluetoothctl; then
+			echo "bt=$(bluetoothctl show 2>/dev/null | sed -n 's/^[[:space:]]*Powered: //p' | head -n 1)"
+			bluetoothctl devices Connected 2>/dev/null | sed -n 's/^Device [^ ]* /dev=/p'
+		else echo bt=none; fi
+		has wlsunset || echo night=none
+	} > "$out.$$"
+	mv "$out.$$" "$out"
+}
+
+case ${1:-} in
+	list) for m in $ALL; do if is_on "$m"; then printf '%s\t1\n' "$m"; else printf '%s\t0\n' "$m"; fi; done ;;
+	info) info ;;
+	'') usage ;;
+	*)
+		keys "$1" || { echo "vanta-module: no conozco el módulo '$1'" >&2; usage; }
+		case ${2:-} in
+			on) turn "$1" 1 ;;
+			off) turn "$1" 0 ;;
+			toggle) if is_on "$1"; then turn "$1" 0; else turn "$1" 1; fi ;;
+			*) usage ;;
+		esac ;;
+esac
+exit 0

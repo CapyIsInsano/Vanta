@@ -12,7 +12,7 @@ typedef struct {
 	int threads;
 	long pkgs;				/* 0 = no se sabe */
 	/* en vivo */
-	long mem_used, mem_total, disk_used, disk_total;	/* MiB */
+	long mem_used, mem_cache, mem_commit, mem_total, disk_used, disk_total;	/* MiB */
 	int cpu_load, gpu_load;			/* %, -1 = no se puede saber */
 	int cpu_temp, gpu_temp;			/* °C, -1 = sin sensor */
 	double watts;				/* < 0 = sin dato */

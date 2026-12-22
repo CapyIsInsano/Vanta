@@ -30,6 +30,7 @@ struct Ui {
 	/* input of the current frame */
 	int mx, my;
 	bool mdown, clicked, rclicked;
+	bool pressed;			/* the left button went down this frame */
 	int scroll;			/* wheel steps this frame: +down, -up */
 	double scroll_px;		/* the same in pixels (touchpads give small amounts) */
 	uint32_t key;			/* xkb keysym pressed this frame, 0 = none */
@@ -50,15 +51,21 @@ struct Ui {
 enum { UI_MOD_SHIFT = 1, UI_MOD_CTRL = 2, UI_MOD_ALT = 4, UI_MOD_SUPER = 8 };
 
 typedef struct {
-	int x, y;		/* x: center of the popup, y: distance from the bar edge; x < 0 = centered */
-	bool bottom;		/* bar at the bottom: grow upwards */
+	int x, y;		/* x: center of the popup along the bar, y: distance from its edge; x < 0 = centered */
+	int edge;		/* UI_TOP…: side of the screen the popup hangs from (where the bar is) */
 	int margin;		/* keep this far from the output edges */
 	const char *output;	/* wl_output name, NULL = compositor's choice */
 	bool close_outside;	/* a click anywhere else closes it */
 	bool passive;		/* OSD: no keyboard, clicks go through; x < 0 = centered */
 	bool desktop;		/* with fullscreen: under the windows, no keyboard; draws only while visible */
 	bool fullscreen;	/* covers the whole output, no panel frame (screenshot selector) */
+	bool movable;		/* free window: ui_move_handle() drags it, and it only takes the
+				 * keyboard while the pointer is over it */
 } UiAnchor;
+
+enum { UI_TOP, UI_BOTTOM, UI_LEFT, UI_RIGHT };
+int  ui_bar_edge(void);		/* BAR_POSITION (or the old BAR_BOTTOM=1) */
+int  ui_bar_space(void);	/* pixels the bar takes from that edge */
 
 int  ui_init(Ui *ui, const char *name, int w, int h);
 int  ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at);
@@ -79,6 +86,7 @@ void ui_run_many(Ui **uis, int n, UiFrameFn frame, UiIdleFn idle, void *data);	/
 void ui_quit(Ui *ui);
 void ui_finish(Ui *ui);
 bool ui_toggle_instance(const char *name);
+void ui_move_handle(Ui *ui, Rect r);	/* movable: pressing here drags the window */
 
 /* drawing */
 void ui_rect(Ui *ui, Rect r, int radius, uint32_t rgba);
@@ -89,6 +97,13 @@ void ui_text_in(Ui *ui, struct fcft_font *f, Rect r, const char *s, uint32_t rgb
 void ui_line(Ui *ui, float ax, float ay, float bx, float by, float width, uint32_t rgba);
 void ui_poly(Ui *ui, const float *xy, int n, uint32_t rgba);	/* convex, up to 8 points */
 void ui_image(Ui *ui, pixman_image_t *src, Rect r);
+void ui_mask(Ui *ui, pixman_image_t *mask, Rect r, uint32_t rgba);	/* only its alpha, in that color */
+const char *ui_share(char *out, size_t n, const char *name);	/* path of a file installed with Vanta */
+uint32_t ui_alpha(uint32_t c, int a);
+uint32_t ui_mix(uint32_t a, uint32_t b, double t);	/* opaque blend */
+struct fcft_font *ui_font(int px, char kind);	/* cached: n normal, l light, b bold, i icons only */
+typedef struct { int pct; uint32_t color; } BlockSeg;	/* up to pct; color 0 = shades of the accent */
+void ui_blocks(Ui *ui, Rect r, const BlockSeg *seg, int n);	/* meter made of slanted blocks */
 void ui_clip(Ui *ui, Rect *r);	/* NULL = no clip */
 
 /* widgets */
@@ -104,7 +119,14 @@ bool ui_slider(Ui *ui, Rect r, int *v, int min, int max);
 /* helpers */
 uint32_t ui_hex(const char *s, uint32_t def);	/* "RRGGBB[AA]" -> 0xRRGGBBAA */
 pixman_image_t *ui_load_image(const char *path, int w, int h); /* cover-crop + area downscale */
+typedef struct {
+	bool present, charging, full, plugged;
+	int pct;
+	long minutes;		/* to empty or to full; -1 = unknown */
+} Battery;
+void ui_battery(Battery *b);	/* all the batteries of the machine as one; not present = desktop PC */
 bool ui_cpu_temp_path(char *out, size_t cap);	/* millidegrees; false = no sensor */
+void ui_shq(char *out, size_t cap, const char *in);	/* 'quoted' for sh */
 int  ui_spawn(const char *cmd);			/* sh -c, detached */
 int  ui_run_cmd(const char *cmd, char *out, size_t cap); /* capture stdout */
 

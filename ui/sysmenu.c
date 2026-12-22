@@ -9,8 +9,10 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "image.h"
 #include "sysinfo.h"
 #include "sysmenu.h"
 #include "distros.h"
@@ -32,7 +34,18 @@
 #define Z_MIN 0.12
 #define Z_MAX 2.6
 
-typedef struct { Distro d; int up, row; double x, y, end; bool has_logo; } Node;
+/* de dónde sale el logo: nada (inicial), glifo de la fuente, silueta de Vanta que
+ * se tiñe con el tema, o imagen del usuario con sus colores */
+enum { L_NONE, L_GLYPH, L_MASK, L_OWN };
+
+typedef struct {
+	Distro d;
+	int up, row;
+	double x, y, end;
+	int kind, ipx;
+	pixman_image_t *img;	/* de ipx por ipx */
+	char *file;
+} Node;
 
 static struct {
 	bool map, late, drawn;
@@ -57,44 +70,11 @@ now_ms(void)
 	return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
-static uint32_t alpha(uint32_t c, int a) { return (c & ~0xffu) | (uint32_t)a; }
-
-/* mezcla opaca de dos colores del tema */
-static uint32_t
-mix(uint32_t a, uint32_t b, double t)
-{
-	uint32_t o = 0xff;
-	t = t < 0 ? 0 : t > 1 ? 1 : t;
-	for (int sh = 8; sh < 32; sh += 8)
-		o |= (uint32_t)(((a >> sh) & 0xff) * (1 - t) + ((b >> sh) & 0xff) * t + 0.5) << sh;
-	return o;
-}
+#define alpha ui_alpha
+#define mix ui_mix
+#define font(px, kind) ui_font(px, kind)
 
 /* ------------------------------------------------------------------ */
-/* fuentes por píxeles (el zoom pide muchas; quedan las últimas)        */
-
-static struct { int px; char kind; struct fcft_font *f; } fonts[14];
-static int nfonts;
-
-static struct fcft_font *
-font(int px, char kind)		/* n normal, b negrita, i logos */
-{
-	for (int i = 0; i < nfonts; i++)
-		if (fonts[i].px == px && fonts[i].kind == kind) return fonts[i].f;
-	if (nfonts == (int)(sizeof fonts / sizeof *fonts)) {
-		for (int i = 0; i < nfonts; i++) if (fonts[i].f) fcft_destroy(fonts[i].f);
-		nfonts = 0;
-	}
-	char spec[300];
-	const char *fam = conf_get("UI_FONT", "sans");
-	if (kind == 'i') snprintf(spec, sizeof spec, "Symbols Nerd Font:pixelsize=%d", px);
-	else snprintf(spec, sizeof spec, "%s:pixelsize=%d%s,Symbols Nerd Font:pixelsize=%d", *fam ? fam : "sans", px,
-		      kind == 'b' ? ":weight=bold" : "", px);
-	fonts[nfonts].px = px;
-	fonts[nfonts].kind = kind;
-	fonts[nfonts].f = ui_load_font(spec);
-	return fonts[nfonts++].f;
-}
 
 /* glifo centrado por su dibujo, no por su caja de texto */
 static void
@@ -251,6 +231,7 @@ panel(Ui *ui, Rect r, const char *title, bool hot)
 	ui_rect(ui, R(r.x, r.y + HEAD, r.w, 2), 0, alpha(t->accent, 0xa0));
 	ui_rect(ui, R(r.x, r.y + r.h - 1, r.w, 1), 0, alpha(t->accent, 0xa0));
 	ui_text_in(ui, ui->font_small, R(r.x + 14, r.y, r.w - 40, HEAD), title, t->accent, -1);
+	if (!strcmp(title, "DIAGNÓSTICO")) return;	/* ahí va el engranaje */
 	float cx = r.x + r.w - 16, cy = r.y + HEAD / 2.0f;
 	ui_poly(ui, (float[]){ cx - 4, cy, cx, cy - 4, cx + 4, cy, cx, cy + 4 }, 4, alpha(t->accent, 0xc0));
 }
@@ -317,19 +298,15 @@ graph(Ui *ui, Rect r, const int *v, bool dots, uint32_t from, uint32_t to)
 
 /* fila de medidor: bloques inclinados que se encienden */
 static void
-meter(Ui *ui, Rect r, const char *icon, const char *label, int pct, int hot, const char *val)
+meter(Ui *ui, Rect r, const char *icon, const char *label, int pct, int hot, const char *val, const BlockSeg *ram)
 {
 	const Theme *t = &ui->th;
 	ui_text_in(ui, ui->font, R(r.x, r.y, 20, r.h), icon, t->accent, 0);
 	ui_text_in(ui, ui->font_small, R(r.x + 28, r.y, 84, r.h), label, t->fg, -1);
-	int vw = 112, x = r.x + 114, w = r.w - 114 - vw, n = w / 9, lit = (MIN(MAX(pct, 0), 100) * n + 50) / 100;
-	float y0 = r.y + r.h / 2.0f - 6, y1 = y0 + 12;
-	if (pct > 0 && !lit) lit = 1;
-	for (int i = 0; i < n; i++) {
-		float a = x + i * 9;
-		uint32_t c = i >= lit ? alpha(t->accent, 0x22) : pct >= hot ? t->warn : mix(mix(t->bg, t->accent, 0.55), t->accent, (double)i / n * 1.6);
-		ui_poly(ui, (float[]){ a + 3, y0, a + 8.5f, y0, a + 5.5f, y1, a, y1 }, 4, c);
-	}
+	int vw = 112;
+	Rect b = R(r.x + 114, r.y + r.h / 2 - 6, r.w - 114 - vw, 12);
+	if (ram) ui_blocks(ui, b, ram, 3);
+	else ui_blocks(ui, b, &(BlockSeg){ pct, pct >= hot ? t->warn : 0 }, 1);
 	ui_text_in(ui, ui->font_small, R(r.x + r.w - vw + 6, r.y, vw - 6, r.h), val, t->fg, 1);
 }
 
@@ -340,22 +317,69 @@ spec(Ui *ui, Rect r, const char *label, const char *val)
 	ui_text_in(ui, ui->font_small, R(r.x + 96, r.y, r.w - 96, r.h), val, ui->th.fg, -1);
 }
 
+/* ~/.config/vanta/distros/ID.svg|png manda; luego la fuente y luego lo que trae Vanta */
+static void
+find_logo(Ui *ui, Node *n)
+{
+	char p[1024];
+	const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+	for (int i = 0; i < 2 && *n->d.id && !strchr(n->d.id, '/'); i++) {
+		snprintf(p, sizeof p, "%s%s/vanta/distros/%s.%s", x && *x ? x : h ? h : "", x && *x ? "" : "/.config", n->d.id, i ? "png" : "svg");
+		if (!access(p, R_OK) && (n->file = strdup(p))) { n->kind = L_OWN; return; }
+	}
+	if (n->d.glyph && has_glyph(ui->font_icon, n->d.glyph)) { n->kind = L_GLYPH; return; }
+	char name[128];
+	snprintf(name, sizeof name, "distros/%s.png", n->d.id);
+	if (*n->d.id && !strchr(n->d.id, '/') && !access(ui_share(p, sizeof p, name), R_OK) && (n->file = strdup(p))) n->kind = L_MASK;
+}
+
 /* logo o, si no hay, la inicial */
 static void
-logo(Ui *ui, const Node *n, int cx, int cy, int px, uint32_t c)
+logo(Ui *ui, Node *n, int cx, int cy, int px, uint32_t c)
 {
-	if (n->has_logo) glyph(ui, font(px, 'i'), n->d.glyph, cx, cy, c);
+	if (n->kind >= L_MASK && (!n->img || n->ipx != px)) {
+		if (n->img) pixman_image_unref(n->img);
+		n->ipx = px;
+		if (!(n->img = image_load(n->file, px))) n->kind = L_NONE;
+	}
+	Rect box = R(cx - px / 2, cy - px / 2, px, px);
+	if (n->kind == L_OWN) ui_image(ui, n->img, box);
+	else if (n->kind == L_MASK) ui_mask(ui, n->img, box, c);
+	else if (n->kind == L_GLYPH) glyph(ui, font(px, 'i'), n->d.glyph, cx, cy, c);
 	else glyph(ui, font(MAX(6, px * 3 / 4), 'b'), (unsigned char)(n->d.name[0] >= 'a' && n->d.name[0] <= 'z' ? n->d.name[0] - 32 : n->d.name[0]), cx, cy, c);
 }
 
 /* ------------------------------------------------------------------ */
 /* tablero                                                             */
 
+/* tres tonos del acento: en uso el más vivo, caché más oscura, confirmada más todavía */
+static void
+ram_legend(Ui *ui, int x, int y, int w, const BlockSeg *seg)
+{
+	struct { const char *s; long mb; } v[] = { { "en uso", sys.mem_used }, { "caché", sys.mem_cache }, { "confirmada", sys.mem_commit } };
+	for (int i = 0; i < 3; i++) {
+		char b[48];
+		snprintf(b, sizeof b, "%s %.1f", v[i].s, v[i].mb / 1024.0);
+		int tw = ui_text_width(ui->font_small, b);
+		if (tw + 13 > w) return;
+		ui_rect(ui, R(x, y + 5, 8, 8), 2, seg[i].color);
+		ui_text_in(ui, ui->font_small, R(x + 13, y, tw + 8, 18), b, ui->th.dim, -1);
+		x += tw + 27;
+		w -= tw + 27;
+	}
+}
+
 static void
 diagnostics(Ui *ui, Rect r)
 {
 	const Theme *t = &ui->th;
 	panel(ui, r, "DIAGNÓSTICO", false);
+	Rect gear = R(r.x + r.w - 32, r.y, 32, HEAD);
+	bool gh = ui_hover(ui, gear);
+	if (gh) ui_rect(ui, gear, 0, alpha(t->accent, 0x40));
+	ui_text_in(ui, ui->font, gear, "\U000f0493", gh ? t->fg : t->accent, 0);
+	if (gh) ui_text_in(ui, ui->font_small, R(gear.x - 210, gear.y, 204, HEAD), "Vanta Modules", t->fg, 1);
+	if (gh && ui->clicked) { ui_spawn("vanta-modules"); ui_quit(ui); return; }
 	struct { const char *icon, *label; int pct, hot; char val[48]; } g[5];
 	int n = 0;
 	if (sys.cpu_temp >= 0) {
@@ -370,6 +394,14 @@ diagnostics(Ui *ui, Rect r)
 		g[n].icon = "\U000f140b"; g[n].label = sys.watts_cpu ? "Energía CPU" : "Energía"; g[n].pct = (int)(sys.watts * 100 / (sys.watts_cpu ? 150 : 60)); g[n].hot = 90;
 		snprintf(g[n++].val, sizeof g[0].val, "%.1f W", sys.watts);
 	}
+	int ram = n;
+	long mt = MAX(1, sys.mem_total);
+	int up = (int)(sys.mem_used * 100 / mt), cp = (int)((sys.mem_used + sys.mem_cache) * 100 / mt);
+	BlockSeg seg[3] = {
+		{ up, up >= 90 ? t->warn : t->accent },
+		{ cp, mix(t->bg, t->accent, 0.60) },
+		{ (int)MIN(100, cp + MAX(0, sys.mem_commit - sys.mem_used) * 100 / mt), mix(t->bg, t->accent, 0.34) },
+	};
 	g[n].icon = "\U000f035b"; g[n].label = "Memoria"; g[n].pct = sys.mem_total ? (int)(sys.mem_used * 100 / sys.mem_total) : 0; g[n].hot = 90;
 	snprintf(g[n++].val, sizeof g[0].val, "%.1f / %.1f GB", sys.mem_used / 1024.0, sys.mem_total / 1024.0);
 	g[n].icon = "\U000f02ca"; g[n].label = "Disco"; g[n].pct = sys.disk_total ? (int)(sys.disk_used * 100 / sys.disk_total) : 0; g[n].hot = 92;
@@ -390,9 +422,12 @@ diagnostics(Ui *ui, Rect r)
 	if (mi >= 1440) snprintf(s[k++].val, sizeof s[0].val, "%ld d %ld h", mi / 1440, mi % 1440 / 60);
 	else snprintf(s[k++].val, sizeof s[0].val, "%ld h %ld min", mi / 60, mi % 60);
 
-	int y = r.y + HEAD + 10, free = r.h - HEAD - 10 - 8 - 13, mh = MIN(26, free / (n + k) + 2), sh = MIN(24, (free - n * mh) / k);
+	int y = r.y + HEAD + 10, free = r.h - HEAD - 10 - 8 - 13 - 18, mh = MIN(26, free / (n + k) + 2), sh = MIN(24, (free - n * mh) / k);
 	int x = r.x + 14, w = r.w - 28;
-	for (int i = 0; i < n; i++, y += mh) meter(ui, R(x, y, w, mh), g[i].icon, g[i].label, g[i].pct, g[i].hot, g[i].val);
+	for (int i = 0; i < n; i++, y += mh) {
+		meter(ui, R(x, y, w, mh), g[i].icon, g[i].label, g[i].pct, g[i].hot, g[i].val, i == ram ? seg : NULL);
+		if (i == ram) { ram_legend(ui, x + 114, y + mh - 2, w - 114, seg); y += 18; }
+	}
 	y += 6;
 	ui_rect(ui, R(x, y, w, 1), 0, alpha(t->accent, 0x40));
 	y += 7;
@@ -424,7 +459,7 @@ dashboard(Ui *ui)
 
 	/* la distro: abre el mapa */
 	r = R(PAD, PAD + top - dh, lw, dh);
-	const Node *me = &m.nd[m.me];
+	Node *me = &m.nd[m.me];
 	bool hot = ui_hover(ui, r);
 	panel(ui, r, "DISTRO", hot);
 	int cy = r.y + HEAD + (dh - HEAD) / 2 + 1;
@@ -569,7 +604,7 @@ draw_tree(Ui *ui, Rect all)
 	int rad = MAX(2, (int)MAX(NODE_R * m.z, MIN(10, rowh * 0.42)));
 	int tpx = rowh < 15 ? 0 : (int)MAX(13 * m.z, 11);
 	for (int i = 0; i < m.nn; i++) {
-		const Node *n = &m.nd[i];
+		Node *n = &m.nd[i];
 		int x = SX(n->x), y = SY(n->y);
 		bool mine = in_path(i, m.me), self = i == m.me, hot = focus >= 0 && in_path(i, focus);
 		int rr = self ? MAX(rad, m.z >= 0.4 ? 13 : 5) * 5 / 4 + 1 : mine ? MAX(rad, m.z >= 0.4 ? 13 : 5) : rad;
@@ -695,7 +730,7 @@ void
 sysmenu_frame(Ui *ui)
 {
 	if (!m.drawn) {
-		for (int i = 0; i < m.nn; i++) m.nd[i].has_logo = m.nd[i].d.glyph && has_glyph(ui->font_icon, m.nd[i].d.glyph);
+		for (int i = 0; i < m.nn; i++) find_logo(ui, &m.nd[i]);
 		m.drawn = true;
 	}
 	if (ui->key == XKB_KEY_Escape || (m.map && ui->key == XKB_KEY_BackSpace)) {

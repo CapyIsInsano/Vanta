@@ -10,8 +10,8 @@
 static bool ipc = false;
 // initially hide all bars
 static bool hidden = false;
-// initially draw all bars at the bottom
-static bool bottom = false;
+// side of the screen where the bars start
+static enum position position = PosTop;
 // hide vacant tags
 static bool hide_vacant = false;
 // vertical pixel padding above and below text

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Vanta Modules
+Comment=Prender y apagar reloj, clima, red, batería, sonido y demás
+Icon=preferences-system
+Exec=vanta-modules
+OnlyShowIn=dwl;
+Categories=Settings;

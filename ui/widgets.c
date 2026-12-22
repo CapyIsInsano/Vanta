@@ -23,6 +23,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "ui.h"
+#include "desk.h"
 
 #define TICK 5			/* s entre lecturas de /proc y de los archivos */
 #define WEATHER_AGE 1800	/* s: el clima se vuelve a pedir pasada media hora */
@@ -31,16 +32,17 @@
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-enum { W_CLOCK, W_SYSTEM, W_WEATHER, W_CALENDAR, W_MUSIC, W_NOTES, W_N };
+enum { W_CLOCK, W_SYSTEM, W_WEATHER, W_CALENDAR, W_MUSIC, W_NOTES, W_BATTERY, W_N };
 
 /* posición: esquina (tl tr bl br) + distancia a ella, así aguanta otra resolución */
-static const struct { const char *key, *name, *pos; } info[W_N] = {
-	{ "WIDGET_CLOCK", "Reloj", "tl 64 92 100 0" },
-	{ "WIDGET_SYSTEM", "Sistema", "tr 36 76 100 1" },
-	{ "WIDGET_WEATHER", "Clima", "tr 36 271 100 1" },
-	{ "WIDGET_CALENDAR", "Calendario", "tr 36 476 100 1" },
-	{ "WIDGET_MUSIC", "Música", "bl 64 56 100 1" },
-	{ "WIDGET_NOTES", "Notas", "bl 520 56 100 1" },
+static const struct { const char *key, *name, *pos, *module; } info[W_N] = {
+	{ "WIDGET_CLOCK", "Reloj", "tl 64 92 100 0", "MODULE_CLOCK" },
+	{ "WIDGET_SYSTEM", "Sistema", "tr 36 76 100 1", NULL },
+	{ "WIDGET_WEATHER", "Clima", "tr 36 271 100 1", NULL },
+	{ "WIDGET_CALENDAR", "Calendario", "tr 36 476 100 1", "MODULE_CALENDAR" },
+	{ "WIDGET_MUSIC", "Música", "bl 64 56 100 1", NULL },
+	{ "WIDGET_NOTES", "Notas", "bl 520 56 100 1", NULL },
+	{ "WIDGET_BATTERY", "Batería", "bl 64 202 100 1", "MODULE_BATTERY" },
 };
 
 typedef struct {
@@ -73,22 +75,16 @@ static struct {
 	time_t now;
 	char dir[512], notes[512];
 
-	/* sistema */
-	unsigned long long cpu_busy, cpu_total;
-	int cpu, ram, disk, temp;
+	Load sys;
+	Battery bat;
 
 	/* clima */
-	char city[128], place[160];
-	bool has_weather, is_day;
-	long wtime, wtry;
-	int temp_now, code;
-	struct { char date[12]; int code, hi, lo; } day[4];
-	int ndays;
+	char city[128];
+	Weather wx;
+	long wtry;
 
 	/* música */
-	char player[96], status[16], cover[512], title[200], artist[160];
-	long long len, pos;
-	long pos_at;
+	Music mu;
 	bool has_playerctl;
 	int music_wait;
 	pixman_image_t *cover_img;
@@ -181,6 +177,10 @@ conf_clear(int i)
 	return MAX(0, MIN(100, *v ? atoi(v) : conf_get_int("WIDGETS_TRANSPARENCY", 15)));
 }
 
+/* encendido, y su módulo también (vanta-module) */
+static bool
+conf_on(int i) { return conf_get_int(info[i].key, 1) && (!info[i].module || conf_get_int(info[i].module, 1)); }
+
 static void
 load_conf(void)
 {
@@ -189,7 +189,7 @@ load_conf(void)
 		s.w[i].clear = conf_clear(i);
 		char k[64];
 		snprintf(k, sizeof k, "%s_POS", info[i].key);
-		s.w[i].on = conf_get_int(info[i].key, 1) != 0;
+		s.w[i].on = conf_on(i);
 		parse_pos(&s.w[i], info[i].pos);
 		parse_pos(&s.w[i], conf_get(k, ""));
 		snprintf(k, sizeof k, "%s_OUTPUT", info[i].key);
@@ -205,7 +205,10 @@ save_conf(void)
 	for (int i = 0; i < W_N; i++) {
 		Widget *w = &s.w[i];
 		char k[64], v[64];
-		if (w->on != (conf_get_int(info[i].key, 1) != 0)) conf_set(info[i].key, w->on ? "1" : "0");
+		if (w->on != conf_on(i)) {
+			conf_set(info[i].key, w->on ? "1" : "0");
+			if (w->on && info[i].module) conf_set(info[i].module, "1");
+		}
 		snprintf(k, sizeof k, "%s_POS", info[i].key);
 		snprintf(v, sizeof v, "%c%c %d %d %d %d", w->bottom ? 'b' : 't', w->right ? 'r' : 'l',
 			 w->ox, w->oy, w->scale, w->card);
@@ -240,82 +243,38 @@ changed(const char *path, struct timespec *last)
 /* datos                                                               */
 
 static bool
-load_system(void)
+load_weather(void)
 {
-	int cpu = s.cpu, ram = s.ram, disk = s.disk, temp = -1;
-	FILE *f = fopen("/proc/stat", "r");
-	if (f) {
-		unsigned long long v[8] = { 0 }, tot = 0;
-		if (fscanf(f, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
-			   v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7) == 8) {
-			for (int i = 0; i < 8; i++) tot += v[i];
-			unsigned long long busy = tot - v[3] - v[4];
-			if (tot > s.cpu_total && busy >= s.cpu_busy)
-				cpu = (int)((busy - s.cpu_busy) * 100 / (tot - s.cpu_total));
-			s.cpu_busy = busy;
-			s.cpu_total = tot;
-		}
-		fclose(f);
-	}
-	if ((f = fopen("/proc/meminfo", "r"))) {
-		char line[128];
-		long tot = 0, avail = 0;
-		while (fgets(line, sizeof line, f)) {
-			if (sscanf(line, "MemTotal: %ld", &tot) == 1) continue;
-			if (sscanf(line, "MemAvailable: %ld", &avail) == 1) break;
-		}
-		fclose(f);
-		if (tot > 0) ram = (int)((tot - avail) * 100 / tot);
-	}
-	struct statvfs vf;
-	if (!statvfs("/", &vf) && vf.f_blocks)
-		disk = (int)(100 - (double)vf.f_bavail * 100 / vf.f_blocks);
-	static char zone[96];		/* se busca una vez */
-	static bool looked;
-	if (!looked) {
-		looked = true;
-		ui_cpu_temp_path(zone, sizeof zone);
-	}
-	if (*zone && (f = fopen(zone, "r"))) {
-		int v;
-		if (fscanf(f, "%d", &v) == 1) temp = v / 1000;
-		fclose(f);
-	}
-	bool ch = cpu != s.cpu || ram != s.ram || disk != s.disk || temp != s.temp;
-	s.cpu = cpu; s.ram = ram; s.disk = disk; s.temp = temp;
-	return ch;
+	char p[600];
+	desk_path(p, sizeof p, "clima");
+	if (!changed(p, &s.m_weather)) return false;
+	weather_read(&s.wx);
+	return true;
 }
 
 static bool
-load_weather(void)
+load_music(void)
 {
-	char p[600], line[256];
-	snprintf(p, sizeof p, "%s/clima", s.dir);
-	if (!changed(p, &s.m_weather)) return false;
-	s.has_weather = false;
-	s.ndays = 0;
-	s.wtime = 0;
-	FILE *f = fopen(p, "r");
-	if (!f) return true;
-	if (fgets(line, sizeof line, f)) {
-		line[strcspn(line, "\n")] = 0;
-		snprintf(s.place, sizeof s.place, "%.150s", line);
+	char p[600], old[512];
+	desk_path(p, sizeof p, "musica");
+	if (!changed(p, &s.m_music)) return false;
+	snprintf(old, sizeof old, "%s", s.mu.cover);
+	music_read(&s.mu);
+	if (strcmp(old, s.mu.cover)) {
+		if (s.cover_img) pixman_image_unref(s.cover_img);
+		s.cover_img = NULL;
+		s.cover_px = 0;
 	}
-	double t;
-	int day;
-	if (fgets(line, sizeof line, f) && sscanf(line, "%ld %lf %d %d", &s.wtime, &t, &s.code, &day) == 4) {
-		s.temp_now = (int)lround(t);
-		s.is_day = day;
-		s.has_weather = true;
-	}
-	while (s.ndays < 4 && fgets(line, sizeof line, f)) {
-		double hi, lo;
-		if (sscanf(line, "%11s %d %lf %lf", s.day[s.ndays].date, &s.day[s.ndays].code, &hi, &lo) != 4) break;
-		s.day[s.ndays].hi = (int)lround(hi);
-		s.day[s.ndays].lo = (int)lround(lo);
-		s.ndays++;
-	}
-	fclose(f);
+	return true;
+}
+
+static bool
+load_battery(void)
+{
+	Battery b;
+	ui_battery(&b);
+	if (!memcmp(&b, &s.bat, sizeof b)) return false;
+	s.bat = b;
 	return true;
 }
 
@@ -336,35 +295,6 @@ get_line(FILE *f, char *out, size_t cap)
 		}
 	}
 	free(l);
-}
-
-static bool
-load_music(void)
-{
-	char p[600], n[32], old[512];
-	snprintf(p, sizeof p, "%s/musica", s.dir);
-	if (!changed(p, &s.m_music)) return false;
-	snprintf(old, sizeof old, "%s", s.cover);
-	*s.player = *s.status = *s.cover = *s.title = *s.artist = 0;
-	s.len = s.pos = 0;
-	FILE *f = fopen(p, "r");
-	if (f) {
-		get_line(f, s.player, sizeof s.player);
-		get_line(f, s.status, sizeof s.status);
-		get_line(f, n, sizeof n); s.len = atoll(n);
-		get_line(f, n, sizeof n); s.pos = atoll(n);
-		get_line(f, n, sizeof n); s.pos_at = atol(n);
-		get_line(f, s.cover, sizeof s.cover);
-		get_line(f, s.title, sizeof s.title);
-		get_line(f, s.artist, sizeof s.artist);
-		fclose(f);
-	}
-	if (strcmp(old, s.cover)) {
-		if (s.cover_img) pixman_image_unref(s.cover_img);
-		s.cover_img = NULL;
-		s.cover_px = 0;
-	}
-	return true;
 }
 
 static bool
@@ -392,7 +322,7 @@ load_notes(void)
 static int scale_now = 100;
 static int k(int v) { return (v * scale_now + (v >= 0 ? 50 : -50)) / 100; }
 
-static uint32_t alpha(uint32_t c, int a) { return (c & ~0xffu) | (uint32_t)a; }
+#define alpha ui_alpha
 
 static void
 card(Ui *ui, Rect r, int clear)
@@ -418,11 +348,6 @@ text(Ui *ui, struct fcft_font *f, int x, int y, const char *t, uint32_t c, int m
 	}
 	return ui_text(ui, f, x, y, t, c, maxw);
 }
-
-static const char *days_long[] = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
-static const char *days_short[] = { "dom", "lun", "mar", "mié", "jue", "vie", "sáb" };
-static const char *months[] = { "enero", "febrero", "marzo", "abril", "mayo", "junio", "julio",
-				"agosto", "septiembre", "octubre", "noviembre", "diciembre" };
 
 static void
 clock_strings(char *hh, char *mm, char *ap, char *date, size_t cap)
@@ -475,7 +400,7 @@ draw_system(Ui *ui, Rect r)
 {
 	title(ui, r, "Sistema", NULL);
 	const char *lab[] = { "CPU", "RAM", "Disco", "Temp" };
-	int v[] = { s.cpu, s.ram, s.disk, s.temp }, hot[] = { 90, 90, 92, 85 };
+	int v[] = { s.sys.cpu, s.sys.ram, s.sys.disk, s.sys.temp }, hot[] = { 90, 90, 92, 85 };
 	struct fcft_font *f = font(110, 'n', scale_now);
 	for (int i = 0; i < 4; i++) {
 		char b[16];
@@ -488,67 +413,14 @@ draw_system(Ui *ui, Rect r)
 	}
 }
 
-static const char *
-weather_text(int c)
-{
-	switch (c) {
-	case 0: return "Despejado";
-	case 1: return "Casi despejado";
-	case 2: return "Parcialmente nublado";
-	case 3: return "Nublado";
-	case 45: case 48: return "Niebla";
-	case 51: case 53: case 55: return "Llovizna";
-	case 56: case 57: case 66: case 67: return "Lluvia helada";
-	case 61: return "Lluvia ligera";
-	case 63: return "Lluvia";
-	case 65: return "Lluvia fuerte";
-	case 71: case 73: case 75: case 77: return "Nieve";
-	case 80: case 81: return "Chubascos";
-	case 82: return "Chubascos fuertes";
-	case 85: case 86: return "Chubascos de nieve";
-	case 95: case 97: return "Tormenta";
-	case 96: case 99: return "Tormenta con granizo";
-	}
-	return "Clima";
-}
-
-static void
-weather_icon(Ui *ui, int x, int y, int c, bool day)
-{
-	const Theme *t = &ui->th;
-	bool rain = (c >= 51 && c <= 67) || (c >= 80 && c <= 82), snow = (c >= 71 && c <= 77) || c == 85 || c == 86;
-	bool storm = c >= 95, fog = c == 45 || c == 48, cloud = c >= 2;
-	if (c <= 2) {
-		Rect sun = c == 2 ? R(x + k(16), y, k(24), k(24)) : R(x + k(6), y + k(4), k(30), k(30));
-		ui_rect(ui, sun, sun.w / 2, t->accent);
-		if (!day)	/* luna: un mordisco del color de la tarjeta */
-			ui_rect(ui, R(sun.x + sun.w / 3, sun.y - sun.w / 8, sun.w * 5 / 6, sun.w * 5 / 6), sun.w / 2, t->bg | 0xff);
-	}
-	if (cloud) {
-		int cy = y + ((rain || snow || storm || fog) ? k(4) : k(12));
-		uint32_t col = t->fg | 0xff;
-		ui_rect(ui, R(x + k(8), cy, k(22), k(22)), k(11), col);
-		ui_rect(ui, R(x, cy + k(7), k(18), k(17)), k(8), col);
-		ui_rect(ui, R(x + k(20), cy + k(6), k(20), k(18)), k(9), col);
-		ui_rect(ui, R(x + k(8), cy + k(12), k(24), k(12)), k(3), col);
-		for (int i = 0; i < 3; i++) {
-			int dx = x + k(9 + i * 11), dy = cy + k(28);
-			if (storm && i == 1) ui_rect(ui, R(dx - k(1), dy - k(2), k(5), k(12)), 1, t->warn);
-			else if (rain || storm) ui_rect(ui, R(dx, dy, MAX(2, k(3)), k(8)), k(1), t->accent);
-			else if (snow) ui_rect(ui, R(dx, dy + k(i % 2 ? 4 : 0), k(5), k(5)), k(2), col);
-		}
-		if (fog) for (int i = 0; i < 2; i++) ui_rect(ui, R(x + k(2 + i * 4), cy + k(28 + i * 6), k(32), MAX(2, k(3))), k(1), t->dim);
-	}
-}
-
 static void
 draw_weather(Ui *ui, Rect r)
 {
 	struct fcft_font *f = font(110, 'n', scale_now);
 	char right[200] = "";
-	if (s.has_weather) {
-		long age = (long)s.now - s.wtime;
-		snprintf(right, sizeof right, "%.*s", (int)strcspn(s.place, ","), s.place);
+	if (s.wx.ok) {
+		long age = (long)s.now - s.wx.at;
+		snprintf(right, sizeof right, "%.*s", (int)strcspn(s.wx.place, ","), s.wx.place);
 		if (age > 3 * 3600) {	/* sin conexión hace rato: que se note */
 			size_t l = strlen(right);
 			if (age < 48 * 3600) snprintf(right + l, sizeof right - l, "  ·  hace %ld h", age / 3600);
@@ -556,19 +428,19 @@ draw_weather(Ui *ui, Rect r)
 		}
 	}
 	title(ui, r, "Clima", right);
-	if (!*s.city || !s.has_weather) {
+	if (!*s.city || !s.wx.ok) {
 		Rect b = R(r.x + k(20), r.y + k(60), r.w - k(40), k(28));
 		ui_text_in(ui, f, b, *s.city ? "Buscando el clima…" : "Falta tu ciudad", ui->th.fg, 0);
 		b.y += k(28);
 		ui_text_in(ui, font(95, 'n', scale_now), b, *s.city ? s.city : "Ajustes > Complementos > Ubicación", ui->th.dim, 0);
 		return;
 	}
-	weather_icon(ui, r.x + k(26), r.y + k(56), s.code, s.is_day);
+	weather_icon(ui, r.x + k(26), r.y + k(56), scale_now, s.wx.code, s.wx.is_day);
 	char b[48];
-	snprintf(b, sizeof b, "%d°", s.temp_now);
+	snprintf(b, sizeof b, "%d°", s.wx.temp);
 	int w = ui_text(ui, font(330, 'l', scale_now), r.x + k(90), r.y + k(48), b, ui->th.fg, 0);
 	/* descripción en una o dos líneas */
-	const char *d = weather_text(s.code), *sp = strchr(d, ' ');
+	const char *d = weather_text(s.wx.code), *sp = strchr(d, ' ');
 	int dx = r.x + k(90) + w + k(18), dw = r.x + r.w - k(16) - dx;
 	if (ui_text_width(f, d) > dw && sp) {
 		snprintf(b, sizeof b, "%.*s", (int)(sp - d), d);
@@ -583,15 +455,15 @@ draw_weather(Ui *ui, Rect r)
 	localtime_r(&s.now, &tm);
 	strftime(today, sizeof today, "%Y-%m-%d", &tm);
 	int col = 0, cw = (r.w - k(40)) / 3;
-	for (int i = 0; i < s.ndays && col < 3; i++) {
+	for (int i = 0; i < s.wx.ndays && col < 3; i++) {
 		struct tm dt = { 0 };
-		if (strcmp(s.day[i].date, today) <= 0) continue;
-		if (sscanf(s.day[i].date, "%d-%d-%d", &dt.tm_year, &dt.tm_mon, &dt.tm_mday) != 3) continue;
+		if (strcmp(s.wx.day[i].date, today) <= 0) continue;
+		if (sscanf(s.wx.day[i].date, "%d-%d-%d", &dt.tm_year, &dt.tm_mon, &dt.tm_mday) != 3) continue;
 		dt.tm_year -= 1900; dt.tm_mon--; dt.tm_hour = 12; dt.tm_isdst = -1;
 		mktime(&dt);
 		Rect c = R(r.x + k(20) + col * cw, r.y + k(127), cw, k(22));
 		ui_text_in(ui, f, c, days_short[dt.tm_wday], ui->th.dim, 0);
-		snprintf(b, sizeof b, "%d° / %d°", s.day[i].hi, s.day[i].lo);
+		snprintf(b, sizeof b, "%d° / %d°", s.wx.day[i].hi, s.wx.day[i].lo);
 		c.y += k(22);
 		ui_text_in(ui, f, c, b, ui->th.fg, 0);
 		col++;
@@ -639,14 +511,6 @@ draw_calendar(Ui *ui, Rect r)
 static Rect
 music_btn(Rect r, int i) { return R(r.x + r.w - k(120) + i * k(34), r.y + k(48), k(34), k(34)); }
 
-static int
-music_pct(void)
-{
-	if (s.len <= 0) return 0;
-	long long p = s.pos + (!strcmp(s.status, "Playing") ? ((long long)s.now - s.pos_at) * 1000000LL : 0);
-	return (int)MAX(0, MIN(100, p * 100 / s.len));
-}
-
 static void
 round_corners(pixman_image_t *img, int rad)
 {
@@ -669,11 +533,11 @@ static void
 draw_music(Ui *ui, Rect r)
 {
 	Rect cv = R(r.x + k(20), r.y + k(19), k(92), k(92));
-	bool any = *s.title || *s.player;
-	if (*s.cover && s.cover_px != cv.w) {
+	bool any = *s.mu.title || *s.mu.player;
+	if (*s.mu.cover && s.cover_px != cv.w) {
 		if (s.cover_img) pixman_image_unref(s.cover_img);
 		struct stat st;
-		s.cover_img = !stat(s.cover, &st) && S_ISREG(st.st_mode) && st.st_size > 0 ? ui_load_image(s.cover, cv.w, cv.w) : NULL;
+		s.cover_img = !stat(s.mu.cover, &st) && S_ISREG(st.st_mode) && st.st_size > 0 ? ui_load_image(s.mu.cover, cv.w, cv.w) : NULL;
 		if (s.cover_img) round_corners(s.cover_img, k(12));
 		s.cover_px = cv.w;
 		malloc_trim(0);
@@ -691,10 +555,10 @@ draw_music(Ui *ui, Rect r)
 			ui->th.dim, r.w - k(150));
 		return;
 	}
-	ui_text(ui, font(135, 'n', scale_now), x, r.y + k(33), *s.title ? s.title : s.player, ui->th.fg, w);
-	ui_text(ui, font(110, 'n', scale_now), x, r.y + k(60), s.artist, ui->th.dim, w);
-	if (s.len > 0) bar(ui, R(x, r.y + k(93), w, MAX(3, k(5))), music_pct(), ui->th.accent);
-	const char *g[] = { "\U000f04ae", !strcmp(s.status, "Playing") ? "\U000f03e4" : "\U000f040a", "\U000f04ad" };
+	ui_text(ui, font(135, 'n', scale_now), x, r.y + k(33), *s.mu.title ? s.mu.title : s.mu.player, ui->th.fg, w);
+	ui_text(ui, font(110, 'n', scale_now), x, r.y + k(60), s.mu.artist, ui->th.dim, w);
+	if (s.mu.len > 0) bar(ui, R(x, r.y + k(93), w, MAX(3, k(5))), music_pct(&s.mu, s.now), ui->th.accent);
+	const char *g[] = { "\U000f04ae", music_playing(&s.mu) ? "\U000f03e4" : "\U000f040a", "\U000f04ad" };
 	for (int i = 0; i < 3; i++) {
 		Rect b = music_btn(r, i);
 		if (s.hover == i + 1) ui_rect(ui, b, k(9), alpha(ui->th.accent, 0x44));
@@ -713,6 +577,21 @@ draw_notes(Ui *ui, Rect r)
 	if (!s.nnotes) ui_text(ui, f, r.x + k(20), r.y + k(50), "Clic para escribir", ui->th.dim, r.w - k(40));
 	for (int i = 0; i < s.nnotes; i++)
 		ui_text(ui, f, r.x + k(20), r.y + k(50 + i * 24), s.note[i], ui->th.fg, r.w - k(40));
+}
+
+static void
+draw_battery(Ui *ui, Rect r)
+{
+	char b[64];
+	if (!s.bat.present) {	/* PC de torre */
+		ui_text_in(ui, font(330, 'l', scale_now), r, "AC", ui->th.fg, 0);
+		return;
+	}
+	battery_icon(ui, R(r.x + k(20), r.y + k(26), k(72), k(38)), &s.bat);
+	snprintf(b, sizeof b, "%d%%", s.bat.pct);
+	ui_text_in(ui, font(260, 'l', scale_now), R(r.x + k(110), r.y + k(14), r.w - k(126), k(40)), b, ui->th.fg, -1);
+	battery_text(&s.bat, b, sizeof b);
+	ui_text_in(ui, font(100, 'n', scale_now), R(r.x + k(110), r.y + k(54), r.w - k(126), k(22)), b, ui->th.dim, -1);
 }
 
 static void
@@ -742,8 +621,21 @@ widget_size(int i, int *w, int *h)
 		break;
 	}
 	case W_MUSIC: *w = k(430); *h = k(130); break;
+	case W_BATTERY: *w = k(s.bat.present ? 300 : 130); *h = k(90); break;
 	default: *w = k(330); *h = k(58 + 24 * MAX(3, s.nnotes)); break;
 	}
+}
+
+/* la pantalla sin la franja de la barra: al cambiarla de lado no tapa nada */
+static Rect
+area(Ui *ui)
+{
+	int e = ui_bar_edge(), n = ui_bar_space() + 8;
+	Rect a = R(0, 0, ui->w, ui->h);
+	if (e == UI_LEFT || e == UI_RIGHT) a.w -= n; else a.h -= n;
+	if (e == UI_LEFT) a.x = n;
+	if (e == UI_TOP) a.y = n;
+	return a;
 }
 
 static void
@@ -757,8 +649,9 @@ layout(Ui *ui)
 		int ww, hh;
 		widget_size(i, &ww, &hh);
 		int x = w->right ? ui->w - w->ox - ww : w->ox, y = w->bottom ? ui->h - w->oy - hh : w->oy;
-		x = MAX(0, MIN(x, ui->w - ww));
-		y = MAX(0, MIN(y, ui->h - hh));
+		Rect a = area(ui);
+		x = MAX(a.x, MIN(x, a.x + a.w - ww));
+		y = MAX(a.y, MIN(y, a.y + a.h - hh));
 		w->r = R(x, y, ww, hh);
 	}
 }
@@ -780,6 +673,7 @@ draw(Ui *ui, int i)
 	case W_CALENDAR: draw_calendar(ui, w->r); break;
 	case W_MUSIC: draw_music(ui, w->r); break;
 	case W_NOTES: draw_notes(ui, w->r); break;
+	case W_BATTERY: draw_battery(ui, w->r); break;
 	}
 	ui->shadow = 0;
 }
@@ -800,24 +694,11 @@ static int
 hit(void)
 {
 	Widget *m = &s.w[W_MUSIC], *n = &s.w[W_NOTES];
-	if (m->on && *s.player) {
+	if (m->on && *s.mu.player) {
 		scale_now = m->scale;
 		for (int i = 0; i < 3; i++) if (ui_hover(&scr[m->scr].ui, music_btn(m->r, i))) return i + 1;
 	}
 	return n->on && ui_hover(&scr[n->scr].ui, n->r) ? 10 : 0;
-}
-
-static void
-shq(char *out, size_t cap, const char *in)
-{
-	size_t o = 0;
-	out[o++] = '\'';
-	for (; *in && o + 6 < cap; in++) {
-		if (*in == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
-		else out[o++] = *in;
-	}
-	out[o++] = '\'';
-	out[o] = 0;
 }
 
 static void
@@ -827,12 +708,12 @@ click(int h)
 	if (h == 10) {
 		int fd = open(s.notes, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
 		if (fd >= 0) close(fd);
-		shq(q, sizeof q, s.notes);
+		ui_shq(q, sizeof q, s.notes);
 		snprintf(cmd, sizeof cmd, "exec vanta-open editor %s", q);
 		ui_spawn(cmd);
 	} else if (h) {
 		static const char *c[] = { "previous", "play-pause", "next" };
-		shq(q, sizeof q, s.player);
+		ui_shq(q, sizeof q, s.mu.player);
 		snprintf(cmd, sizeof cmd, "exec vanta-widget-music %s %s", c[h - 1], q);
 		ui_spawn(cmd);
 		s.soon = time(NULL) + 1;
@@ -847,7 +728,7 @@ daemon_frame(Ui *ui, void *data)
 	Rect in[4];
 	int n = 0;
 	int me = (int)(screen_of(ui) - scr);
-	if (s.w[W_MUSIC].on && s.w[W_MUSIC].scr == me && *s.player) {
+	if (s.w[W_MUSIC].on && s.w[W_MUSIC].scr == me && *s.mu.player) {
 		scale_now = s.w[W_MUSIC].scale;
 		for (int i = 0; i < 3; i++) in[n++] = music_btn(s.w[W_MUSIC].r, i);
 	}
@@ -983,21 +864,22 @@ daemon_idle(Ui *u0, void *data)
 			s.told = true;
 		}
 
-	if (s.w[W_SYSTEM].on && load_system() && !full) refresh(W_SYSTEM);
+	if (s.w[W_SYSTEM].on && load_read(&s.sys) && !full) refresh(W_SYSTEM);
+	if (s.w[W_BATTERY].on && load_battery() && !full) refresh(W_BATTERY);
 	if (s.w[W_NOTES].on && load_notes() && !full) refresh(W_NOTES);
 	if (s.w[W_WEATHER].on) {
 		if (load_weather() && !full) refresh(W_WEATHER);
-		if (*s.city && s.now - s.wtime > WEATHER_AGE && s.now - s.wtry > WEATHER_RETRY) {
+		if (*s.city && s.now - s.wx.at > WEATHER_AGE && s.now - s.wtry > WEATHER_RETRY) {
 			s.wtry = s.now;
 			ui_spawn("exec vanta-weather update >/dev/null 2>&1");
 		}
 	}
 	if (s.w[W_MUSIC].on) {
-		bool playing = !strcmp(s.status, "Playing");
+		bool playing = music_playing(&s.mu);
 		if ((load_music() || playing) && !full) refresh(W_MUSIC);
 		/* sonando: cada 5 s; en silencio: cada 15 */
 		if (s.has_playerctl && --s.music_wait <= 0) {
-			s.music_wait = !strcmp(s.status, "Playing") ? 1 : 3;
+			s.music_wait = music_playing(&s.mu) ? 1 : 3;
 			ui_spawn("exec vanta-widget-music");
 		}
 	}
@@ -1027,8 +909,9 @@ daemon_idle(Ui *u0, void *data)
 static void
 set_pos(Ui *ui, Widget *w, int x, int y)
 {
-	x = MAX(0, MIN(x, ui->w - w->r.w));
-	y = MAX(0, MIN(y, ui->h - w->r.h));
+	Rect a = area(ui);
+	x = MAX(a.x, MIN(x, a.x + a.w - w->r.w));
+	y = MAX(a.y, MIN(y, a.y + a.h - w->r.h));
 	w->right = x + w->r.w / 2 > ui->w / 2;
 	w->bottom = y + w->r.h / 2 > ui->h / 2;
 	w->ox = w->right ? ui->w - x - w->r.w : x;
@@ -1290,7 +1173,7 @@ load_wall(Screen *sc)
 	else if (!strncmp(w, "$HOME", 5) && home) snprintf(p, sizeof p, "%s%s", home, w + 5);
 	else snprintf(p, sizeof p, "%s", w);
 	if (*p && !(sc->wall = ui_load_image(p, sc->ui.w, sc->ui.h))) {	/* video: un fotograma */
-		shq(q, sizeof q, p);
+		ui_shq(q, sizeof q, p);
 		snprintf(cmd, sizeof cmd, "vanta-wallpaper still %s 2>/dev/null", q);
 		if (!ui_run_cmd(cmd, out, sizeof out)) {
 			out[strcspn(out, "\n")] = 0;
@@ -1352,11 +1235,10 @@ sig(int n, void (*fn)(int))
 int
 main(int argc, char **argv)
 {
-	const char *cmd = argc > 1 ? argv[1] : "", *home = getenv("HOME"), *xc = getenv("XDG_CACHE_HOME");
-	if (xc && *xc) snprintf(s.dir, sizeof s.dir, "%s/vanta/widgets", xc);
-	else snprintf(s.dir, sizeof s.dir, "%s/.cache/vanta/widgets", home ? home : "/tmp");
+	const char *cmd = argc > 1 ? argv[1] : "";
+	desk_path(s.dir, sizeof s.dir, "");
 	char mk[600], q[540];
-	shq(q, sizeof q, s.dir);
+	ui_shq(q, sizeof q, s.dir);
 	snprintf(mk, sizeof mk, "mkdir -p %s", q);
 	if (access(s.dir, W_OK) && system(mk)) {}
 	snprintf(s.notes, sizeof s.notes, "%s", conf_path());
@@ -1391,18 +1273,19 @@ main(int argc, char **argv)
 
 	s.now = time(NULL);
 	s.sel = s.drag = s.guide_x = s.guide_y = -1;
-	s.temp = -1;
+	s.sys.temp = -1;
 	s.m_weather.tv_nsec = s.m_music.tv_nsec = s.m_notes.tv_nsec = s.m_conf.tv_nsec = -1;
 	s.has_playerctl = system("command -v playerctl >/dev/null 2>&1") == 0;
 	/* sin ningún monitor (tapa cerrada, todo apagado) se espera; sin dwl, se sale */
 	while ((s.nouts = ui_list_outputs(s.outs, 8)) == 0 && !s.edit && !got_term) nap(2000);
 	if (s.nouts <= 0) return s.nouts < 0;
-	load_system();
+	load_read(&s.sys);
 	nap(120);		/* dos muestras para que la CPU no salga en 0 */
-	load_system();
+	load_read(&s.sys);
 	load_weather();
 	load_music();
 	load_notes();
+	load_battery();
 	changed(conf_path(), &s.m_conf);
 
 	if (s.edit) {

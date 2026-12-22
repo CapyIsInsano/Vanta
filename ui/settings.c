@@ -2,6 +2,8 @@
  * Everything lives in ~/.config/vanta/vanta.conf (+ keys.conf), which the
  * sh scripts read, so this program holds no state of its own. */
 #include <ctype.h>
+#include <limits.h>
+#include <math.h>
 #include <dirent.h>
 #include <pwd.h>
 #include <stdio.h>
@@ -25,7 +27,8 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.7.1"
+#define VERSION "0.8"
+#define VERSION_NAME "Engranaje"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f03d7", "\U000f02fc" };
@@ -659,11 +662,14 @@ page_general(Ui *ui)
 	if (conf_choice(ui, "Formato de hora", NULL, "CLOCK_FMT", fv, fn, 2))
 		ui_spawn("vanta-status -r");
 	{
-		Rect c = row(ui, "Barra abajo", "Se mueve al instante");
-		bool v = conf_get_int("BAR_BOTTOM", 0);
-		if (ui_toggle(ui, c, &v)) {
-			conf_set("BAR_BOTTOM", v ? "1" : "0");
-			ui_spawn(v ? "dwlb -set-bottom all" : "dwlb -set-top all");
+		static const char *pv[] = { "top", "bottom", "left", "right" }, *pn[] = { "Arriba", "Abajo", "Izquierda", "Derecha" };
+		int p = ui_bar_edge(), was = p;
+		Rect c = row(ui, "Posición de la barra", "Se mueve al instante");
+		if (ui_choice(ui, c, pn, 4, &p) && p != was) {
+			char cmd[200];
+			conf_set("BAR_POSITION", pv[p]);
+			snprintf(cmd, sizeof cmd, "dwlb -set-pos all %s; vanta-status -r; vanta-theme apply >/dev/null 2>&1; exec vanta-widgets", pv[p]);
+			ui_spawn(cmd);
 		}
 	}
 	{
@@ -671,8 +677,8 @@ page_general(Ui *ui)
 		conf_choice(ui, "Ventana enfocada", "Icono + nombre, o el título entero (al volver a entrar)", "BAR_TITLE", tv, tn, 2);
 	}
 	conf_toggle(ui, "Ocultar tags vacíos", "Al volver a entrar a la sesión", "BAR_HIDE_VACANT", 1);
-	conf_stepper(ui, "Separación de arriba", "Píxeles (al volver a entrar)", "BAR_MARGIN_TOP", 8, 0, 60, 2);
-	conf_stepper(ui, "Separación de los lados", "Píxeles (al volver a entrar)", "BAR_MARGIN_SIDE", 10, 0, 200, 2);
+	conf_stepper(ui, "Separación del borde", "Píxeles (al volver a entrar)", "BAR_MARGIN_TOP", 8, 0, 60, 2);
+	conf_stepper(ui, "Separación de las puntas", "Píxeles (al volver a entrar)", "BAR_MARGIN_SIDE", 10, 0, 200, 2);
 	conf_stepper(ui, "Redondeo", "Radio de las esquinas", "BAR_RADIUS", 12, 0, 30, 1);
 	conf_stepper(ui, "Líneas del centro", "Largo en píxeles, 0 = sin líneas", "BAR_CENTER_LINES", 140, 0, 400, 20);
 	section(ui, "ESTADO");
@@ -1048,6 +1054,147 @@ apply_outputs(void)
 	toast("Pantallas aplicadas y guardadas en monitors.sh%s", "");
 }
 
+/* tamaño que ocupa en el escritorio: resolución entre escala, girada si toca */
+static Rect
+out_rect(Ui *ui, const Output *o)
+{
+	Rect r = { atoi(o->x), atoi(o->y), 0, 0 };
+	if (!o->nmodes || sscanf(o->modes[o->mode], "%dx%d", &r.w, &r.h) != 2) {	/* sin lista de modos: lo que diga el compositor */
+		const char *n;
+		r.w = 1920; r.h = 1080;
+		for (int i = 0; (n = ui_output_name(ui, i)); i++)
+			if (!strcmp(n, o->name)) { Rect q = ui_output_rect(ui, i); if (q.w > 0 && q.h > 0) { r.w = q.w; r.h = q.h; } return r; }
+		return r;
+	}
+	if (o->transform & 1) { int t = r.w; r.w = r.h; r.h = t; }
+	r.w = r.w * 100 / MAX(1, o->scale100);
+	r.h = r.h * 100 / MAX(1, o->scale100);
+	return r;
+}
+
+static bool
+crosses(Rect a, Rect b)
+{
+	return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/* el sitio válido más cercano a donde lo sueltas: pegado a otro monitor, sin
+ * encimarse, y alineado si queda a menos de "near" */
+static Rect
+snap(Rect me, const Rect *o, int n, int near)
+{
+	Rect best = me;
+	double bd = -1;
+	for (int i = 0; i < n; i++) for (int side = 0; side < 4; side++) {
+		Rect c = me;
+		bool v = side < 2;	/* a los lados: se desliza en vertical */
+		if (side == 0) c.x = o[i].x - me.w;
+		if (side == 1) c.x = o[i].x + o[i].w;
+		if (side == 2) c.y = o[i].y - me.h;
+		if (side == 3) c.y = o[i].y + o[i].h;
+		int *p = v ? &c.y : &c.x, len = v ? me.h : me.w, a = v ? o[i].y : o[i].x, al = v ? o[i].h : o[i].w;
+		*p = MAX(a - len + 100, MIN(*p, a + al - 100));	/* que el ratón pueda pasar */
+		int line[3] = { a, a + al - len, a + (al - len) / 2 };
+		for (int k = 0; k < 3; k++) if (abs(*p - line[k]) <= near) { *p = line[k]; break; }
+		bool hit = false;
+		for (int k = 0; k < n; k++) hit |= crosses(c, o[k]);
+		double d = hypot(c.x - me.x, c.y - me.y);
+		if (!hit && (bd < 0 || d < bd)) { bd = d; best = c; }
+	}
+	return best;
+}
+
+/* que la esquina de arriba a la izquierda del conjunto sea 0,0 */
+static void
+normalize(void)
+{
+	int mx = INT_MAX, my = INT_MAX;
+	for (int i = 0; i < s.nout; i++) if (s.out[i].enabled) { mx = MIN(mx, atoi(s.out[i].x)); my = MIN(my, atoi(s.out[i].y)); }
+	for (int i = 0; i < s.nout; i++) if (s.out[i].enabled) {
+		snprintf(s.out[i].x, sizeof s.out[i].x, "%d", atoi(s.out[i].x) - mx);
+		snprintf(s.out[i].y, sizeof s.out[i].y, "%d", atoi(s.out[i].y) - my);
+	}
+}
+
+/* los monitores a escala: se arrastran para acomodarlos */
+static void
+screens_map(Ui *ui)
+{
+	static int held = -1, gx, gy;		/* agarrado, y de dónde */
+	static double k, ox, oy;		/* escritorio * k + o = ventana; quieto mientras arrastras */
+	const Theme *t = &ui->th;
+	Rect box = R(CX, cy, CW, 236), r[MAX_OUT];
+	ui_rect(ui, box, 10, ui_alpha(t->accent, 0x0c));
+	ui_border(ui, box, 10, ui_alpha(t->accent, 0x40));
+	int x0 = INT_MAX, y0 = INT_MAX, x1 = INT_MIN, y1 = INT_MIN, on = 0;
+	for (int i = 0; i < s.nout; i++) {
+		r[i] = out_rect(ui, &s.out[i]);
+		if (!s.out[i].enabled) continue;
+		on++;
+		x0 = MIN(x0, r[i].x); y0 = MIN(y0, r[i].y);
+		x1 = MAX(x1, r[i].x + r[i].w); y1 = MAX(y1, r[i].y + r[i].h);
+	}
+	cy += box.h + 8;
+	if (held >= 0 && (held >= s.nout || !s.out[held].enabled)) held = -1;
+	if (!on) return;
+	if (held < 0) {
+		/* con sitio alrededor para poder soltarlos a cualquier lado */
+		k = MIN((box.w - 60.0) / ((x1 - x0) * 1.35), (box.h - 40.0) / ((y1 - y0) * 1.35));
+		ox = box.x + (box.w - (x1 - x0) * k) / 2 - x0 * k;
+		oy = box.y + (box.h - (y1 - y0) * k) / 2 - y0 * k;
+	}
+#define M(q) R((int)(ox + (q).x * k), (int)(oy + (q).y * k), (int)((q).w * k), (int)((q).h * k))
+	if (ui->pressed && on > 1 && ui_hover(ui, box)) for (int i = 0; i < s.nout; i++)
+		if (s.out[i].enabled && ui_hover(ui, M(r[i]))) { held = i; gx = ui->mx; gy = ui->my; }
+
+	Rect to = { 0, 0, 0, 0 };
+	if (held >= 0) {
+		Rect o[MAX_OUT];
+		int n = 0;
+		for (int i = 0; i < s.nout; i++) if (i != held && s.out[i].enabled) o[n++] = r[i];
+		bool moved = abs(ui->mx - gx) + abs(ui->my - gy) > 4;
+		if (moved && ui->mx > -1) { r[held].x += (int)((ui->mx - gx) / k); r[held].y += (int)((ui->my - gy) / k); }
+		to = moved ? snap(r[held], o, n, (int)(12 / k)) : r[held];
+		if (!ui->mdown) {
+			if (moved) {
+				snprintf(s.out[held].x, sizeof s.out[held].x, "%d", to.x);
+				snprintf(s.out[held].y, sizeof s.out[held].y, "%d", to.y);
+				normalize();
+				toast("Pulsa Aplicar para usar esta posición%s", "");
+			}
+			held = -1;
+			ui->dirty = true;	/* a dibujar ya en su sitio */
+			for (int i = 0; i < s.nout; i++) r[i] = out_rect(ui, &s.out[i]);
+		}
+	}
+	/* lo que se salga del cuadro no tapa el resto de la página */
+	Rect view = R(SIDE_W, TOP, ui->w - SIDE_W, ui->h - TOP - 16), cut = box;
+	cut.y = MAX(box.y, view.y);
+	cut.h = MAX(0, MIN(box.y + box.h, view.y + view.h) - cut.y);
+	ui_clip(ui, &cut);
+	if (held >= 0) ui_rect(ui, M(to), 6, ui_alpha(t->accent, 0x30));	/* dónde va a quedar */
+	for (int pass = 0; pass < 2; pass++) for (int i = 0; i < s.nout; i++) {
+		if (!s.out[i].enabled || (i == held) != pass) continue;	/* el agarrado, encima */
+		Rect q = M(r[i]);
+		q.w -= 2; q.h -= 2;
+		bool h = i == held || (held < 0 && ui_hover(ui, q) && on > 1);
+		ui_rect(ui, q, 6, ui_alpha(ui_mix(t->bg, t->accent, h ? 0.42 : 0.24), i == held ? 0xd8 : 0xff));
+		ui_border(ui, q, 6, h ? t->accent : ui_alpha(t->accent, 0xa0));
+		char b[48];
+		Rect p = i == held ? to : r[i];
+		int mid = q.y + q.h / 2;
+		ui_text_in(ui, ui->font, R(q.x + 4, mid - 28, q.w - 8, 22), s.out[i].name, t->fg, 0);
+		snprintf(b, sizeof b, "%d × %d", r[i].w, r[i].h);
+		ui_text_in(ui, ui->font_small, R(q.x + 4, mid - 7, q.w - 8, 18), b, t->dim, 0);
+		snprintf(b, sizeof b, "%d, %d", p.x, p.y);
+		ui_text_in(ui, ui->font_small, R(q.x + 4, mid + 11, q.w - 8, 18), b, h ? t->accent : t->dim, 0);
+	}
+#undef M
+	ui_clip(ui, &view);
+	ui_text(ui, ui->font_small, CX, cy, on > 1 ? "Arrástralos para acomodarlos como están en tu escritorio y pulsa Aplicar." : "Con otra pantalla conectada, aquí se acomodan arrastrando.", t->dim, CW - 170);
+	cy += 26;
+}
+
 static void
 page_screens(Ui *ui)
 {
@@ -1057,6 +1204,11 @@ page_screens(Ui *ui)
 		return;
 	}
 	if (!s.nout) { ui_text(ui, ui->font, CX, cy, "No encontré pantallas.", ui->th.dim, 0); cy += 30; }
+	if (s.nout) {
+		if (ui_button(ui, R(CX + CW - 150, cy + 240, 150, 30), "Aplicar", true)) apply_outputs();
+		screens_map(ui);
+		cy += 8;
+	}
 	for (int i = 0; i < s.nout; i++) {
 		Output *o = &s.out[i];
 		char t[160];
@@ -1159,18 +1311,30 @@ apply_city(void)
 static void
 page_widgets(Ui *ui)
 {
-	static const struct { const char *key, *name; } w[] = {
-		{ "WIDGET_CLOCK", "Reloj" }, { "WIDGET_SYSTEM", "Sistema" }, { "WIDGET_WEATHER", "Clima" },
-		{ "WIDGET_CALENDAR", "Calendario" }, { "WIDGET_MUSIC", "Música" }, { "WIDGET_NOTES", "Notas" } };
+	/* module: el que además lo apaga todo en Vanta Modules */
+	static const struct { const char *key, *name, *module; } w[] = {
+		{ "WIDGET_CLOCK", "Reloj", "MODULE_CLOCK" }, { "WIDGET_SYSTEM", "Sistema", NULL }, { "WIDGET_WEATHER", "Clima", NULL },
+		{ "WIDGET_CALENDAR", "Calendario", "MODULE_CALENDAR" }, { "WIDGET_MUSIC", "Música", NULL }, { "WIDGET_NOTES", "Notas", NULL },
+		{ "WIDGET_BATTERY", "Batería", "MODULE_BATTERY" } };
+	const int nw = sizeof w / sizeof *w;
+	section(ui, "VANTA MODULES");
+	{
+		Rect c = row(ui, "Vanta Modules", "Prender o apagar por completo reloj, red, batería, sonido…");
+		if (ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Abrir", true)) ui_spawn("vanta-modules");
+	}
 	section(ui, "WIDGETS");
 	if (conf_toggle(ui, "Widgets en el escritorio", "Siempre visibles, debajo de las ventanas", "WIDGETS", 1))
 		ui_spawn("exec vanta-widgets");
 	if (conf_get_int("WIDGETS", 1)) {
-		int gap = 8, bw = (CW - 5 * gap) / 6;
-		for (int i = 0; i < 6; i++) {
-			bool on = conf_get_int(w[i].key, 1) != 0;
+		int gap = 6, bw = (CW - (nw - 1) * gap) / nw;
+		for (int i = 0; i < nw; i++) {
+			bool on = conf_get_int(w[i].key, 1) != 0 && (!w[i].module || conf_get_int(w[i].module, 1));
 			if (ui_button(ui, R(CX + i * (bw + gap), cy + 10, bw, 34), w[i].name, on)) {
 				conf_set(w[i].key, on ? "0" : "1");
+				if (!on && w[i].module && !conf_get_int(w[i].module, 1)) {
+					conf_set(w[i].module, "1");
+					ui_spawn("vanta-status -r");
+				}
 				ui_spawn("exec vanta-widgets");
 			}
 		}
@@ -1191,7 +1355,7 @@ page_widgets(Ui *ui)
 			mine = false;
 			snprintf(b, sizeof b, "%d", v);
 			conf_set("WIDGETS_TRANSPARENCY", b);
-			for (int i = 0; i < 6; i++) {
+			for (int i = 0; i < nw; i++) {
 				char k[64];
 				snprintf(k, sizeof k, "%s_TRANSPARENCY", w[i].key);
 				if (*conf_get(k, "")) conf_set(k, "");
@@ -1438,34 +1602,89 @@ page_deps(Ui *ui)
 	cy += 10;
 }
 
+/* texto en varios renglones, cortado por palabras; devuelve la altura */
+static int
+paragraph(Ui *ui, struct fcft_font *f, int x, int y, int w, const char *txt, uint32_t c)
+{
+	int y0 = y;
+	while (*txt) {
+		char l[512];
+		size_t n = 0, fit = 0;
+		for (;;) {	/* de palabra en palabra hasta que no quepa */
+			size_t e = n + strspn(txt + n, " ");
+			e += strcspn(txt + e, " ");
+			if (e == n || e >= sizeof l) break;
+			memcpy(l, txt, e);
+			l[e] = 0;
+			if (fit && ui_text_width(f, l) > w) break;
+			n = fit = e;
+		}
+		if (!fit) fit = MIN(strlen(txt), sizeof l - 1);
+		memcpy(l, txt, fit);
+		l[fit] = 0;
+		ui_text(ui, f, x, y, l, c, 0);
+		y += f->height + 3;
+		txt += fit;
+		txt += strspn(txt, " ");
+	}
+	return y - y0;
+}
+
+/* CHANGELOG.md, instalado en share/vanta: "## 0.8 · Nombre (fecha)" y renglones "- " */
+static void
+changelog(Ui *ui)
+{
+	enum { MAX_VER = 48 };
+	static char *txt;
+	static bool tried, open[MAX_VER] = { true };
+	const Theme *t = &ui->th;
+	if (!tried) {
+		char p[600];
+		tried = true;
+		FILE *f = fopen(ui_share(p, sizeof p, "CHANGELOG.md"), "r");
+		if (f && (txt = calloc(1, 65536))) {
+			size_t n = fread(txt, 1, 65535, f), o = 0;
+			for (size_t i = 0; i < n; i++) if (txt[i] != '`' && txt[i] != '*') txt[o++] = txt[i];	/* sin marcas de Markdown */
+			txt[o] = 0;
+		}
+		if (f) fclose(f);
+	}
+	section(ui, "CAMBIOS");
+	if (!txt) { ui_text(ui, ui->font_small, CX + 4, cy, "No encontré CHANGELOG.md. Corre ./install.sh otra vez.", t->dim, 0); cy += 28; return; }
+	int v = -1;
+	for (const char *l = txt; *l; l += strcspn(l, "\n"), l += *l == '\n') {
+		char b[1024];
+		snprintf(b, sizeof b, "%.*s", (int)strcspn(l, "\n"), l);
+		if (!strncmp(b, "## ", 3)) {
+			if (++v == MAX_VER) break;
+			char *date = strrchr(b, '('), *name = strstr(b, " · ");
+			if (date) { date[-1] = 0; date++; date[strcspn(date, ")")] = 0; }
+			if (name) { *name = 0; name += strlen(" · "); }
+			Rect r = R(CX, cy, CW, 40);
+			bool h = ui_hover(ui, r);
+			if (h) ui_rect(ui, r, 8, t->card);
+			if (h && ui->clicked) { open[v] = !open[v]; ui->clicked = false; ui->dirty = true; }
+			ui_text_in(ui, ui->font_icon, R(r.x + 4, r.y, 22, r.h), open[v] ? "\U000f0140" : "\U000f0142", t->dim, 0);
+			ui_text_in(ui, ui->font, R(r.x + 34, r.y, 60, r.h), b + 3, t->accent, -1);
+			ui_text_in(ui, ui->font, R(r.x + 94, r.y, 300, r.h), name ? name : "", t->fg, -1);
+			if (!strcmp(b + 3, VERSION)) ui_text_in(ui, ui->font_small, R(r.x + r.w - 260, r.y, 140, r.h), "la que tienes", t->accent, 1);
+			ui_text_in(ui, ui->font_small, R(r.x + r.w - 110, r.y, 100, r.h), date ? date : "", t->dim, 1);
+			cy += r.h;
+		} else if (v >= 0 && open[v] && !strncmp(b, "- ", 2)) {
+			ui_rect(ui, R(CX + 40, cy + 8, 5, 5), 2, t->accent);
+			cy += paragraph(ui, ui->font, CX + 56, cy, CW - 70, b + 2, ui_mix(t->bg, t->fg, 0.85)) + 7;
+		}
+	}
+	cy += 8;
+}
+
 static void
 page_credits(Ui *ui)
 {
 	cy += 6;
-	ui_text(ui, ui->font_big, CX, cy, "Vanta " VERSION, ui->th.fg, 0);
+	ui_text(ui, ui->font_big, CX, cy, "Vanta " VERSION "  ·  " VERSION_NAME, ui->th.fg, 0);
 	ui_text(ui, ui->font, CX, cy + 32, "Escritorio ligerísimo para dwl, hecho para Gentoo.", ui->th.dim, 0);
 	cy += 74;
-	section(ui, "HECHO POR");
-	ui_text(ui, ui->font, CX + 4, cy, "Capy  ·  github.com/CapyIsInsano/Vanta", ui->th.fg, 0);
-	cy += 34;
-	section(ui, "GRACIAS A");
-	const char *credits[] = {
-		"dwl  ·  el compositor (GPL-3.0)",
-		"dwlb de kolunmi  ·  base de la barra (GPL-3.0)",
-		"fcft de dnkl  ·  texto (MIT)",
-		"pixman  ·  dibujo",
-		"stb_image de Sean Barrett  ·  imágenes (dominio público)",
-		"NanoSVG de Mikko Mononen  ·  iconos SVG (zlib)",
-		"Nerd Fonts y Font Logos  ·  iconos y logos de distros",
-		"Linux Distribution Timeline de Fabio Loli y más  ·  árbol de distros",
-		"Open-Meteo.com  ·  datos del clima (CC BY 4.0)",
-		"swaybg, wlr-randr, wl-clipboard, wtype",
-	};
-	for (size_t i = 0; i < sizeof credits / sizeof *credits; i++) {
-		ui_text(ui, ui->font, CX + 4, cy, credits[i], ui->th.fg, CW);
-		cy += 26;
-	}
-	cy += 10;
 	section(ui, "ACTUALIZACIONES");
 	{
 		Rect c = row(ui, "Repositorio", *s.update_info ? s.update_info : conf_get("VANTA_DIR", "~/.local/share/vanta"));
@@ -1478,6 +1697,30 @@ page_credits(Ui *ui)
 		if (ui_button(ui, R(c.x + c.w - 150, c.y + 2, 150, 32), "Actualizar", true))
 			in_terminal("vanta-update");
 	}
+	cy += 8;
+	changelog(ui);
+	section(ui, "HECHO POR");
+	ui_text(ui, ui->font, CX + 4, cy, "Capy  ·  github.com/CapyIsInsano/Vanta", ui->th.fg, 0);
+	cy += 34;
+	section(ui, "GRACIAS A");
+	const char *credits[] = {
+		"dwl  ·  el compositor (GPL-3.0)",
+		"dwlb de kolunmi  ·  base de la barra (GPL-3.0)",
+		"fcft de dnkl  ·  texto (MIT)",
+		"pixman  ·  dibujo",
+		"stb_image de Sean Barrett  ·  imágenes (dominio público)",
+		"NanoSVG de Mikko Mononen  ·  iconos SVG (zlib)",
+		"Nerd Fonts y Font Logos  ·  iconos y logos de distros",
+		"Papirus (GPL-3.0), Simple Icons (CC0), Dashboard Icons, Quickemu Icons  ·  más logos de distros",
+		"Linux Distribution Timeline de Fabio Loli y más  ·  árbol de distros",
+		"Open-Meteo.com  ·  datos del clima (CC BY 4.0)",
+		"swaybg, wlr-randr, wl-clipboard, wtype",
+	};
+	for (size_t i = 0; i < sizeof credits / sizeof *credits; i++) {
+		ui_text(ui, ui->font, CX + 4, cy, credits[i], ui->th.fg, CW);
+		cy += 26;
+	}
+	cy += 10;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1516,6 +1759,7 @@ frame(Ui *ui, void *data)
 	/* header */
 	ui_text(ui, ui->font_big, CX, 30, tab_name[s.tab], t->fg, 0);
 	if (ui_button(ui, R(ui->w - 52, 22, 32, 32), "\U000f0156", false)) { ui_quit(ui); return; }
+	ui_move_handle(ui, R(0, 0, ui->w - 60, TOP - 12));	/* de arriba se agarra la ventana */
 
 	/* content */
 	int view_h = ui->h - TOP - 16;
@@ -1612,7 +1856,8 @@ main(int argc, char **argv)
 	if (ui_toggle_instance("vanta-settings"))
 		return 0;
 	Ui ui;
-	if (ui_init(&ui, "vanta-settings", WIN_W, WIN_H) < 0)
+	UiAnchor at = { .x = -1, .movable = true };
+	if (ui_init_at(&ui, "vanta-settings", WIN_W, WIN_H, &at) < 0)
 		return 1;
 	s.capture = -1;
 	load_all();

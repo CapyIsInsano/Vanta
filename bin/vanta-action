@@ -5,8 +5,8 @@ CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 TERMINAL=kitty MODKEY=alt BAR_CENTER=clock
 [ -r "$CONF" ] && . "$CONF"
 
-# OSD al usar las teclas (OSD=0 en vanta.conf lo apaga)
-osd() { [ "${OSD:-1}" = 1 ] && command -v vanta-osd >/dev/null && { vanta-osd "$1" & }; }
+# OSD al usar las teclas (OSD=0 en vanta.conf o apagar el módulo Volumen y brillo la quita)
+osd() { [ "${OSD:-1}" = 1 ] && [ "${MODULE_VOLUME:-1}" != 0 ] && command -v vanta-osd >/dev/null && { vanta-osd "$1" & }; }
 
 case $1 in
 	vol-up)   wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+; osd volume ;;

@@ -3,7 +3,7 @@
 # Llamado desde ~/.config/dwl/autostart.sh (antes de `exec vanta-bar`).
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 CONF=$CONF_DIR/vanta.conf
-CLIP_HISTORY=1 NIGHT_LIGHT=0 NOTIFICATIONS=1 AUTO_LOCK=0 WIDGETS=1
+CLIP_HISTORY=1 NIGHT_LIGHT=0 NOTIFICATIONS=1 AUTO_LOCK=0 WIDGETS=1 MODULE_BLUETOOTH=1
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
 
@@ -15,6 +15,8 @@ vanta-wallpaper restore &
 # monitores externos con brillo por DDC/CI: se buscan una vez, en segundo plano
 has ddcutil && { vanta-bright detect >/dev/null 2>&1 & }
 [ "$AUTO_LOCK" = 1 ] && has swayidle && { vanta-idle & }
+# apagado en Vanta Modules: que siga apagado al entrar
+[ "$MODULE_BLUETOOTH" = 0 ] && has bluetoothctl && { timeout 10 bluetoothctl power off >/dev/null 2>&1 & }
 # widgets del escritorio (se cierran solos si los apagas en Ajustes)
 [ "$WIDGETS" = 1 ] && { vanta-widgets & }
 exit 0

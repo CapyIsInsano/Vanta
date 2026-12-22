@@ -5,7 +5,7 @@ CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 BAR_FONT='sans:size=11,Symbols Nerd Font:size=11'
 BAR_CENTER_FONT='sans:size=14:weight=bold,Symbols Nerd Font:size=14'
 BAR_MARGIN_TOP=8 BAR_MARGIN_SIDE=10 BAR_RADIUS=12 BAR_CENTER_LINES=140
-BAR_HIDE_VACANT=1 BAR_BOTTOM=0 BAR_TITLE=app ICON_THEME=
+BAR_HIDE_VACANT=1 BAR_POSITION= BAR_BOTTOM=0 BAR_TITLE=app ICON_THEME=
 BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff BAR_WARN=f2a65a BAR_LINE=
 [ -r "$CONF" ] && . "$CONF"
 
@@ -17,7 +17,10 @@ set -- -font "$BAR_FONT" -center-font "$BAR_CENTER_FONT" \
 	-line-color "${BAR_LINE:-${BAR_DIM}66}" -active-bg-color "$BAR_ACCENT" -active-fg-color "$BAR_ACCENT_FG" \
 	-urgent-bg-color "$BAR_WARN" -urgent-fg-color "$BAR_ACCENT_FG"
 [ "$BAR_HIDE_VACANT" = 1 ] && set -- "$@" -hide-vacant-tags
-[ "$BAR_BOTTOM" = 1 ] && set -- "$@" -bottom
+case $BAR_POSITION in
+	top|bottom|left|right) set -- "$@" -position "$BAR_POSITION" ;;
+	*) [ "$BAR_BOTTOM" = 1 ] && set -- "$@" -position bottom ;;   # configs de antes de la 0.8
+esac
 # app = icono + nombre de la app (Zen Browser); title = título completo de la ventana
 [ "$BAR_TITLE" = app ] && set -- "$@" -app-title
 [ -n "$ICON_THEME" ] && set -- "$@" -icon-theme "$ICON_THEME"

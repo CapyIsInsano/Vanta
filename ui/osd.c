@@ -146,8 +146,7 @@ main(int argc, char **argv)
 	sigaction(SIGUSR1, &sa, NULL);
 
 	conf_load();
-	const char *bottom = conf_get("BAR_BOTTOM", "0");
-	UiAnchor at = { .x = -1, .y = 72, .bottom = strcmp(bottom, "1") != 0, .passive = true };
+	UiAnchor at = { .x = -1, .y = 72, .edge = ui_bar_edge() == UI_BOTTOM ? UI_TOP : UI_BOTTOM, .passive = true };
 	Ui ui;
 	if (ui_init_at(&ui, "vanta-osd", 300, 56, &at) < 0)
 		return 1;

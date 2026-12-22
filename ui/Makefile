@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc
 all: $(BINS)
 
 xdg-shell-protocol.h:
@@ -38,10 +38,10 @@ vanta-wall: wall.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-settings: settings.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o sysmenu.o sysinfo.o ui.o $(PROTO_O)
+vanta-popup: popup.o sysmenu.o sysinfo.o image.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 popup.o: popup.c ui.h sysmenu.h
-sysmenu.o: sysmenu.c sysmenu.h sysinfo.h distros.h ui.h
+sysmenu.o: sysmenu.c sysmenu.h sysinfo.h distros.h image.h ui.h
 sysinfo.o: sysinfo.c sysinfo.h ui.h gpu_ids.h
 vanta-osd: osd.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -50,14 +50,25 @@ vanta-snip: snip.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 snip.o: snip.c ui.h
 
-vanta-widgets: widgets.o ui.o $(PROTO_O)
+vanta-widgets: widgets.o desk.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-widgets.o: widgets.c ui.h
+widgets.o: widgets.c desk.h ui.h
+vanta-modules: modules.o desk.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+modules.o: modules.c desk.h ui.h
+vanta-clipboard: clip.o desk.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+clip.o: clip.c desk.h ui.h
+vanta-calc: calculator.o calc.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+calculator.o: calculator.c calc.h ui.h
+desk.o: desk.c desk.h ui.h
 
-vanta-menu: menu.o apps.o calc.o ui.o $(PROTO_O)
+vanta-menu: menu.o apps.o image.o calc.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 menu.o: menu.c apps.h calc.h ui.h
-apps.o: apps.c apps.h ui.h stb_image.h nanosvg.h nanosvgrast.h
+apps.o: apps.c apps.h image.h ui.h
+image.o: image.c image.h stb_image.h nanosvg.h nanosvgrast.h
 calc.o: calc.c calc.h
 
 install: all

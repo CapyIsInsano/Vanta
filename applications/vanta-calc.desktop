@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Calculadora
-Comment=Calcular rápido
+Comment=Básica y científica, con historial
 Icon=accessories-calculator
-Exec=vanta-launcher calc
+Exec=vanta-calc
 OnlyShowIn=dwl;
 Categories=Utility;
