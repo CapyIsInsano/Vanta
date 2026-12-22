@@ -1363,7 +1363,7 @@ map_frame(Ui *ui, Rect r, bool app)
 	ui_text_in(ui, ui->font_small, f, help, t->dim, 1);
 
 	if (m.card >= 0) {
-		if (had) { ui->mx = was.mx; ui->my = was.my; ui->clicked = was.clicked; ui->key = was.key; }
+		if (had) { ui->mx = was.mx; ui->my = was.my; ui->clicked = was.clicked; ui->mdown = was.mdown; ui->key = was.key; }
 		card_view(ui, R(r.x, r.y, r.w, r.h));
 	}
 	return true;

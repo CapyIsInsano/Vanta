@@ -1,0 +1,17 @@
+# GitHub cuenta los lenguajes del repo con esto; no cambia nada de Vanta.
+
+# los .h son de C (GitHub cree que stb_image.h es C++)
+*.h linguist-language=C
+
+# bibliotecas de otros y tablas generadas: no cuentan
+stb_image.h linguist-vendored
+nanosvg.h linguist-vendored
+nanosvgrast.h linguist-vendored
+gpu_ids.h linguist-generated
+
+# el manual (Roff) es documentación; el ejemplo para dwl es C, no un snippet de Vim
+*.1 linguist-documentation
+*.snippet linguist-language=C
+
+*.png binary
+*.jpg binary
