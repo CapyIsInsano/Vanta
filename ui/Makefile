@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview
 all: $(BINS)
 
 xdg-shell-protocol.h:
@@ -64,6 +64,9 @@ vanta-calc: calculator.o calc.o ui.o $(PROTO_O)
 calculator.o: calculator.c calc.h ui.h
 desk.o: desk.c desk.h ui.h
 
+vanta-overview: overview.o apps.o image.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+overview.o: overview.c apps.h ui.h
 vanta-menu: menu.o apps.o image.o calc.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 menu.o: menu.c apps.h calc.h ui.h

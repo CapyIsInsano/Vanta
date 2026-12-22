@@ -499,3 +499,64 @@ icon_load(const char *icon, int px)
 	}
 	return NULL;
 }
+
+/* ------------------------------------------------------------------ */
+/* del app_id de una ventana a su nombre e icono                       */
+
+static bool
+ends_ci(const char *s, const char *suf)
+{
+	size_t a = strlen(s), b = strlen(suf);
+	return a >= b && !strcasecmp(s + a - b, suf);
+}
+
+static bool
+read_entry(const char *path, char *name, char *icon, char *wm)
+{
+	FILE *f = fopen(path, "r");
+	if (!f) return false;
+	char line[512];
+	bool in = false;
+	*name = *icon = *wm = 0;
+	while (fgets(line, sizeof line, f)) {
+		line[strcspn(line, "\r\n")] = 0;
+		if (*line == '[') { if (in) break; in = !strcmp(line, "[Desktop Entry]"); continue; }
+		if (!in) continue;
+		if (!strncmp(line, "Name=", 5) && !*name) snprintf(name, 128, "%s", line + 5);
+		else if (!strncmp(line, "Icon=", 5)) snprintf(icon, 256, "%s", line + 5);
+		else if (!strncmp(line, "StartupWMClass=", 15)) snprintf(wm, 128, "%s", line + 15);
+	}
+	fclose(f);
+	return *name;
+}
+
+bool
+app_lookup(const char *id, char name[128], char icon[256])
+{
+	char path[1400], low[128], dotted[140], wm[128], base[600];
+	size_t n = 0;
+	load_bases();
+	*name = *icon = 0;
+	if (!*id || strchr(id, '/')) return false;
+	for (; id[n] && n < sizeof low - 1; n++) low[n] = (char)(id[n] >= 'A' && id[n] <= 'Z' ? id[n] + 32 : id[n]);
+	low[n] = 0;
+	for (int d = 0; d < 2 * nbases; d++) {
+		snprintf(path, sizeof path, "%s/applications/%s.desktop", bases[d / 2], d % 2 ? low : id);
+		if (read_entry(path, name, icon, wm)) return true;
+	}
+	/* org.foo.Id.desktop, o quien diga StartupWMClass=id */
+	snprintf(dotted, sizeof dotted, ".%.120s.desktop", id);
+	for (int d = 0; d < nbases; d++) {
+		snprintf(base, sizeof base, "%s/applications", bases[d]);
+		DIR *dir = opendir(base);
+		struct dirent *e;
+		while (dir && (e = readdir(dir))) {
+			if (!ends_ci(e->d_name, ".desktop")) continue;
+			snprintf(path, sizeof path, "%s/%s", base, e->d_name);
+			if (read_entry(path, name, icon, wm) && (ends_ci(e->d_name, dotted) || (*wm && !strcasecmp(wm, id)))) { closedir(dir); return true; }
+		}
+		if (dir) closedir(dir);
+	}
+	*name = *icon = 0;
+	return false;
+}

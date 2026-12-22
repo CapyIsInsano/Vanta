@@ -27,8 +27,8 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.8"
-#define VERSION_NAME "Engranaje"
+#define VERSION "0.8.1"
+#define VERSION_NAME "Ramas"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f03d7", "\U000f02fc" };
@@ -309,7 +309,7 @@ save_keys(void)
 		   "# ACCIONES: spawn CMD, killclient, quit, focusstack +1|-1, incnmaster +1|-1,\n"
 		   "#   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,\n"
 		   "#   setlayout tile|float|monocle, togglefloating, togglefullscreen,\n"
-		   "#   focusmon left|right, tagmon left|right\n"
+		   "#   focusmon left|right, tagmon left|right, overview\n"
 		   "# Generado por vanta-settings. Aplica con: vanta-dwl apply\n%s\n\n", s.keys_mark);
 	for (int i = 0; i < s.nkeys; i++)
 		if (*s.keys[i].combo && *s.keys[i].action)

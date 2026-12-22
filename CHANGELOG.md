@@ -2,6 +2,15 @@
 
 Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
+## 0.8.1 · Ramas (2026-12-22)
+
+- **Vista de escritorios** con Mod+Tab: todos tus escritorios a la vez, con la app que hay en cada uno y el lugar que ocupa cada ventana. Ve con un clic, con las flechas y Enter, o con el número. "Escritorio anterior" pasó a Mod+Shift+Tab. Hay que correr `vanta-dwl apply` y volver a entrar.
+- **Mapa de distros corregido:** Guix ya no sale como hija de NixOS (es independiente), y se arregló de dónde vienen SUSE, antiX, MX, Porteus, siduction, BunsenLabs, Flatcar, LineageOS y Bazzite, además de varios años.
+- **365 distros** en el mapa, entre ellas Tinfoil Hat, Lunar, Source Mage, MagOS y toda la familia de Linux From Scratch (BLFS, CLFS, HLFS, MLFS, GLFS y SLFS).
+- **GNU/Linux y Linux a secas, separados:** las que usan el kernel con otras utilidades (Chimera, Alpine, KISS, Android) tienen su propia rama, y abajo dice cuáles usan.
+- **111 logos más**, entre ellos Pentoo, Funtoo, Exherbo, Feren y KISS.
+- Un "~" antes del año quiere decir que es aproximado.
+
 ## 0.8 · Engranaje (2026-12-22)
 
 - **Vanta Modules:** una ventana con todo lo que se prende y apaga (reloj, clima, sistema, calendario, música, notas, red, batería, volumen y brillo, Bluetooth, luz nocturna y temporizador), cada uno con su dato en vivo. Apagar un módulo quita todo lo suyo: barra, menú y widget. Se abre desde el lanzador o con el engranaje del diagnóstico.

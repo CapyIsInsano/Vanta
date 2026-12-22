@@ -138,6 +138,7 @@ BEGIN {
 
 	if (fn == "spawn") a = "{.v = (const char *[]){ \"/bin/sh\", \"-c\", " cstr(arg) ", NULL }}"
 	else if (fn ~ /^(killclient|quit|zoom|togglefloating|togglefullscreen)$/) a = "{0}"
+	else if (fn == "overview") { fn = "vanta_overview"; a = "{0}" }
 	else if (fn ~ /^(focusstack|incnmaster)$/) a = "{.i = " (arg + 0) "}"
 	else if (fn == "setmfact") a = "{.f = " (arg + 0) "f}"
 	else if (fn ~ /^(view|tag|toggleview|toggletag)$/) a = arg == "" ? "{0}" : "{.ui = " tagmask(arg) "}"
@@ -165,7 +166,9 @@ MOD+b spawn vanta-action bar
 MOD+CTRL+l spawn vanta-lock
 XF86MonBrightnessUp spawn vanta-action bright-up
 XF86MonBrightnessDown spawn vanta-action bright-down
-XF86AudioMicMute spawn vanta-action mic-mute'
+XF86AudioMicMute spawn vanta-action mic-mute
+MOD+Tab overview
+MOD+SHIFT+ISO_Left_Tab view'
 
 DEFAULTS='MOD+SHIFT+Return spawn vanta-open terminal
 MOD+j focusstack +1
@@ -175,7 +178,6 @@ MOD+d incnmaster -1
 MOD+h setmfact -0.05
 MOD+l setmfact +0.05
 MOD+Return zoom
-MOD+Tab view
 MOD+SHIFT+c killclient
 MOD+t setlayout tile
 MOD+f setlayout float
@@ -197,7 +199,7 @@ HEADER='# Vanta keybinds: COMBO ACCION [ARGS]
 # ACCIONES: spawn CMD, killclient, quit, focusstack +1|-1, incnmaster +1|-1,
 #   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,
 #   setlayout tile|float|monocle, togglefloating, togglefullscreen,
-#   focusmon left|right, tagmon left|right
+#   focusmon left|right, tagmon left|right, overview (vista de escritorios)
 # Aplica con: vanta-keys apply   (o el botón Aplicar en Ajustes)
 '
 
@@ -304,6 +306,141 @@ vanta_monocle(Monitor *m)
 	if ((c = focustop(m)))
 		wlr_scene_node_raise_to_top(&c->scene->node);
 }
+
+/* vista de escritorios (Mod+Tab): dwl le pasa a vanta-overview qué ventana hay en cada
+ * tag y espera su respuesta, "go MONITOR TAG VENTANA". Sin sockets ni nada que quede
+ * corriendo: todo dura lo que dura abierta la vista. */
+#include <errno.h>
+#include <fcntl.h>
+static inline const char *client_get_appid(Client *c);
+static inline const char *client_get_title(Client *c);
+static struct wl_event_source *vanta_ov_src;
+static pid_t vanta_ov_pid;
+
+static void
+vanta_ov_go(const char *mon, unsigned int tag, void *win)
+{
+	Monitor *m;
+	Client *c, *pick = NULL;
+
+	if (tag < 1 || tag > 31)
+		return;
+	wl_list_for_each(m, &mons, link) {
+		if (strcmp(m->wlr_output->name, mon) || !m->wlr_output->enabled)
+			continue;
+		selmon = m;
+		view(&(Arg){.ui = 1u << (tag - 1)});
+		wl_list_for_each(c, &clients, link)
+			if ((void *)c == win && VISIBLEON(c, m))
+				pick = c;
+		focusclient(pick ? pick : focustop(m), 1);
+		if (pick)
+			arrange(m);
+		printstatus();
+		return;
+	}
+}
+
+static int
+vanta_ov_read(int fd, uint32_t mask, void *data)
+{
+	char buf[256], mon[128];
+	unsigned int tag;
+	void *win = NULL;
+	ssize_t n = read(fd, buf, sizeof buf - 1);
+
+	if (n < 0 && (errno == EINTR || errno == EAGAIN))
+		return 0;
+	wl_event_source_remove(vanta_ov_src);
+	close(fd);
+	vanta_ov_src = NULL;
+	vanta_ov_pid = 0;
+	if (n > 0) {
+		buf[n] = 0;
+		if (sscanf(buf, "go %127s %u %p", mon, &tag, &win) >= 2)
+			vanta_ov_go(mon, tag, win);
+	}
+	return 0;
+}
+
+static void
+vanta_ov_text(FILE *f, const char *s)
+{
+	int i;
+	for (i = 0; s && s[i] && i < 200; i++)
+		fputc((unsigned char)s[i] < 32 ? ' ' : s[i], f);
+}
+
+__attribute__((unused)) static void
+vanta_overview(const Arg *arg)
+{
+	int in[2], out[2];
+	char *txt = NULL;
+	size_t len = 0;
+	FILE *f;
+	Monitor *m;
+	Client *c;
+
+	if (vanta_ov_src) {	/* ya está abierta: la misma tecla la cierra */
+		kill(vanta_ov_pid, SIGTERM);
+		return;
+	}
+	if (!selmon || !(f = open_memstream(&txt, &len)))
+		return;
+	wl_list_for_each(m, &mons, link)
+		if (m->wlr_output->enabled)
+			fprintf(f, "M\t%s\t%d\t%d\t%d\t%d\t%u\t%d\n", m->wlr_output->name, m->m.x, m->m.y,
+				m->m.width, m->m.height, m->tagset[m->seltags], m == selmon);
+	wl_list_for_each(c, &clients, link) {
+		if (!c->mon)
+			continue;
+		fprintf(f, "C\t%p\t%s\t%u\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t", (void *)c, c->mon->wlr_output->name, c->tags,
+			c->isfloating, c->isfullscreen, c == focustop(c->mon),
+			c->geom.x, c->geom.y, c->geom.width, c->geom.height);
+		vanta_ov_text(f, client_get_appid(c));
+		fputc('\t', f);
+		vanta_ov_text(f, client_get_title(c));
+		fputc('\n', f);
+	}
+	fclose(f);
+	if (!txt)
+		return;
+	if (pipe(in) < 0) {
+		free(txt);
+		return;
+	}
+	if (pipe(out) < 0) {
+		close(in[0]);
+		close(in[1]);
+		free(txt);
+		return;
+	}
+	fcntl(in[1], F_SETFD, FD_CLOEXEC);
+	fcntl(out[0], F_SETFD, FD_CLOEXEC);
+	fcntl(in[1], F_SETFL, O_NONBLOCK);	/* si no cabe, se corta; dwl nunca espera */
+	fcntl(out[0], F_SETFL, O_NONBLOCK);
+	if ((vanta_ov_pid = fork()) == 0) {
+		dup2(in[0], STDIN_FILENO);
+		dup2(out[1], STDOUT_FILENO);
+		close(in[0]);
+		close(out[1]);
+		setsid();
+		execlp("vanta-overview", "vanta-overview", (char *)NULL);
+		_exit(127);
+	}
+	close(in[0]);
+	close(out[1]);
+	if (vanta_ov_pid > 0) {
+		if (write(in[1], txt, len) < 0)
+			wlr_log(WLR_ERROR, "vanta-overview: %s", strerror(errno));
+		vanta_ov_src = wl_event_loop_add_fd(wl_display_get_event_loop(dpy), out[0],
+			WL_EVENT_READABLE, vanta_ov_read, NULL);
+	}
+	if (!vanta_ov_src)
+		close(out[0]);
+	close(in[1]);
+	free(txt);
+}
 LOOKEOF
 }
 
@@ -339,7 +476,7 @@ merge() {
 	END {
 		print ""
 		print "# --- Vanta ---"
-		print "# vanta-extras v6"
+		print "# vanta-extras v7"
 		for (i = 1; i <= n; i++) { l = extra[order[i]]; sub(/^[^ \t]+[ \t]+/, "", l); printf "%-24s %s\n", order[i], l }
 	}'
 }
@@ -356,7 +493,7 @@ cmd_defaults() {
 
 # keys.conf de una versión anterior: agrega los atajos nuevos de Vanta una sola
 # vez (si el combo está libre), sin tocar lo que ya editaste.
-EXTRAS_MARK='# vanta-extras v6'
+EXTRAS_MARK='# vanta-extras v7'
 # Mod+Shift+Enter con una terminal fija (kitty, foot…) -> la de Ajustes > Apps,
 # que vanta-open lee al momento (cambiarla ya no pide recompilar dwl)
 fix_term() {
@@ -369,6 +506,7 @@ upgrade_keys() {
 	# teclas de brillo de antes: ahora pasan por vanta-action (con OSD)
 	sed -i -e 's/spawn brightnessctl set 5%+$/spawn vanta-action bright-up/' \
 	       -e 's/spawn brightnessctl set 5%-$/spawn vanta-action bright-down/' \
+	       -e 's/^\(MOD+Tab[ \t][ \t]*\)view[ \t]*$/\1overview/' \
 	       -e 's/^\(Print[ \t]*spawn vanta-shot\) full$/\1 area/' \
 	       -e 's/^\(SHIFT+Print[ \t]*spawn vanta-shot\) area$/\1 full/' "$KEYS"
 	add=$(printf '%s\n' "$EXTRAS" | awk -v keys="$KEYS" '

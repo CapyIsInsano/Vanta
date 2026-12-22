@@ -27,11 +27,12 @@
 #define NS 60			/* muestras en las gráficas: 30 s */
 
 /* mapa, en unidades de zoom 1 */
+#define YEAR0 1991
 #define YEAR_W 62.0
 #define ROW_H 46.0
 #define NODE_R 16.0
 #define ELBOW 30.0		/* la rama baja a esta distancia a la izquierda del logo */
-#define Z_MIN 0.12
+#define Z_MIN 0.03
 #define Z_MAX 2.6
 
 /* de dónde sale el logo: nada (inicial), glifo de la fuente, silueta de Vanta que
@@ -41,6 +42,7 @@ enum { L_NONE, L_GLYPH, L_MASK, L_OWN };
 typedef struct {
 	Distro d;
 	int up, row;
+	bool approx;		/* año de memoria */
 	double x, y, end;
 	int kind, ipx;
 	pixman_image_t *img;	/* de ipx por ipx */
@@ -149,7 +151,7 @@ static void
 place(int i, bool up)
 {
 	Node *n = &m.nd[i];
-	n->x = (n->d.year - 1992) * YEAR_W;
+	n->x = (n->d.year - YEAR0) * YEAR_W;
 	if (n->up >= 0) n->x = MAX(n->x, m.nd[n->up].x + ELBOW + NODE_R + 14);
 	n->end = n->x;
 	m.wmax = MAX(m.wmax, n->x);
@@ -176,6 +178,7 @@ build_tree(void)
 	static char own_name[64];
 	for (m.nn = 0; m.nn < NDISTROS; m.nn++) {
 		m.nd[m.nn].d = distros[m.nn];
+		if ((m.nd[m.nn].approx = distros[m.nn].year < 0)) m.nd[m.nn].d.year = (short)-distros[m.nn].year;
 		m.nd[m.nn].up = *distros[m.nn].parent ? find_distro(distros[m.nn].parent, strlen(distros[m.nn].parent)) : -1;
 	}
 	/* LMDE se presenta como linuxmint, pero sale directo de Debian */
@@ -186,10 +189,11 @@ build_tree(void)
 		time_t t = time(NULL);
 		Node *n = &m.nd[m.nn];
 		snprintf(own_name, sizeof own_name, "%.60s", sys.name);
-		n->d = (Distro){ sys.id, own_name, "", (short)(localtime(&t)->tm_year + 1900), 0, "" };
+		n->d = (Distro){ sys.id, own_name, "", (short)(localtime(&t)->tm_year + 1900), 0, "", "" };
 		n->up = -1;
 		for (const char *l = sys.like; *l && n->up < 0; l += strcspn(l, " "), l += strspn(l, " "))
 			n->up = find_distro(l, strcspn(l, " "));
+		if (n->up < 0) n->up = find_distro("gnu", 3);
 		m.me = m.nn++;
 	}
 	row = 0;
@@ -197,12 +201,31 @@ build_tree(void)
 	m.hmax = row * ROW_H;
 }
 
+/* las dos raíces, Linux y GNU/Linux, no son distros */
+static bool is_root(int i) { return m.nd[i].up < 0 || !strcmp(m.nd[i].d.id, "gnu"); }
+
+/* qué utilidades usa: lo dice ella o la primera de sus madres que lo diga */
+static const char *
+userland(int i)
+{
+	for (; i >= 0; i = m.nd[i].up) if (*m.nd[i].d.base) return is_root(i) && m.nd[i].up >= 0 ? "" : m.nd[i].d.base;
+	return "";
+}
+
+/* ¿cuelga de la rama GNU/Linux? */
+static bool
+gnu(int i)
+{
+	for (; i >= 0; i = m.nd[i].up) if (!strcmp(m.nd[i].d.id, "gnu")) return true;
+	return false;
+}
+
 /* "Debian → Ubuntu → Linux Mint" */
 static void
 lineage(int i, char *out, size_t cap)
 {
 	int st[16], n = 0;
-	for (; i >= 0 && n < 16; i = m.nd[i].up) st[n++] = i;
+	for (; i >= 0 && n < 16 && (!n || !is_root(i)); i = m.nd[i].up) st[n++] = i;
 	size_t o = 0;
 	*out = 0;
 	while (n-- > 0 && o < cap)
@@ -329,7 +352,9 @@ find_logo(Ui *ui, Node *n)
 	}
 	if (n->d.glyph && has_glyph(ui->font_icon, n->d.glyph)) { n->kind = L_GLYPH; return; }
 	char name[128];
-	snprintf(name, sizeof name, "distros/%s.png", n->d.id);
+	/* las variantes de Linux From Scratch llevan el logo de LFS; SUSE Enterprise, el de SUSE */
+	const char *file = strlen(n->d.id) == 4 && !strcmp(n->d.id + 1, "lfs") ? "lfs" : !strcmp(n->d.id, "sles") ? "suse" : n->d.id;
+	snprintf(name, sizeof name, "distros/%s.png", file);
 	if (*n->d.id && !strchr(n->d.id, '/') && !access(ui_share(p, sizeof p, name), R_OK) && (n->file = strdup(p))) n->kind = L_MASK;
 }
 
@@ -465,7 +490,7 @@ dashboard(Ui *ui)
 	int cy = r.y + HEAD + (dh - HEAD) / 2 + 1;
 	logo(ui, me, r.x + 40, cy, 42, t->accent);
 	char fam[256];
-	if (me->up >= 0) lineage(m.me, fam, sizeof fam);
+	if (!is_root(me->up)) lineage(m.me, fam, sizeof fam);
 	else snprintf(fam, sizeof fam, "No sale de ninguna otra");
 	int tw = r.w - 78 - 44;
 	ui_text(ui, font(22, 'b'), r.x + 76, cy - 25, sys.os, t->fg, tw);
@@ -517,11 +542,13 @@ static void
 show_mine(Rect v)
 {
 	double x0 = m.nd[m.me].x, y0 = m.nd[m.me].y, x1 = x0, y1 = y0;
+	double z = 9;
 	for (int i = m.me; i >= 0; i = m.nd[i].up) {
-		x0 = MIN(x0, m.nd[i].x); y0 = MIN(y0, m.nd[i].y);
-		x1 = MAX(x1, m.nd[i].x); y1 = MAX(y1, m.nd[i].y);
+		double l = MIN(x0, m.nd[i].x), u = MIN(y0, m.nd[i].y), r = MAX(x1, m.nd[i].x), d = MAX(y1, m.nd[i].y);
+		double nz = MIN((v.w - 120) / (r - l + 160), (v.h - 90) / (d - u + 60));
+		if (is_root(i) && i != m.me && nz < 0.55) break;	/* las raíces solo si caben sin alejarse */
+		x0 = l; y0 = u; x1 = r; y1 = d; z = nz;
 	}
-	double z = MIN((v.w - 120) / (x1 - x0 + 160), (v.h - 90) / (y1 - y0 + 60));
 	/* con sus hijas, si no hay que alejarse mucho para que quepan */
 	double hx = x1, hy = y1, ly = y0;
 	for (int i = 0; i < m.nn; i++) {
@@ -580,8 +607,8 @@ draw_tree(Ui *ui, Rect all)
 	/* años */
 	double yw = YEAR_W * m.z;
 	int step = yw > 42 ? 1 : yw > 21 ? 2 : yw > 9 ? 5 : 10;
-	for (int y = 1992; y <= 2028; y++) {
-		int x = SX((y - 1992) * YEAR_W);
+	for (int y = YEAR0; y <= 2028; y++) {
+		int x = SX((y - YEAR0) * YEAR_W);
 		if ((y % step && step > 1) || x < v.x || x > v.x + v.w) continue;
 		ui_rect(ui, R(x, v.y, 1, v.h), 0, alpha(t->accent, 0x16));
 	}
@@ -631,8 +658,8 @@ draw_tree(Ui *ui, Rect all)
 	/* regla de años, siempre a la vista */
 	ui_clip(ui, &all);
 	ui_rect(ui, R(v.x, all.y, v.w, 22), 0, alpha(t->bg, 0xa0));
-	for (int y = 1992; y <= 2028; y += 1) {
-		int x = SX((y - 1992) * YEAR_W);
+	for (int y = YEAR0; y <= 2028; y += 1) {
+		int x = SX((y - YEAR0) * YEAR_W);
 		if ((y % step && step > 1) || x < v.x - 20 || x > v.x + v.w + 20) continue;
 		char b[8];
 		snprintf(b, sizeof b, "%d", y);
@@ -714,10 +741,15 @@ map_view(Ui *ui)
 	Rect f = R(r.x + 14, r.y + r.h - 34, r.w - 28, 34);
 	ui_rect(ui, R(r.x, f.y, r.w, 1), 0, alpha(t->accent, 0x40));
 	int who = m.hover >= 0 ? m.hover : m.pick >= 0 ? m.pick : m.me;
-	char b[360], l[300];
+	char b[480], l[300], yr[16];
+	const char *tools = userland(who);
+	bool g = gnu(who);
 	lineage(who, l, sizeof l);
+	snprintf(yr, sizeof yr, "%s%d", m.nd[who].approx ? "~" : "", m.nd[who].d.year);
 	if (who == m.me && m.me >= NDISTROS) snprintf(b, sizeof b, "Tu distro  ·  %s", l);
-	else snprintf(b, sizeof b, "%s%s  ·  %d", who == m.me ? "Tu distro  ·  " : "", l, m.nd[who].d.year);
+	else if (is_root(who)) snprintf(b, sizeof b, "%s  ·  %s", l, m.nd[who].d.base);
+	else snprintf(b, sizeof b, "%s%s  ·  %s  ·  %s%s%s", who == m.me ? "Tu distro  ·  " : "", l, yr,
+		      g ? "GNU/Linux" : "Linux con ", g && *tools ? ", " : "", tools);
 	const char *help = "arrastra  ·  rueda: zoom  ·  Esc: volver";
 	int hw = ui_text_width(ui->font_small, help);
 	ui_text_in(ui, ui->font, R(f.x, f.y, f.w - hw - 20, f.h), b, who == m.me ? t->accent : t->fg, -1);
