@@ -41,6 +41,7 @@ struct Ui {
 	bool running;
 	bool closed;			/* the compositor closed the surface (monitor unplugged) */
 	bool dirty;			/* request another frame */
+	uint32_t shadow;		/* text gets a soft shadow of this color; 0 = none */
 
 	pixman_image_t *img;		/* current target, valid inside frame() */
 	struct UiPriv *priv;

@@ -289,10 +289,14 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 	if (!s || !f)
 		return 0;
 	int pen = 0;
-	pixman_image_t *fill = NULL;
+	pixman_image_t *fill = NULL, *shade = NULL;
 	if (ui) {
 		pixman_color_t c = pcolor(rgba);
 		fill = pixman_image_create_solid_fill(&c);
+		if (ui->shadow) {
+			c = pcolor(ui->shadow);
+			shade = pixman_image_create_solid_fill(&c);
+		}
 	}
 	int base = y + f->ascent;
 	uint32_t prev = 0;
@@ -321,9 +325,12 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 			if (pixman_image_get_format(g->pix) == PIXMAN_a8r8g8b8)
 				pixman_image_composite32(PIXMAN_OP_OVER, g->pix, NULL, ui->img, 0, 0, 0, 0,
 							 x + pen + g->x, base - g->y, g->width, g->height);
-			else
+			else {
+				if (shade) pixman_image_composite32(PIXMAN_OP_OVER, shade, g->pix, ui->img, 0, 0, 0, 0,
+							 x + pen + g->x + 1, base - g->y + 1, g->width, g->height);
 				pixman_image_composite32(PIXMAN_OP_OVER, fill, g->pix, ui->img, 0, 0, 0, 0,
 							 x + pen + g->x, base - g->y, g->width, g->height);
+			}
 		}
 		pen += g->advance.x;
 	}
@@ -336,6 +343,8 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 	}
 	if (fill)
 		pixman_image_unref(fill);
+	if (shade)
+		pixman_image_unref(shade);
 	return pen;
 }
 

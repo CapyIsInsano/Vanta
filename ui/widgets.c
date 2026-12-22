@@ -46,6 +46,7 @@ static const struct { const char *key, *name, *pos; } info[W_N] = {
 typedef struct {
 	bool on, right, bottom, card;
 	int ox, oy, scale;	/* scale en % */
+	int clear;		/* transparencia del fondo, en %: 0 = sólido, 100 = no se ve */
 	Rect r;			/* dónde quedó la última vez, dentro de su monitor */
 	int scr;		/* monitor donde se ve (índice en scr[]) */
 	char out[64];		/* monitor elegido; vacío = el de siempre */
@@ -170,11 +171,22 @@ parse_pos(Widget *w, const char *v)
 	w->card = card != 0;
 }
 
+/* la de cada widget, o la de todos si no tiene una propia */
+static int
+conf_clear(int i)
+{
+	char k[64];
+	snprintf(k, sizeof k, "%s_TRANSPARENCY", info[i].key);
+	const char *v = conf_get(k, "");
+	return MAX(0, MIN(100, *v ? atoi(v) : conf_get_int("WIDGETS_TRANSPARENCY", 15)));
+}
+
 static void
 load_conf(void)
 {
 	conf_load();
 	for (int i = 0; i < W_N; i++) {
+		s.w[i].clear = conf_clear(i);
 		char k[64];
 		snprintf(k, sizeof k, "%s_POS", info[i].key);
 		s.w[i].on = conf_get_int(info[i].key, 1) != 0;
@@ -198,6 +210,11 @@ save_conf(void)
 		snprintf(v, sizeof v, "%c%c %d %d %d %d", w->bottom ? 'b' : 't', w->right ? 'r' : 'l',
 			 w->ox, w->oy, w->scale, w->card);
 		if (strcmp(conf_get(k, info[i].pos), v)) conf_set(k, v);
+		if (w->clear != conf_clear(i)) {
+			snprintf(k, sizeof k, "%s_TRANSPARENCY", info[i].key);
+			snprintf(v, sizeof v, "%d", w->clear);
+			conf_set(k, v);
+		}
 		/* con varios monitores cada widget recuerda el suyo. Si el suyo está
 		 * desconectado y no lo moviste, se queda anotado para cuando vuelva. */
 		if (nscr > 1 && (w->sent || !*w->out)) {
@@ -378,10 +395,11 @@ static int k(int v) { return (v * scale_now + (v >= 0 ? 50 : -50)) / 100; }
 static uint32_t alpha(uint32_t c, int a) { return (c & ~0xffu) | (uint32_t)a; }
 
 static void
-card(Ui *ui, Rect r)
+card(Ui *ui, Rect r, int clear)
 {
-	ui_rect(ui, r, k(16), alpha(ui->th.bg, 0xd8));
-	ui_border(ui, r, k(16), alpha(ui->th.accent, 0x44));
+	int a = 255 - clear * 255 / 100;
+	ui_rect(ui, r, k(16), alpha(ui->th.bg, a));
+	ui_border(ui, r, k(16), alpha(ui->th.accent, MIN(0x44, a)));
 }
 
 /* texto con sombra suave si no lleva tarjeta: se lee sobre cualquier fondo. Con un
@@ -419,7 +437,7 @@ clock_strings(char *hh, char *mm, char *ap, char *date, size_t cap)
 }
 
 static void
-draw_clock(Ui *ui, Rect r, bool has_card)
+draw_clock(Ui *ui, Rect r, bool has_card, bool shadow)
 {
 	char hh[8], mm[8], ap[8], date[64];
 	clock_strings(hh, mm, ap, date, sizeof date);
@@ -427,11 +445,11 @@ draw_clock(Ui *ui, Rect r, bool has_card)
 	struct fcft_font *f = font(1000, 'l', scale_now), *fd = font(200, 'n', scale_now);
 	/* el alto de línea de una fuente grande trae mucho aire: se recorta */
 	int y = r.y + (has_card ? k(8) : 0) - (f->ascent - k(118)), x = r.x + pad;
-	x += text(ui, f, x, y, hh, ui->th.fg, 0, !has_card);
-	x += text(ui, f, x, y, ":", ui->th.accent, 0, !has_card);
-	x += text(ui, f, x, y, mm, ui->th.fg, 0, !has_card);
-	if (*ap) text(ui, fd, x + k(8), r.y + k(92), ap, ui->th.dim, 0, !has_card);
-	text(ui, fd, r.x + pad + k(2), r.y + k(156), date, ui->th.fg, 0, !has_card);
+	x += text(ui, f, x, y, hh, ui->th.fg, 0, shadow);
+	x += text(ui, f, x, y, ":", ui->th.accent, 0, shadow);
+	x += text(ui, f, x, y, mm, ui->th.fg, 0, shadow);
+	if (*ap) text(ui, fd, x + k(8), r.y + k(92), ap, ui->th.dim, 0, shadow);
+	text(ui, fd, r.x + pad + k(2), r.y + k(156), date, ui->th.fg, 0, shadow);
 }
 
 static void
@@ -751,15 +769,19 @@ draw(Ui *ui, int i)
 	Widget *w = &s.w[i];
 	if (!w->on || &scr[w->scr] != screen_of(ui)) return;
 	scale_now = w->scale;
-	if (w->card) card(ui, w->r);
+	if (w->card) card(ui, w->r, w->clear);
+	/* con poco fondo, o sin él, el texto lleva sombra para que se lea sobre la imagen */
+	bool solid = w->card && w->clear <= 50;
+	if (!solid && i != W_CLOCK) ui->shadow = alpha(ui->th.bg, 0x90);
 	switch (i) {
-	case W_CLOCK: draw_clock(ui, w->r, w->card); break;
+	case W_CLOCK: draw_clock(ui, w->r, w->card, !solid); break;
 	case W_SYSTEM: draw_system(ui, w->r); break;
 	case W_WEATHER: draw_weather(ui, w->r); break;
 	case W_CALENDAR: draw_calendar(ui, w->r); break;
 	case W_MUSIC: draw_music(ui, w->r); break;
 	case W_NOTES: draw_notes(ui, w->r); break;
 	}
+	ui->shadow = 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1060,7 +1082,12 @@ send_to(int i, int k)
 static void
 reset_layout(int k)
 {
-	for (int i = 0; i < W_N; i++) { s.w[i].on = true; parse_pos(&s.w[i], info[i].pos); send_to(i, k); }
+	for (int i = 0; i < W_N; i++) {
+		s.w[i].on = true;
+		parse_pos(&s.w[i], info[i].pos);
+		send_to(i, k);
+		s.w[i].clear = MAX(0, MIN(100, conf_get_int("WIDGETS_TRANSPARENCY", 15)));
+	}
 	s.sel = -1;
 	redraw_all();
 }
@@ -1124,7 +1151,7 @@ edit_tool(Ui *ui)
 	char dest[80];
 	snprintf(dest, sizeof dest, "A %s", scr[to].name);
 	if (nscr > 1) bw = ui_text_width(ui->font, dest) + 24;
-	Rect p = R(0, w->r.y + w->r.h + 10, 392 + (bw ? bw + 8 : 0), 50);
+	Rect p = R(0, w->r.y + w->r.h + 10, (w->card ? 702 : 392) + (bw ? bw + 8 : 0), 50);
 	p.x = w->r.x + (w->r.w - p.w) / 2;
 	if (p.y + p.h > ui->h - 8) p.y = w->r.y - p.h - 10;
 	if (p.y < 8) p.y = w->r.y + 8;		/* widget tan alto como la pantalla */
@@ -1141,6 +1168,15 @@ edit_tool(Ui *ui)
 	if (w->scale != old) ui->dirty = true;
 	ui_text_in(ui, ui->font, R(x + 136, y, 60, 32), "Tarjeta", t->fg, -1);
 	if (ui_toggle(ui, R(x + 192, y, 60, 32), &w->card)) ui->dirty = true;
+	if (w->card) {
+		int v = w->clear;
+		ui_text_in(ui, ui->font, R(x + 268, y, 100, 32), "Transparencia", t->fg, -1);
+		ui_slider(ui, R(x + 374, y, 130, 32), &v, 0, 100);
+		v = (v + 2) / 5 * 5;
+		if (v != w->clear) { w->clear = v; ui->dirty = true; }
+		snprintf(b, sizeof b, "%d%%", v);
+		ui_text_in(ui, ui->font, R(x + 518, y, 50, 32), b, t->fg, 1);
+	}
 	if (bw && ui_button(ui, R(p.x + p.w - 108 - bw, y, bw, 32), dest, false)) send_to(s.sel, to);
 	if (ui_button(ui, R(p.x + p.w - 100, y, 90, 32), "Quitar", false)) { w->on = false; s.sel = -1; redraw_all(); }
 }

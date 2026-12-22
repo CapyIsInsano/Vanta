@@ -21,6 +21,7 @@
 #define GAP 14
 #define HEAD 28			/* franja del título de cada panel */
 #define TICK 500		/* ms entre muestras */
+#define BLINK 350		/* ms encendidos y ms apagados al llegar a 100 */
 #define NS 60			/* muestras en las gráficas: 30 s */
 
 /* mapa, en unidades de zoom 1 */
@@ -36,6 +37,8 @@ typedef struct { Distro d; int up, row; double x, y, end; bool has_logo; } Node;
 static struct {
 	bool map, late, drawn;
 	double next;			/* próxima muestra */
+	double flip;			/* al 100 %: próximo parpadeo; 0 = no toca */
+	bool blink;			/* ahora mismo apagados */
 	int cpu[NS], gpu[NS], n;	/* -1 = sin dato */
 
 	Node nd[NDISTROS + 1];
@@ -252,7 +255,9 @@ panel(Ui *ui, Rect r, const char *title, bool hot)
 	ui_poly(ui, (float[]){ cx - 4, cy, cx, cy - 4, cx + 4, cy, cx, cy + 4 }, 4, alpha(t->accent, 0xc0));
 }
 
-/* número de 7 segmentos; apagados se adivinan, como en un display de verdad */
+#define SLANT 0.16f		/* inclinación "\\": arriba a la izquierda, la base a la derecha */
+
+/* número de 7 segmentos inclinado; apagados se adivinan, como en un display de verdad */
 static void
 digit(Ui *ui, Rect r, int v, uint32_t on, uint32_t off)
 {
@@ -263,9 +268,11 @@ digit(Ui *ui, Rect r, int v, uint32_t on, uint32_t off)
 				{ x0, y1, x0, y2 }, { x0, y0, x0, y1 }, { x0, y1, x1, y1 } };
 	for (int i = 0; i < 7; i++) {
 		float ax = s[i][0], ay = s[i][1], bx = s[i][2], by = s[i][3], g = 1.2f;	/* hueco entre segmentos */
-		uint32_t c = bits >> i & 1 ? on : off;
-		if (ay == by) ui_poly(ui, (float[]){ ax + g, ay, ax + g + h, ay - h, bx - g - h, ay - h, bx - g, ay, bx - g - h, ay + h, ax + g + h, ay + h }, 6, c);
-		else ui_poly(ui, (float[]){ ax, ay + g, ax + h, ay + g + h, ax + h, by - g - h, ax, by - g, ax - h, by - g - h, ax - h, ay + g + h }, 6, c);
+		float flat[] = { ax + g, ay, ax + g + h, ay - h, bx - g - h, ay - h, bx - g, ay, bx - g - h, ay + h, ax + g + h, ay + h };
+		float tall[] = { ax, ay + g, ax + h, ay + g + h, ax + h, by - g - h, ax, by - g, ax - h, by - g - h, ax - h, ay + g + h };
+		float *p = ay == by ? flat : tall;
+		for (int j = 0; j < 12; j += 2) p[j] += (p[j + 1] - y1) * SLANT;
+		ui_poly(ui, p, 6, bits >> i & 1 ? on : off);
 	}
 }
 
@@ -276,12 +283,12 @@ gauge(Ui *ui, Rect r, const char *label, int v)
 	ui_rect(ui, r, 10, alpha(t->bg, 0x90));
 	ui_border(ui, r, 10, alpha(t->accent, 0x60));
 	ui_border(ui, R(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9, alpha(t->accent, 0x60));
-	int dh = r.h - 100, dw = MIN(dh * 45 / 100, (r.w - 72) / 3);
+	int dh = r.h - 100, dw = MIN(dh * 45 / 100, (r.w - 24 - (int)(dh * SLANT)) * 5 / 21);
 	dh = MIN(dh, dw * 24 / 10);
 	int gap = dw * 3 / 5, x = r.x + (r.w - 3 * dw - 2 * gap) / 2, y = r.y + 24;
 	uint32_t on = v >= 90 ? t->warn : t->accent, off = alpha(t->accent, 0x14);
 	int d[3] = { v >= 100 ? 1 : -1, v >= 10 ? v / 10 % 10 : -1, v < 0 ? -1 : v % 10 };
-	for (int i = 0; i < 3; i++) digit(ui, R(x + i * (dw + gap), y, dw, dh), d[i], on, off);
+	for (int i = 0; i < 3; i++) digit(ui, R(x + i * (dw + gap), y, dw, dh), v >= 100 && m.blink ? -1 : d[i], on, off);
 	Rect bar = R(r.x + 20, r.y + r.h - 58, r.w - 40, 8);
 	ui_rect(ui, bar, 4, alpha(t->accent, 0x20));
 	if (v > 0) { bar.w = MAX(8, bar.w * MIN(v, 100) / 100); ui_rect(ui, bar, 4, on); }
@@ -722,5 +729,12 @@ sysmenu_idle(Ui *ui)
 		m.next = now + TICK;
 		ui->dirty = true;
 	}
-	return (int)ceil(m.next - now);
+	/* al tope los números parpadean */
+	if (sys.cpu_load < 100 && sys.gpu_load < 100) { m.flip = 0; m.blink = false; }
+	else if (now >= m.flip) {
+		m.blink = m.flip && !m.blink;
+		m.flip = now + BLINK;
+		ui->dirty = true;
+	}
+	return (int)ceil((m.flip ? MIN(m.next, m.flip) : m.next) - now);
 }

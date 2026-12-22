@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -24,7 +25,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.7"
+#define VERSION "0.7.1"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f03d7", "\U000f02fc" };
@@ -1175,6 +1176,28 @@ page_widgets(Ui *ui)
 		}
 		cy += 54;
 		ui_rect(ui, R(CX, cy - 1, CW, 1), 0, 0xffffff0d);
+
+		/* se guarda al soltar, no en cada pixel */
+		static int v = -1;
+		static bool mine;
+		Rect c = row(ui, "Transparencia del fondo", "De todos a la vez; en Editar widgets va uno por uno");
+		if (v < 0 || !mine) v = MAX(0, MIN(100, conf_get_int("WIDGETS_TRANSPARENCY", 15)));
+		if (ui_slider(ui, R(c.x + 60, c.y, c.w - 130, 36), &v, 0, 100)) mine = true;
+		v = (v + 2) / 5 * 5;
+		char b[16];
+		snprintf(b, sizeof b, "%d%%", v);
+		ui_text_in(ui, ui->font, R(c.x + c.w - 54, c.y, 50, 36), b, ui->th.fg, 1);
+		if (mine && !ui->mdown) {
+			mine = false;
+			snprintf(b, sizeof b, "%d", v);
+			conf_set("WIDGETS_TRANSPARENCY", b);
+			for (int i = 0; i < 6; i++) {
+				char k[64];
+				snprintf(k, sizeof k, "%s_TRANSPARENCY", w[i].key);
+				if (*conf_get(k, "")) conf_set(k, "");
+			}
+			ui_spawn("exec vanta-widgets");
+		}
 	}
 	{
 		Rect c = row(ui, "Acomodar widgets", "Cierra Ajustes y abre un escritorio limpio");
@@ -1478,7 +1501,7 @@ frame(Ui *ui, void *data)
 	for (int i = 0; i < T_COUNT; i++) {
 		Rect r = R(12, 92 + i * 44, SIDE_W - 24, 38);
 		bool h = ui_hover(ui, r);
-		if (h && ui->clicked) { s.tab = i; ui->focus = 0; s.capture = -1; if (i == T_USER) load_user(); }
+		if (h && ui->clicked) { s.tab = i; ui->dirty = true; ui->focus = 0; s.capture = -1; if (i == T_USER) load_user(); }
 		if (s.tab == i) ui_rect(ui, r, 9, t->accent);
 		else if (h) ui_rect(ui, r, 9, t->card);
 		uint32_t c = s.tab == i ? t->accent_fg : t->fg;

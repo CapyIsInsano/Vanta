@@ -284,6 +284,13 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   captura en otro monitor rompía la selección; `STATUS_INTERVAL=0` tumbaba la barra de estado; una optimización de video
   interrumpida bloqueaba las siguientes.
 
+## 0.7.1
+
+- **Transparencia de los widgets:** Ajustes > Complementos > Transparencia del fondo la cambia en todos a la vez; en "Editar
+  widgets" eliges uno y tiene su propia barra. En `vanta.conf`: `WIDGETS_TRANSPARENCY` y `WIDGET_CLOCK_TRANSPARENCY` (igual con
+  los demás). Pasando de 50 % el texto lleva sombra para que se lea sobre la imagen.
+- **CPU y GPU** en el menú del sistema: números inclinados, y parpadean mientras estén al 100 %.
+
 ## Licencia
 
 Las imágenes de `wallpapers/` son de sus autores y no están bajo la GPL. Datos del clima: Open-Meteo.com (CC BY 4.0).

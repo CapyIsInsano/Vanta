@@ -798,7 +798,7 @@ sys_sample(void)
 			for (int i = 0; i < 8; i++) tot += v[i];
 			unsigned long long busy = tot - v[3] - v[4];
 			if (g.cpu_total && tot > g.cpu_total && busy >= g.cpu_busy)
-				sys.cpu_load = (int)((busy - g.cpu_busy) * 100 / (tot - g.cpu_total));
+				sys.cpu_load = (int)(((busy - g.cpu_busy) * 200 / (tot - g.cpu_total) + 1) / 2);
 			if (sys.cpu_load > 100) sys.cpu_load = 100;
 			g.cpu_busy = busy;
 			g.cpu_total = tot;
