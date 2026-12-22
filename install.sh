@@ -26,10 +26,10 @@ done
 command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
 opt=
 for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl \
-	swaylock:gui-apps/swaylock mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil; do
+	swaylock:gui-apps/swaylock playerctl:media-sound/playerctl mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil; do
 	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, fondos de video, brillo de monitores externos):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
+[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, widget de música, fondos de video, brillo de monitores externos):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
@@ -43,7 +43,7 @@ fi
 $SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
 
 # --- ventanas en C (ajustes y fondos) --------------------------------
-say "Compilando vanta-settings, vanta-wall, vanta-popup y vanta-osd"
+say "Compilando vanta-settings, vanta-wall, vanta-popup, vanta-osd y vanta-widgets"
 make -C "$REPO_DIR/ui" clean >/dev/null
 make -C "$REPO_DIR/ui" >/dev/null
 $SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null
@@ -68,7 +68,16 @@ if [ ! -e "$CONF_DIR/vanta.conf" ]; then
 	say "Config creada: $CONF_DIR/vanta.conf"
 else
 	say "Config existente respetada: $CONF_DIR/vanta.conf"
+	# 0.6: el tema por defecto pasa de violeta a vanta. Solo una vez (BAR_LINE no
+	# existía antes) y solo si seguías con el de fábrica.
+	if ! grep -q '^BAR_LINE=' "$CONF_DIR/vanta.conf" && grep -Eq "^THEME='?violeta" "$CONF_DIR/vanta.conf"; then
+		"$REPO_DIR/bin/vanta-theme" set vanta >/dev/null 2>&1 || true
+		say "Tema nuevo: vanta (para volver: vanta-theme set violeta)"
+	fi
 fi
+
+# fondos incluidos -> carpeta Wallpapers de tus imágenes (no duplica ni pisa nada)
+"$REPO_DIR/bin/vanta-wallpaper" install "$REPO_DIR/wallpapers" || say "Aviso: no pude copiar los fondos."
 
 # --- iconos (Symbols Nerd Font, ~2 MB, solo glifos) ---------------------
 if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
@@ -97,6 +106,10 @@ fi
 vanta-dwl init || true
 # colores del tema a mako/barra si ya hay sesión corriendo
 [ -n "${WAYLAND_DISPLAY:-}" ] && vanta-theme apply >/dev/null 2>&1 || true
+# widgets: si ya corrían, se reinician con la versión nueva
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ "${XDG_CURRENT_DESKTOP:-}" = dwl ]; then
+	vanta-widgets restart >/dev/null 2>&1 &
+fi
 
 say "Listo. Pasos que faltan (una sola vez):"
 say "  1) ~/.config/dwl/autostart.sh: usa vanta-autostart y exec vanta-bar (ejemplo en $REPO_DIR/dwl/autostart.sh)"

@@ -58,6 +58,8 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | swaylock o swaylock-effects | Bloqueo de pantalla (effects trae reloj y desenfoque) |
 | mpvpaper + ffmpeg | Fondos de video y sus miniaturas |
 | Driver VA-API (`intel-media-driver` en Intel nuevas, `mesa` en AMD) | Video por hardware sin gastar CPU |
+| playerctl | Widget de música |
+| curl | Clima (Open-Meteo) y carátulas |
 | bc | Calculadora del lanzador |
 | hwdata / pci.ids | Más nombres de GPU (ya trae una tabla propia) |
 
@@ -103,7 +105,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo apt install wtype network-manager bluez mako-notifier libnotify-bin grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver bc pci.ids ddcutil
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver bc pci.ids ddcutil playerctl
    ```
    - mpvpaper: búscalo con `apt search mpvpaper`; si no aparece **(✗)**, [compílalo](#compilar-desde-el-código).
    - swaylock-effects **(✗)**: usa swaylock normal (sin reloj ni desenfoque).
@@ -121,7 +123,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo dnf install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ddcutil
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ddcutil playerctl
    ```
    - `power-profiles-daemon` en Fedora 41 o más nuevo se llama `tuned-ppd` (el comando `powerprofilesctl` es el mismo).
    - ffmpeg y el driver de video por hardware vienen de RPM Fusion:
@@ -139,7 +141,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo pacman -S --needed wtype networkmanager bluez bluez-utils mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver bc hwdata ttf-nerd-fonts-symbols ddcutil
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver bc hwdata ttf-nerd-fonts-symbols ddcutil playerctl
    ```
    - Desde el AUR (con `yay` o `paru`): `yay -S mpvpaper swaylock-effects`
    - **Artix** (sin systemd): instala también los servicios de tu init, por ejemplo `networkmanager-openrc bluez-openrc` (o `-runit`, `-s6`, `-dinit`), y `elogind`.
@@ -156,7 +158,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 4. Opcionales:
    ```sh
    sudo zypper in wtype NetworkManager bluez mako libnotify-tools grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ffmpeg intel-media-driver ddcutil
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ffmpeg intel-media-driver ddcutil playerctl
    ```
    - El ffmpeg completo y los codecs vienen del repo Packman.
    - mpvpaper y swaylock-effects: búscalos en OBS (software.opensuse.org) o [compílalos](#compilar-desde-el-código).
@@ -190,7 +192,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
    sudo emerge -av gui-apps/wtype net-misc/networkmanager net-wireless/bluez gui-apps/mako x11-libs/libnotify \
      gui-apps/grim gui-apps/slurp app-misc/brightnessctl sys-power/power-profiles-daemon gui-apps/wlr-randr \
      gui-apps/wlsunset gui-apps/swayidle gui-apps/swaylock gui-apps/mpvpaper media-video/ffmpeg \
-     media-libs/libva-intel-media-driver sys-devel/bc sys-apps/hwdata app-misc/ddcutil
+     media-libs/libva-intel-media-driver sys-devel/bc sys-apps/hwdata app-misc/ddcutil media-sound/playerctl
    ```
    - Son GURU: `wtype`, `brightnessctl`, `wlr-randr`, `wlsunset`, `mpvpaper` y `swaylock-effects` (este último en lugar de `swaylock`, para tener reloj y desenfoque).
    - Para mpvpaper: `media-video/mpv` con USE `libmpv`.
@@ -211,7 +213,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
 4. Opcionales:
    ```sh
    sudo xbps-install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl power-profiles-daemon \
-     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver bc hwids nerd-fonts-symbols-ttf ddcutil
+     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver bc hwids nerd-fonts-symbols-ttf ddcutil playerctl
    ```
    - `intel-media-driver` está en el repo nonfree: `sudo xbps-install void-repo-nonfree` primero.
    - Servicios (runit): `sudo ln -s /etc/sv/{dbus,elogind,NetworkManager,bluetoothd} /var/service/`
@@ -235,7 +237,7 @@ Alpine usa musl y BusyBox, así que la info del sistema va a decir "Alpine BusyB
 4. Opcionales:
    ```sh
    doas apk add wtype networkmanager networkmanager-cli bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver bc hwdata-pci ddcutil
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver bc hwdata-pci ddcutil playerctl
    ```
    - Servicios (OpenRC): `doas rc-update add dbus && doas rc-update add elogind && doas rc-update add networkmanager && doas rc-update add bluetooth`
    - Si algún script falla con las herramientas de BusyBox, instala las de GNU: `doas apk add coreutils gawk`.
@@ -249,7 +251,7 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
    environment.systemPackages = with pkgs; [
      fuzzel wireplumber swaybg wl-clipboard git
      wtype mako libnotify grim slurp brightnessctl wlr-randr wlsunset swayidle swaylock-effects
-     mpvpaper ffmpeg bc hwdata ddcutil
+     mpvpaper ffmpeg bc hwdata ddcutil playerctl
    ];
    hardware.i2c.enable = true;            # ddcutil: brillo de monitores externos (y agrega tu usuario al grupo i2c)
    fonts.packages = [ pkgs.nerd-fonts.symbols-only ];

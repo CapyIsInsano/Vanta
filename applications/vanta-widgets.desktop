@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Editar widgets
+Comment=Acomodar, quitar y poner widgets
+Icon=preferences-desktop
+Exec=vanta-widgets edit
+OnlyShowIn=dwl;
+Categories=Settings;

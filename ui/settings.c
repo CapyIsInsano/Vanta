@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.5.1"
+#define VERSION "0.6"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f03d7", "\U000f02fc" };
@@ -86,6 +86,7 @@ typedef struct {
 
 	/* system */
 	char bt_mac[32];
+	char city[96], city_found[160];	/* clima: lo escrito y lo que encontró el servicio */
 	bool has[16];
 
 	/* credits */
@@ -411,7 +412,7 @@ static void
 load_themes(void)
 {
 	static const char *keys[6] = { "BAR_BG", "BAR_FG", "BAR_DIM", "BAR_ACCENT", "BAR_ACCENT_FG", "BAR_WARN" };
-	static const char *defs[6] = { "13111ce6", "e6e1f5", "8f89a8", "b4a2f0", "17131f", "f0a2b4" };
+	static const char *defs[6] = { "0d0a0be6", "f3e9e7", "a88b89", "d9303a", "ffffff", "f2a65a" };
 	char *buf = malloc(4096);
 	s.nthemes = 0;
 	if (buf && ui_run_cmd("vanta-theme list -v 2>/dev/null", buf, 4096) == 0) {
@@ -478,6 +479,23 @@ load_cursors(void)
 	s.cursor_shown = -1;
 }
 
+/* nombre completo de la ciudad que encontró vanta-weather (línea 4 de "lugar") */
+static void
+load_place(void)
+{
+	const char *xc = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+	char p[600], l[160] = "";
+	*s.city_found = 0;
+	if (xc && *xc) snprintf(p, sizeof p, "%s/vanta/widgets/lugar", xc);
+	else snprintf(p, sizeof p, "%s/.cache/vanta/widgets/lugar", home ? home : "");
+	FILE *f = fopen(p, "r");
+	if (!f) return;
+	for (int i = 0; i < 4; i++) if (!fgets(l, sizeof l, f)) *l = 0;
+	fclose(f);
+	trim(l);
+	snprintf(s.city_found, sizeof s.city_found, "%s", l);
+}
+
 static void
 load_all(void)
 {
@@ -490,6 +508,8 @@ load_all(void)
 	snprintf(s.launcher_font, sizeof s.launcher_font, "%s", conf_get("LAUNCHER_FONT", "sans:size=12"));
 	snprintf(s.ui_font, sizeof s.ui_font, "%s", conf_get("UI_FONT", "sans"));
 	snprintf(s.bt_mac, sizeof s.bt_mac, "%s", conf_get("BT_HEADSET", ""));
+	snprintf(s.city, sizeof s.city, "%s", conf_get("WEATHER_CITY", ""));
+	load_place();
 	load_keys();
 	load_outputs();
 	load_icon_themes();
@@ -854,7 +874,7 @@ page_look(Ui *ui)
 {
 	section(ui, "TEMA");
 	{
-		const char *cur = conf_get("THEME", "violeta");
+		const char *cur = conf_get("THEME", "vanta");
 		int cols = 4, gap = 12, w = (CW - gap * (cols - 1)) / cols, h = 62;
 		for (int i = 0; i < s.nthemes; i++) {
 			Rect r = R(CX + (i % cols) * (w + gap), cy + (i / cols) * (h + gap), w, h);
@@ -918,7 +938,7 @@ page_look(Ui *ui)
 	section(ui, "TRANSPARENCIA");
 	{
 		Rect c = row(ui, "Opacidad de la barra", "0–255, se ve al instante");
-		const char *bg = conf_get("BAR_BG", "13111ce6");
+		const char *bg = conf_get("BAR_BG", "0d0a0be6");
 		int a = strlen(bg) == 8 ? (int)strtol(bg + 6, NULL, 16) : 255;
 		if (ui_stepper(ui, c, &a, 60, 255, 10)) {
 			char nb[12];
@@ -1095,9 +1115,69 @@ sys_row(Ui *ui, const char *label, const char *desc, bool available, const char 
 	}
 }
 
+/* guarda la ciudad y la busca (un par de segundos, solo al pulsar) */
+static void
+apply_city(void)
+{
+	char q[420], cmd[480], out[200];
+	size_t o = 0;
+	trim(s.city);
+	for (const char *c = s.city; *c && o < sizeof q - 5; c++) {
+		if (*c == '\'') { memcpy(q + o, "'\\''", 4); o += 4; } else q[o++] = *c;
+	}
+	q[o] = 0;
+	snprintf(cmd, sizeof cmd, "vanta-weather set '%s' 2>&1", q);
+	int rc = ui_run_cmd(cmd, out, sizeof out);
+	conf_load();
+	load_place();
+	trim(out);
+	toast(rc ? "%s" : *s.city ? "Clima de %s" : "Clima apagado%s", rc || *s.city ? out : "");
+	ui_spawn("exec vanta-widgets");
+}
+
+static void
+page_widgets(Ui *ui)
+{
+	static const struct { const char *key, *name; } w[] = {
+		{ "WIDGET_CLOCK", "Reloj" }, { "WIDGET_SYSTEM", "Sistema" }, { "WIDGET_WEATHER", "Clima" },
+		{ "WIDGET_CALENDAR", "Calendario" }, { "WIDGET_MUSIC", "Música" }, { "WIDGET_NOTES", "Notas" } };
+	section(ui, "WIDGETS");
+	if (conf_toggle(ui, "Widgets en el escritorio", "Siempre visibles, debajo de las ventanas", "WIDGETS", 1))
+		ui_spawn("exec vanta-widgets");
+	if (conf_get_int("WIDGETS", 1)) {
+		int gap = 8, bw = (CW - 5 * gap) / 6;
+		for (int i = 0; i < 6; i++) {
+			bool on = conf_get_int(w[i].key, 1) != 0;
+			if (ui_button(ui, R(CX + i * (bw + gap), cy + 10, bw, 34), w[i].name, on)) {
+				conf_set(w[i].key, on ? "0" : "1");
+				ui_spawn("exec vanta-widgets");
+			}
+		}
+		cy += 54;
+		ui_rect(ui, R(CX, cy - 1, CW, 1), 0, 0xffffff0d);
+	}
+	{
+		Rect c = row(ui, "Acomodar widgets", "Cierra Ajustes y abre un escritorio limpio");
+		if (ui_button(ui, R(c.x + c.w - 150, c.y + 2, 150, 32), "Editar widgets", true)) {
+			ui_spawn("exec vanta-widgets edit");
+			ui_quit(ui);
+		}
+	}
+	{
+		Rect c = row(ui, "Ubicación", *s.city_found ? s.city_found : "Tu ciudad, para el clima (Ciudad, País)");
+		bool enter = ui_input(ui, R(c.x, c.y, c.w - 100, 36), s.city, sizeof s.city, "Ciudad, País") && !ui->focus
+			     && (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter);
+		if (ui_button(ui, R(c.x + c.w - 90, c.y + 2, 90, 32), "Buscar", false) || enter) {
+			ui->key = 0;
+			apply_city();
+		}
+	}
+}
+
 static void
 page_system(Ui *ui)
 {
+	page_widgets(ui);
 	section(ui, "CONEXIONES");
 	sys_row(ui, "Wi-Fi", "nmcli radio wifi", s.has[H_NMCLI],
 		"nmcli radio wifi | grep -q enabled", "nmcli radio wifi on", "nmcli radio wifi off", NULL, 0);
@@ -1197,6 +1277,8 @@ static const Dep deps[] = {
 	{ D_OPT, "mpvpaper", "Fondos de video", "bin:mpvpaper", "gui-apps/mpvpaper (GURU)" },
 	{ D_OPT, "ffmpeg", "Miniaturas y copia de los videos", "bin:ffmpeg", "media-video/ffmpeg" },
 	{ D_OPT, "Video por hardware", "VA-API (fondos de video sin CPU)", "va", "media-libs/libva-intel-media-driver" },
+	{ D_OPT, "playerctl", "Widget de música", "bin:playerctl", "media-sound/playerctl" },
+	{ D_OPT, "curl", "Clima y carátulas", "bin:curl", "net-misc/curl" },
 	{ D_OPT, "bc", "Calculadora del lanzador", "bin:bc", "sys-devel/bc" },
 	{ D_OPT, "hwdata", "Más nombres de GPU", "file:/usr/share/hwdata/pci.ids|/usr/share/misc/pci.ids|/usr/share/pci.ids", "sys-apps/hwdata" },
 };
@@ -1333,6 +1415,7 @@ page_credits(Ui *ui)
 		"pixman  ·  dibujo",
 		"stb_image de Sean Barrett  ·  imágenes (dominio público)",
 		"Nerd Fonts  ·  iconos",
+		"Open-Meteo.com  ·  datos del clima (CC BY 4.0)",
 		"swaybg, wlr-randr, wl-clipboard, wtype",
 	};
 	for (size_t i = 0; i < sizeof credits / sizeof *credits; i++) {

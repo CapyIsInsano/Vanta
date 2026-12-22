@@ -8,7 +8,7 @@
 # Las entradas "Emojis", "Portapapeles", "Calculadora", "Fondos" y
 # "Ajustes" aparecen dentro del lanzador como apps (solo en dwl).
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_ACCENT_FG=17131f
+BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff
 TERMINAL=kitty LAUNCHER_FONT='sans:size=12' ICON_THEME=
 [ -r "$CONF" ] && . "$CONF"
 SHARE=${VANTA_SHARE:-/usr/local/share/vanta}

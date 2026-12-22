@@ -3,7 +3,7 @@
 # Si tienes swaylock-effects, además pone reloj y desenfoque.
 # Lo usan Mod+Ctrl+L, el menú de apagado y el bloqueo automático (vanta-idle).
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_WARN=f0a2b4
+BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_WARN=f2a65a
 WALLPAPER= UI_FONT=sans
 [ -r "$CONF" ] && . "$CONF"
 

@@ -5,6 +5,8 @@
 #      vanta-wallpaper random
 #      vanta-wallpaper pick         (abre el selector, Mod+W)
 #      vanta-wallpaper still VIDEO  (imprime la ruta de un fotograma en caché)
+#      vanta-wallpaper dir          (imprime tu carpeta Wallpapers; la crea si no existe)
+#      vanta-wallpaper install DIR  (copia los fondos incluidos que te falten)
 #
 # Videos, para que no quemen CPU:
 #  - se decodifican por hardware (VA-API en tu Iris Xe) y se pausan solos cuando
@@ -126,6 +128,65 @@ show() { # RUTA MODO
 	if is_video "$1"; then show_video "$1" "$2"; else show_image "$1" "$2"; fi
 }
 
+# carpeta de imágenes: la de xdg-user-dirs, o la primera que exista
+pictures_dir() {
+	d=
+	udirs=${XDG_CONFIG_HOME:-$HOME/.config}/user-dirs.dirs
+	[ -r "$udirs" ] && d=$(XDG_PICTURES_DIR=; . "$udirs" 2>/dev/null; printf '%s' "$XDG_PICTURES_DIR")
+	# xdg pone $HOME cuando la carpeta está desactivada
+	if [ -n "$d" ] && [ "${d%/}" != "${HOME%/}" ] && [ -d "$d" ]; then printf '%s' "${d%/}"; return; fi
+	for n in Pictures Imágenes Imagenes pictures imágenes imagenes Images images Fotos fotos; do
+		[ -d "$HOME/$n" ] && { printf '%s' "$HOME/$n"; return; }
+	done
+	printf '%s' "$HOME/Pictures"
+}
+
+# Wallpapers dentro de ella, respetando cómo la hayas escrito (wallpapers, Wallpapers…)
+walls_dir() {
+	p=$(pictures_dir)
+	w=$p/Wallpapers
+	[ -d "$w" ] || w=$(find "$p" -maxdepth 1 \( -type d -o -type l \) -iname wallpapers 2>/dev/null | head -n 1)
+	[ -n "$w" ] || w=$p/Wallpapers
+	mkdir -p "$w" && printf '%s' "$w"
+}
+
+# copia los fondos de $1 que no tengas ya. Compara el contenido, así que da igual
+# si los tuyos tienen otro nombre; nunca escribe sobre un archivo existente. Lo ya
+# instalado se anota: si borras un fondo, no regresa al actualizar.
+install_walls() { # DIR
+	[ -d "$1" ] || return 1
+	dst=$(walls_dir) || return 1
+	list=${CONF%/*}/wallpapers.instalados
+	mkdir -p "${CONF%/*}"; touch "$list"
+	new=0 same=0
+	for f in "$1"/*; do
+		case $f in *.jpg|*.jpeg|*.png) ;; *) continue ;; esac
+		b=${f##*/}
+		grep -qxF "$b" "$list" && continue
+		size=$(stat -c %s "$f")
+		# primero por tamaño (barato) y solo entonces byte a byte
+		if [ -n "$(find "$dst/" -type f -size "${size}c" -exec cmp -s "$f" {} \; -print 2>/dev/null | head -n 1)" ]; then
+			same=$((same + 1))
+		else
+			out=$dst/$b
+			[ -e "$out" ] || [ -L "$out" ] && out=$dst/vanta-$b   # mismo nombre, otra imagen
+			if [ -e "$out" ] || [ -L "$out" ]; then echo "Ya existe $out; no lo toco."; continue; fi
+			cp "$f" "$out.tmp" && mv "$out.tmp" "$out" || { rm -f "$out.tmp"; return 1; }
+			new=$((new + 1))
+		fi
+		echo "$b" >> "$list"
+	done
+	echo "Fondos en $dst: $new nuevos, $same ya los tenías."
+	# el selector (Mod+W) mira ahí, salvo que hayas elegido otra carpeta que existe
+	case $WALL_DIR in "~"/*) WALL_DIR=$HOME/${WALL_DIR#"~/"} ;; esac
+	if [ "$WALL_DIR" != "$dst" ]; then
+		if [ ! -d "$WALL_DIR" ]; then setconf WALL_DIR "$dst"
+		else echo "Tu selector sigue en $WALL_DIR (WALL_DIR en vanta.conf)."; fi
+	fi
+	# sin fondo elegido todavía: el de Vanta
+	if [ -z "$WALLPAPER" ] && [ -r "$dst/wallhaven-k81k16.png" ]; then setconf WALLPAPER "$dst/wallhaven-k81k16.png"; fi
+}
+
 case $1 in
 	set)
 		[ -n "$2" ] || exit 1
@@ -140,7 +201,11 @@ case $1 in
 		[ -n "$f" ] && exec "$0" set "$f" ;;
 	still)
 		[ -n "$2" ] && still "$2" ;;
+	dir)
+		walls_dir && echo ;;
+	install)
+		install_walls "$2" ;;
 	pick|'')
 		exec vanta-wall ;;   # la misma tecla lo cierra
-	*) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+	*) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

@@ -10,12 +10,14 @@
 #      vanta-theme mako              (solo regenera ~/.config/vanta/mako.conf)
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 CONF=$CONF_DIR/vanta.conf
-BAR_BG=13111ce6 BAR_FG=e6e1f5 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_ACCENT_FG=17131f
-BAR_WARN=f0a2b4 BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_BOTTOM=0
+BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff
+BAR_WARN=f2a65a BAR_LINE= BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_BOTTOM=0
 [ -r "$CONF" ] && . "$CONF"
 
-# nombre  fondo(+alfa)  texto  tenue  acento  texto-sobre-acento  aviso
-PRESETS='violeta   13111ce6 e6e1f5 8f89a8 b4a2f0 17131f f0a2b4
+# nombre  fondo(+alfa)  texto  tenue  acento  texto-sobre-acento  aviso  [líneas]
+# líneas (BAR_LINE): separadores y borde de las ventanas sin foco; sin él salen de texto/tenue
+PRESETS='vanta     0d0a0be6 f3e9e7 a88b89 d9303a ffffff f2a65a 5c1a20
+violeta   13111ce6 e6e1f5 8f89a8 b4a2f0 17131f f0a2b4
 noche     0f1420e6 dfe6f5 7f8aa6 8ab4f8 0f1420 f28b82
 catppuccin 1e1e2ee6 cdd6f4 9399b2 cba6f7 1e1e2e f38ba8
 nord      2e3440e6 eceff4 8890a0 88c0d0 2e3440 bf616a
@@ -46,7 +48,7 @@ hex() { # valida RRGGBB o RRGGBBAA (acepta #)
 rgb() { printf '%s' "$1" | cut -c1-6; }
 
 mako_conf() {
-	bg=$(hex "$BAR_BG") || bg=13111ce6
+	bg=$(hex "$BAR_BG") || bg=0d0a0be6
 	[ ${#bg} -eq 6 ] && bg=${bg}f0
 	top=$(( ${BAR_MARGIN_TOP:-8} + 44 ))
 	anchor=top-right
@@ -93,7 +95,7 @@ EOF
 apply() {
 	# barra en vivo (si no está corriendo, vanta-bar ya lee el conf al arrancar)
 	if command -v dwlb >/dev/null 2>&1; then
-		line=$(rgb "$BAR_DIM")66
+		line=${BAR_LINE:-$(rgb "$BAR_DIM")66}
 		for pair in "bar-bg $BAR_BG" "fg $BAR_FG" "status-fg $BAR_FG" "center-fg $BAR_FG" \
 			"occupied-fg $BAR_FG" "inactive-fg $BAR_DIM" "line $line" \
 			"active-bg $BAR_ACCENT" "active-fg $BAR_ACCENT_FG" \
@@ -106,6 +108,7 @@ apply() {
 	if pgrep -x -u "$(id -u)" mako >/dev/null 2>&1; then
 		makoctl reload 2>/dev/null || { pkill -x -u "$(id -u)" mako; vanta-notify daemon; }
 	fi
+	pkill -USR1 -x -u "$(id -u)" vanta-widgets 2>/dev/null   # los widgets releen el conf
 	vanta-status -r 2>/dev/null
 }
 
@@ -117,8 +120,8 @@ case $1 in
 		row=$(printf '%s\n' "$PRESETS" | awk -v n="$2" '$1 == n')
 		[ -n "$row" ] || { echo "vanta-theme: no conozco el tema '$2' (prueba: vanta-theme list)" >&2; exit 1; }
 		set -- $row
-		BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7
-		for k in BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN; do
+		BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7 BAR_LINE=${8:-}
+		for k in BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN BAR_LINE; do
 			eval "setconf $k \$$k"
 		done
 		setconf THEME "$1"
@@ -134,6 +137,7 @@ case $1 in
 			eval "$k=\$v"; setconf "$k" "$v"
 			shift
 		done
+		BAR_LINE=; setconf BAR_LINE ''
 		setconf THEME custom
 		apply ;;
 	apply|'')

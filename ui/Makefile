@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets
 all: $(BINS)
 
 xdg-shell-protocol.h:
@@ -43,6 +43,10 @@ osd.o: osd.c ui.h
 vanta-snip: snip.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 snip.o: snip.c ui.h
+
+vanta-widgets: widgets.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+widgets.o: widgets.c ui.h
 
 install: all
 	install -D -m0755 -t $(DESTDIR)$(PREFIX)/bin $(BINS)

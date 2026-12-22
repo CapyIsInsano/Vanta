@@ -39,6 +39,7 @@ struct Ui {
 	int focus;			/* id of focused text input, 0 = none */
 	int next_id;			/* reset each frame, widgets take ids */
 	bool running;
+	bool closed;			/* the compositor closed the surface (monitor unplugged) */
 	bool dirty;			/* request another frame */
 
 	pixman_image_t *img;		/* current target, valid inside frame() */
@@ -54,6 +55,7 @@ typedef struct {
 	const char *output;	/* wl_output name, NULL = compositor's choice */
 	bool close_outside;	/* a click anywhere else closes it */
 	bool passive;		/* OSD: no keyboard, clicks go through; x < 0 = centered */
+	bool desktop;		/* with fullscreen: under the windows, no keyboard; draws only while visible */
 	bool fullscreen;	/* covers the whole output, no panel frame (screenshot selector) */
 } UiAnchor;
 
@@ -61,7 +63,13 @@ int  ui_init(Ui *ui, const char *name, int w, int h);
 int  ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at);
 void ui_resize(Ui *ui, int w, int h);
 void ui_theme_reload(Ui *ui);
-const char *ui_output(Ui *ui);		/* name of the output the window is on, or NULL */		/* re-read colors after conf_load() */
+					/* ^ re-read colors after conf_load() */
+const char *ui_output(Ui *ui);		/* name of the output the window is on, or NULL */
+const char *ui_output_name(Ui *ui, int i);	/* i-th output, NULL past the end */
+bool ui_waiting(Ui *ui);		/* desktop: last frame not shown yet, so nothing is worth updating */
+void ui_damage(Ui *ui, Rect r);		/* next frame only changes these rects (default: everything) */
+void ui_input_rects(Ui *ui, const Rect *r, int n);	/* clicks elsewhere go through */
+struct fcft_font *ui_load_font(const char *spec);	/* "sans:size=11,Symbols Nerd Font:size=11" */
 pixman_image_t *ui_load_xcursor(const char *path, int size);	/* asks the compositor for a new size */
 void ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data);
 void ui_quit(Ui *ui);

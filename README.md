@@ -99,6 +99,9 @@ Como Mod+, era "monitor anterior" en dwl, ese atajo y su par pasan a Mod+← y M
 | `vanta-snip` | Elegir un área de la pantalla (lo usa `vanta-shot`) |
 | `vanta-bright list\|set ID %\|up\|down` | Brillo por monitor (portátil con brightnessctl, externos con ddcutil) |
 | `vanta-notify history\|clear` | Historial de notificaciones |
+| `vanta-widgets [edit\|stop\|restart]` | Widgets del escritorio y su editor |
+| `vanta-weather set "Ciudad"\|update` | Clima del widget |
+| `vanta-wallpaper install DIR\|dir` | Copia fondos sin duplicar / imprime tu carpeta Wallpapers |
 | `vanta-idle` | Bloqueo automático con swayidle |
 
 ## Parte 3 (v0.3): menús, temas, notificaciones
@@ -125,7 +128,7 @@ y recompila. Sin esquinas redondeadas a propósito (eso pide SceneFX, que es pes
 **MODKEY Alt/Super arreglado.** El selector de Ajustes ahora sí cambia el `MODKEY` de dwl (`#define MODKEY VANTA_MODKEY`),
 y al grabar un atajo la tecla elegida se guarda como `MOD` y la otra como `ALT+`/`SUPER+`.
 
-**Temas.** `vanta-theme set violeta|noche|catppuccin|nord|gruvbox|rosa|bosque|claro` o `vanta-theme custom FONDO TEXTO TENUE ACENTO`.
+**Temas.** `vanta-theme set vanta|violeta|noche|catppuccin|nord|gruvbox|rosa|bosque|claro` o `vanta-theme custom FONDO TEXTO TENUE ACENTO`.
 Cambia al instante la barra, mako, el lanzador y las ventanas de Vanta; los bordes de ventana necesitan `vanta-dwl apply`.
 
 **Notificaciones.** `vanta-notify daemon` arranca mako con los colores del tema; `vanta-notify mute toggle` (Mod+Shift+N)
@@ -219,6 +222,30 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   falta; en otras distros copia la lista. Se revisa al abrir la pestaña: busca en PATH y archivos, sin procesos salvo
   un `pkg-config`/`fc-list` juntos.
 
+## 0.6
+
+![widgets](docs/widgets.png)
+
+- **Widgets en el escritorio** (`vanta-widgets`, C propio): reloj, sistema, clima, calendario, música y notas. Siempre
+  visibles, debajo de las ventanas, con los colores del tema (cambian al instante al cambiar de tema).
+  Se activan o apagan en Ajustes > Complementos, juntos o uno por uno; con todos apagados no queda ningún proceso.
+- **Editar widgets** (Ajustes > Complementos, o "Editar widgets" en el lanzador): cierra Ajustes y abre un escritorio limpio.
+  Arrastra para acomodar (se pegan a los bordes y entre ellos; con Shift no), clic para elegir uno y cambiarle el tamaño,
+  quitarle la tarjeta o quitarlo; los quitados se agregan desde arriba. Con dos monitores, "Otro monitor" los cambia de pantalla.
+- **Datos en disco:** el clima, la canción y la carátula se guardan en `~/.cache/vanta/widgets` y las notas en
+  `~/.config/vanta/notas.txt` (clic en el widget abre tu editor). CPU, RAM, disco y temperatura se leen de /proc y /sys cada 5 s.
+  Solo se repinta lo que cambió, y si una ventana los tapa por completo se detienen.
+- **Clima:** escribe tu ciudad en Ajustes > Complementos > Ubicación ("Ciudad" o "Ciudad, País"). Sale de
+  [Open-Meteo](https://open-meteo.com/) (gratis para uso no comercial, sin cuenta), cada 30 min. Solo se manda esa ciudad y
+  sus coordenadas; sin ciudad no se consulta nada.
+- **Música:** usa `playerctl` (opcional, `media-sound/playerctl`).
+- **Tema `vanta`:** negro, rojo oscuro y rojo; es el nuevo por defecto. Si seguías en `violeta` (el de fábrica anterior),
+  `install.sh` te cambia una sola vez; `vanta-theme set violeta` lo regresa. Los bordes de ventana piden Atajos > Aplicar.
+- **Fondos incluidos** (`wallpapers/`): se copian a la carpeta Wallpapers (o wallpapers) de tus imágenes. Si ya tienes la
+  misma imagen, aunque tenga otro nombre, no se copia, y nunca se reemplaza un archivo tuyo. Si borras uno, no regresa.
+
 ## Licencia
+
+Las imágenes de `wallpapers/` son de sus autores y no están bajo la GPL. Datos del clima: Open-Meteo.com (CC BY 4.0).
 
 `bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+). El resto del repo también se distribuye como GPL-3.0.

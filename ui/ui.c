@@ -33,7 +33,7 @@ typedef struct {
 	struct wl_buffer *buf;
 	uint32_t *data;
 	size_t size;
-	bool busy;
+	bool busy, once;
 } Buffer;
 
 struct UiPriv {
@@ -76,6 +76,13 @@ struct UiPriv {
 	Buffer catch_buf;
 	int catch_w, catch_h;
 	struct wl_surface *ptr_surf;
+
+	/* desktop widgets (UiAnchor.desktop) */
+	bool desktop;
+	bool waiting;		/* frame sent, compositor has not shown it yet (covered or screen off) */
+	bool full;		/* next frame damages everything */
+	Rect dmg[16];
+	int ndmg;
 };
 
 /* ------------------------------------------------------------------ */
@@ -655,8 +662,13 @@ conf_set(const char *key, const char *val)
 static void
 buf_release(void *data, struct wl_buffer *b)
 {
-	(void)b;
-	((Buffer *)data)->busy = false;
+	Buffer *bf = data;
+	bf->busy = false;
+	if (bf->once) {		/* desktop widgets: no pixels kept in RAM between redraws */
+		wl_buffer_destroy(b);
+		munmap(bf->data, bf->size);
+		bf->buf = NULL;
+	}
 }
 static const struct wl_buffer_listener buf_listener = { .release = buf_release };
 
@@ -686,6 +698,7 @@ get_buffer(Ui *ui)
 		wl_shm_pool_destroy(pool);
 		close(fd);
 		b->size = size;
+		b->once = p->desktop;
 		return b;
 	}
 	return NULL;
@@ -698,6 +711,7 @@ lsurf_configure(void *data, struct zwlr_layer_surface_v1 *s, uint32_t serial, ui
 	zwlr_layer_surface_v1_ack_configure(s, serial);
 	if (w && h) { ui->w = w; ui->h = h; }
 	ui->priv->configured = true;
+	ui->priv->full = true;
 	ui->dirty = true;
 }
 static void
@@ -705,6 +719,7 @@ lsurf_closed(void *data, struct zwlr_layer_surface_v1 *s)
 {
 	(void)s;
 	((Ui *)data)->running = false;
+	((Ui *)data)->closed = true;
 }
 static const struct wl_surface_listener surf_listener;
 static const struct zwlr_layer_surface_v1_listener lsurf_listener = {
@@ -826,10 +841,10 @@ pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface 
 			wl_surface_commit(p->cursor_surf);
 		}
 	}
-	ui->dirty = true;
+	if (!p->desktop) ui->dirty = true;
 }
 static void pt_leave(void *data, struct wl_pointer *p, uint32_t s, struct wl_surface *f)
-{ (void)p; (void)s; (void)f; Ui *ui = data; ui->mx = ui->my = -1; ui->dirty = true; }
+{ (void)p; (void)s; (void)f; Ui *ui = data; ui->mx = ui->my = -1; if (!ui->priv->desktop) ui->dirty = true; }
 static void
 pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t y)
 {
@@ -839,7 +854,8 @@ pt_motion(void *data, struct wl_pointer *p, uint32_t t, wl_fixed_t x, wl_fixed_t
 		return;
 	ui->mx = wl_fixed_to_int(x);
 	ui->my = wl_fixed_to_int(y);
-	ui->dirty = true;
+	/* desktop: the program redraws only when the hovered button changes */
+	if (!ui->priv->desktop) ui->dirty = true;
 }
 static void
 pt_button(void *data, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, uint32_t st)
@@ -956,8 +972,8 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_listener = { .global = reg_global, .global_remove = reg_remove };
 
-static struct fcft_font *
-load_font(const char *spec)
+struct fcft_font *
+ui_load_font(const char *spec)
 {
 	char *copy = strdup(spec), *save = NULL;
 	const char *names[6];
@@ -1008,12 +1024,12 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	const char *fam = conf_get("UI_FONT", "sans");
 	char spec[256];
 	snprintf(spec, sizeof spec, "%s:size=11,Symbols Nerd Font:size=11", fam);
-	ui->font = load_font(spec);
+	ui->font = ui_load_font(spec);
 	snprintf(spec, sizeof spec, "%s:size=17:weight=bold,Symbols Nerd Font:size=17", fam);
-	ui->font_big = load_font(spec);
+	ui->font_big = ui_load_font(spec);
 	snprintf(spec, sizeof spec, "%s:size=9,Symbols Nerd Font:size=9", fam);
-	ui->font_small = load_font(spec);
-	ui->font_icon = load_font("Symbols Nerd Font:size=14");
+	ui->font_small = ui_load_font(spec);
+	ui->font_icon = ui_load_font("Symbols Nerd Font:size=14");
 	if (!ui->font_icon) ui->font_icon = ui->font;
 	if (!ui->font || !ui->font_big || !ui->font_small) { fprintf(stderr, "%s: cannot load fonts\n", name); return -1; }
 
@@ -1046,10 +1062,12 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	p->surf = wl_compositor_create_surface(p->comp);
 	wl_surface_add_listener(p->surf, &surf_listener, ui);
 	p->lsurf = zwlr_layer_shell_v1_get_layer_surface(p->layer_shell, p->surf, out,
-							 ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
+							 at && at->desktop ? ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM
+									   : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, name);
+	p->desktop = at && at->desktop;
 	zwlr_layer_surface_v1_add_listener(p->lsurf, &lsurf_listener, ui);
 	zwlr_layer_surface_v1_set_size(p->lsurf, w, h);
-	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, !(at && at->passive));
+	zwlr_layer_surface_v1_set_keyboard_interactivity(p->lsurf, !(at && (at->passive || at->desktop)));
 	if (at && at->passive) {
 		struct wl_region *none = wl_compositor_create_region(p->comp);
 		wl_surface_set_input_region(p->surf, none);	/* empty: clicks pass through */
@@ -1133,19 +1151,55 @@ ui_output(Ui *ui)
 	return ui->priv->cur_output;
 }
 
+const char *
+ui_output_name(Ui *ui, int i)
+{
+	return i >= 0 && i < ui->priv->nouts ? ui->priv->outs[i].name : NULL;
+}
+
+bool ui_waiting(Ui *ui) { return ui->priv->waiting; }
+
+void
+ui_damage(Ui *ui, Rect r)
+{
+	struct UiPriv *p = ui->priv;
+	if (p->ndmg < (int)(sizeof p->dmg / sizeof *p->dmg)) p->dmg[p->ndmg++] = r;
+	else p->full = true;
+	ui->dirty = true;
+}
+
+void
+ui_input_rects(Ui *ui, const Rect *r, int n)
+{
+	struct UiPriv *p = ui->priv;
+	struct wl_region *reg = wl_compositor_create_region(p->comp);
+	for (int i = 0; i < n; i++) wl_region_add(reg, r[i].x, r[i].y, r[i].w, r[i].h);
+	wl_surface_set_input_region(p->surf, reg);	/* takes effect with the next frame */
+	wl_region_destroy(reg);
+}
+
+static void
+frame_done(void *data, struct wl_callback *cb, uint32_t t)
+{
+	(void)t;
+	wl_callback_destroy(cb);
+	((Ui *)data)->priv->waiting = false;
+}
+static const struct wl_callback_listener frame_listener = { .done = frame_done };
+
 void
 ui_theme_reload(Ui *ui)
 {
-	ui->th.bg = (ui_hex(conf_get("BAR_BG", NULL), 0x13111cff) & ~0xffu) | 0xf4;
-	ui->th.fg = ui_hex(conf_get("BAR_FG", NULL), 0xe6e1f5ff);
-	ui->th.dim = ui_hex(conf_get("BAR_DIM", NULL), 0x8f89a8ff);
-	ui->th.accent = ui_hex(conf_get("BAR_ACCENT", NULL), 0xb4a2f0ff);
-	ui->th.accent_fg = ui_hex(conf_get("BAR_ACCENT_FG", NULL), 0x17131fff);
-	ui->th.warn = ui_hex(conf_get("BAR_WARN", NULL), 0xf0a2b4ff);
+	ui->th.bg = (ui_hex(conf_get("BAR_BG", NULL), 0x0d0a0bff) & ~0xffu) | 0xf4;
+	ui->th.fg = ui_hex(conf_get("BAR_FG", NULL), 0xf3e9e7ff);
+	ui->th.dim = ui_hex(conf_get("BAR_DIM", NULL), 0xa88b89ff);
+	ui->th.accent = ui_hex(conf_get("BAR_ACCENT", NULL), 0xd9303aff);
+	ui->th.accent_fg = ui_hex(conf_get("BAR_ACCENT_FG", NULL), 0xffffffff);
+	ui->th.warn = ui_hex(conf_get("BAR_WARN", NULL), 0xf2a65aff);
 	/* surfaces derive from the text color, so light themes work too */
 	ui->th.panel = (ui->th.fg & ~0xffu) | 0x08;
 	ui->th.card = (ui->th.fg & ~0xffu) | 0x12;
-	ui->th.line = (ui->th.fg & ~0xffu) | 0x22;
+	ui->th.line = ui_hex(conf_get("BAR_LINE", NULL), (ui->th.fg & ~0xffu) | 0x22);
 	ui->dirty = true;
 }
 
@@ -1211,7 +1265,18 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	pixman_image_unref(ui->img);
 	ui->img = NULL;
 	wl_surface_attach(p->surf, b->buf, 0, 0);
-	wl_surface_damage_buffer(p->surf, 0, 0, ui->w, ui->h);
+	if (p->ndmg && !p->full)
+		for (int i = 0; i < p->ndmg; i++)
+			wl_surface_damage_buffer(p->surf, p->dmg[i].x, p->dmg[i].y, p->dmg[i].w, p->dmg[i].h);
+	else
+		wl_surface_damage_buffer(p->surf, 0, 0, ui->w, ui->h);
+	p->ndmg = 0;
+	p->full = false;
+	if (p->desktop) {
+		struct wl_callback *cb = wl_surface_frame(p->surf);
+		wl_callback_add_listener(cb, &frame_listener, ui);
+		p->waiting = true;
+	}
 	wl_surface_commit(p->surf);
 	b->busy = true;
 	/* input of this frame is consumed */
@@ -1237,7 +1302,7 @@ ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data)
 	struct UiPriv *p = ui->priv;
 	int idle_to = idle ? 0 : -1;
 	while (ui->running) {
-		if (p->configured && ui->dirty)
+		if (p->configured && ui->dirty && !p->waiting)
 			render(ui, frame, data);
 		if (!ui->running) break;
 

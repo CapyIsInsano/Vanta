@@ -17,7 +17,7 @@ CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 KEYS=$CONF_DIR/keys.conf
 CONF=$CONF_DIR/vanta.conf
 MODKEY=alt BORDER_PX=2 GAP_INNER=8 GAP_OUTER=10 GAPS_SINGLE=1
-BAR_BG=13111ce6 BAR_DIM=8f89a8 BAR_ACCENT=b4a2f0 BAR_WARN=f0a2b4 BORDER_COLOR=
+BAR_BG=0d0a0be6 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_WARN=f2a65a BORDER_COLOR= BAR_LINE=
 [ -r "$CONF" ] && . "$CONF"
 SYS_DIR=/etc/vanta
 SAVED=${DWL_SAVEDCONFIG:-}
@@ -205,7 +205,7 @@ HEADER='# Vanta keybinds: COMBO ACCION [ARGS]
 hexcol() { printf '0x%sff' "$(printf '%s' "$1" | cut -c1-6)"; }
 gen_look() {
 	case $MODKEY in super|Super|logo|win) mk=WLR_MODIFIER_LOGO ;; *) mk=WLR_MODIFIER_ALT ;; esac
-	bcol=${BORDER_COLOR:-$BAR_DIM}
+	bcol=${BORDER_COLOR:-${BAR_LINE:-$BAR_DIM}}
 	# GAPS_SINGLE=1: separación y borde también con una sola ventana (antes GAPS_SMART=1 la quitaba)
 	smart=0; [ "$GAPS_SINGLE" = 0 ] && smart=1
 	cat <<LOOKEOF

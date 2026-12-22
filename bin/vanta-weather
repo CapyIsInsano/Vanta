@@ -1,0 +1,91 @@
+#!/bin/sh
+# vanta-weather: clima para el widget, de Open-Meteo (gratis, sin cuenta ni clave).
+#   vanta-weather set "Ciudad[, País]"   busca la ciudad, la guarda e imprime cuál encontró
+#   vanta-weather update                 baja el pronóstico
+# Todo queda en disco (~/.cache/vanta/widgets), el widget solo lee esos archivos:
+#   lugar   ciudad escrita / latitud / longitud / nombre encontrado
+#   clima   nombre / hora(epoch) temp código es_de_día / fecha código max min (hoy y 3 días)
+# Solo se manda a internet la ciudad que escribiste; no se rastrea tu ubicación.
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+WEATHER_CITY=
+[ -r "$CONF" ] && . "$CONF"
+DIR=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/widgets
+GEO=https://geocoding-api.open-meteo.com/v1/search
+API=https://api.open-meteo.com/v1/forecast
+mkdir -p "$DIR" || exit 1
+
+die() { echo "$*"; exit 1; }
+get() { curl -fsS --connect-timeout 8 -m 20 "$@" 2>/dev/null; }
+command -v curl >/dev/null 2>&1 || die "Falta curl"
+
+setconf() { # KEY VALUE
+	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
+	if grep -q "^$1=" "$CONF" 2>/dev/null; then
+		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
+			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
+	else
+		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
+	fi
+}
+
+str() { sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
+num() { sed -n 's/.*"'"$1"'":\(-\{0,1\}[0-9.]*\).*/\1/p'; }
+
+search() { get -G "$GEO" --data-urlencode "name=$1" -d count=1 -d language=es -d format=json; }
+
+locate() { # CIUDAD -> archivo lugar
+	r=$(search "$1") || die "Sin conexión con el servicio del clima"
+	# país escrito de otra forma: prueba solo con la ciudad
+	case $r in *'"results":['*) ;; *)
+		case $1 in *,*) r=$(search "${1%%,*}") || die "Sin conexión con el servicio del clima" ;; esac ;;
+	esac
+	case $r in *'"results":['*) ;; *) die "No encontré \"$1\"" ;; esac
+	one=${r#*'"results":['}; one=${one%%\}*}
+	lat=$(printf '%s\n' "$one" | num latitude) lon=$(printf '%s\n' "$one" | num longitude)
+	name=$(printf '%s\n' "$one" | str name)
+	reg=$(printf '%s\n' "$one" | str admin1) country=$(printf '%s\n' "$one" | str country)
+	[ -n "$lat" ] && [ -n "$lon" ] || die "Respuesta rara del servicio del clima"
+	reg=${reg#Estado de }
+	[ "$reg" = "$name" ] && reg=
+	printf '%s\n%s\n%s\n%s\n' "$1" "$lat" "$lon" "$name${reg:+, $reg}${country:+, $country}" > "$DIR/lugar.$$" &&
+		mv "$DIR/lugar.$$" "$DIR/lugar"
+}
+
+update() {
+	[ -n "$WEATHER_CITY" ] || die "Falta tu ciudad (Ajustes > Complementos)"
+	q=
+	[ -r "$DIR/lugar" ] && { read -r q; read -r lat; read -r lon; read -r place; } < "$DIR/lugar"
+	if [ "$q" != "$WEATHER_CITY" ]; then
+		locate "$WEATHER_CITY"
+		{ read -r q; read -r lat; read -r lon; read -r place; } < "$DIR/lugar"
+	fi
+	r=$(get -G "$API" -d "latitude=$lat" -d "longitude=$lon" -d timezone=auto -d forecast_days=4 \
+		-d current=temperature_2m,weather_code,is_day \
+		-d daily=weather_code,temperature_2m_max,temperature_2m_min) || die "Sin conexión con el servicio del clima"
+	printf '%s\n' "$r" | tr -d '\n' | awk -v place="$place" -v now="$(date +%s)" '
+		function field(s, k,   i) { i = index(s, "\"" k "\":"); if (!i) return ""; s = substr(s, i + length(k) + 3); sub(/[,}].*/, "", s); return s }
+		function list(s, k, a,   i) { i = index(s, "\"" k "\":["); if (!i) return 0; s = substr(s, i + length(k) + 4); sub(/\].*/, "", s); gsub(/"/, "", s); return split(s, a, ",") }
+		{
+			i = index($0, "\"current\":{"); j = index($0, "\"daily\":{")
+			if (!i || !j) exit 1
+			c = substr($0, i); d = substr($0, j)
+			t = field(c, "temperature_2m"); if (t !~ /^-?[0-9.]+$/) exit 1
+			n = list(d, "time", day); list(d, "weather_code", code)
+			list(d, "temperature_2m_max", hi); list(d, "temperature_2m_min", lo)
+			print place; print now, t, field(c, "weather_code") + 0, field(c, "is_day") + 0
+			for (k = 1; k <= n; k++) print day[k], code[k] + 0, hi[k] + 0, lo[k] + 0
+		}' > "$DIR/clima.$$" && [ -s "$DIR/clima.$$" ] || { rm -f "$DIR/clima.$$"; die "Respuesta rara del servicio del clima"; }
+	mv "$DIR/clima.$$" "$DIR/clima"
+	echo "$place"
+}
+
+case ${1:-update} in
+	set)
+		city=$(printf '%s' "${2:-}" | tr -d '\n\r' | sed 's/^ *//; s/ *$//')
+		rm -f "$DIR/lugar" "$DIR/clima"
+		setconf WEATHER_CITY "$city"; WEATHER_CITY=$city
+		[ -n "$city" ] || { echo "Clima apagado"; exit 0; }
+		update ;;
+	update) update ;;
+	*) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+esac
