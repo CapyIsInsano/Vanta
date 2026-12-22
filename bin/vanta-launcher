@@ -1,63 +1,26 @@
 #!/bin/sh
-# vanta-launcher: lanzador sobre fuzzel (C, sin toolkit, 0 RAM cerrado).
-#   vanta-launcher          apps con icono, ordenadas por uso (Mod+P)
+# vanta-launcher: lanzador (vanta-menu, en C; cerrado no ocupa RAM).
+#   vanta-launcher          apps con icono, ordenadas por uso (Mod+P); también hace cuentas
 #   vanta-launcher emoji    buscador de emojis (copia y escribe)
 #   vanta-launcher clip     historial del portapapeles
 #   vanta-launcher calc     calculadora
 #   vanta-launcher run      ejecutar un comando
+#   vanta-launcher fz ...   una lista cualquiera por stdin (para otros scripts)
 # Las entradas "Emojis", "Portapapeles", "Calculadora", "Fondos" y
 # "Ajustes" aparecen dentro del lanzador como apps (solo en dwl).
-CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff
-TERMINAL=kitty LAUNCHER_FONT='sans:size=12' ICON_THEME=
-[ -r "$CONF" ] && . "$CONF"
 SHARE=${VANTA_SHARE:-/usr/local/share/vanta}
 
-c() { case ${#1} in 6) echo "${1}ff" ;; *) echo "$1" ;; esac; }
-fz() {
-	set -- --font "$LAUNCHER_FONT" \
-		--background-color "$(c "${BAR_BG%??}f2")" --text-color "$(c "$BAR_FG")" \
-		--match-color "$(c "$BAR_ACCENT")" --selection-color "$(c "$BAR_ACCENT")" \
-		--selection-text-color "$(c "$BAR_ACCENT_FG")" --selection-match-color "$(c "$BAR_ACCENT_FG")" \
-		--border-color "$(c "${BAR_DIM}55")" --border-radius 14 --border-width 1 \
-		--width 42 --lines 10 --horizontal-pad 20 --vertical-pad 14 --inner-pad 8 \
-		${ICON_THEME:+--icon-theme "$ICON_THEME"} "$@"
-	fuzzel "$@"
-}
-
-# `vanta-launcher fz ARGS`: fuzzel con el tema de Vanta (para otros scripts)
-[ "$1" = fz ] && { shift; fz "$@"; exit; }
-
-# misma tecla cierra el lanzador si ya está abierto
-pkill -x -u "$(id -u)" fuzzel && exit 0
-
 case ${1:-apps} in
-	apps)
-		fz --prompt '  ' ;;
+	apps|calc|run)
+		exec vanta-menu "${1:-apps}" ;;
+	fz)
+		shift; exec vanta-menu dmenu "$@" ;;
 	emoji)
-		e=$(fz --dmenu --prompt '󰞅  ' < "$SHARE/emoji.txt") || exit 0
+		e=$(vanta-menu dmenu --glyph --prompt '󰞅' --placeholder 'Buscar emoji…' < "$SHARE/emoji.txt") || exit 0
 		e=${e%% *}
 		printf '%s' "$e" | wl-copy
 		command -v wtype >/dev/null && { sleep 0.15; wtype "$e"; } ;;
 	clip)
 		exec vanta-clip pick ;;
-	calc)
-		hist=""
-		while :; do
-			q=$(printf '%s' "$hist" | fz --dmenu --prompt '󰃬  ' --lines 6) || exit 0
-			case $q in
-				'= '*) printf '%s' "${q#= }" | wl-copy; exit 0 ;;   # Enter en un resultado lo copia
-				'') exit 0 ;;
-			esac
-			if command -v bc >/dev/null; then
-				r=$(printf 'scale=6\n%s\n' "$q" | bc -l 2>&1 | tail -n 1 | sed '/\./ s/0*$//; s/\.$//; s/^\./0./; s/^-\./-0./')
-			else
-				r=$(awk "BEGIN { printf \"%.6g\", ($q) }" 2>&1)
-			fi
-			hist=$(printf '= %s\n%s  ⟶  %s\n%s' "$r" "$q" "$r" "$hist" | head -n 12)
-		done ;;
-	run)
-		cmd=$(printf '' | fz --dmenu --prompt '  ' --lines 0) || exit 0
-		[ -n "$cmd" ] && exec sh -c "$cmd" ;;
 	*) echo "uso: vanta-launcher [apps|emoji|clip|calc|run]" >&2; exit 1 ;;
 esac

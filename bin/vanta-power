@@ -1,14 +1,14 @@
 #!/bin/sh
-# vanta-power: menú de apagado con fuzzel (OpenRC + elogind -> loginctl).
+# vanta-power: menú de apagado (OpenRC + elogind -> loginctl).
 lock() { vanta-lock; }
 
 choice=$(printf '%s\n' \
-	'  Bloquear' \
+	'󰌾  Bloquear' \
 	'󰍃  Cerrar sesión' \
 	'󰤄  Suspender' \
-	'  Reiniciar' \
-	'  Apagar' |
-	fuzzel --dmenu --lines 5 --width 18 --prompt '' 2>/dev/null) || exit 0
+	'󰜉  Reiniciar' \
+	'󰐥  Apagar' |
+	vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder 'Energía') || exit 0
 
 case $choice in
 	*Bloquear)  lock ;;

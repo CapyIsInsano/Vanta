@@ -85,7 +85,9 @@ optimized() { # VIDEO -> ruta de la copia ligera si ya existe
 optimize_bg() { # crea la copia ligera en segundo plano, una sola vez
 	has ffmpeg || return 0
 	o=$CACHE/$(key "$1").mp4
-	[ -s "$o" ] || [ -e "$o.part" ] && return 0
+	[ -s "$o" ] && return 0
+	# un .part sin ffmpeg vivo es de una sesión que se cerró a medias: se rehace
+	[ -e "$o.part" ] && pgrep -u "$uid" -f "ffmpeg.*${o##*/}.part" >/dev/null && return 0
 	mkdir -p "$CACHE"
 	h=$(screen_height)
 	(

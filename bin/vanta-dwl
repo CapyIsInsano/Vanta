@@ -339,7 +339,7 @@ merge() {
 	END {
 		print ""
 		print "# --- Vanta ---"
-		print "# vanta-extras v5"
+		print "# vanta-extras v6"
 		for (i = 1; i <= n; i++) { l = extra[order[i]]; sub(/^[^ \t]+[ \t]+/, "", l); printf "%-24s %s\n", order[i], l }
 	}'
 }
@@ -374,7 +374,7 @@ upgrade_keys() {
 	add=$(printf '%s\n' "$EXTRAS" | awk -v keys="$KEYS" '
 		BEGIN { while ((getline l < keys) > 0) { split(l, w, " "); if (w[1] !~ /^#/) used[w[1]] = 1 } }
 		{ c = $1; if (!(c in used)) { line = $0; sub(/^[^ \t]+[ \t]+/, "", line); printf "%-24s %s\n", c, line } }')
-	{ echo "$EXTRAS_MARK"; [ -n "$add" ] && printf '%s\n' "$add"; } >> "$KEYS"
+	{ echo "$EXTRAS_MARK"; [ -z "$add" ] || printf '%s\n' "$add"; } >> "$KEYS"
 }
 
 cmd_init() {

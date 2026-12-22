@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu
 all: $(BINS)
 
 xdg-shell-protocol.h:
@@ -20,13 +20,17 @@ viewporter-protocol.h:
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml $@
 viewporter-protocol.c:
 	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/stable/viewporter/viewporter.xml $@
+xdg-output-unstable-v1-protocol.h:
+	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
+xdg-output-unstable-v1-protocol.c:
+	$(WAYLAND_SCANNER) private-code $(WAYLAND_PROTOCOLS)/unstable/xdg-output/xdg-output-unstable-v1.xml $@
 wlr-layer-shell-unstable-v1-protocol.h:
 	$(WAYLAND_SCANNER) client-header wlr-layer-shell-unstable-v1.xml $@
 wlr-layer-shell-unstable-v1-protocol.c:
 	$(WAYLAND_SCANNER) private-code wlr-layer-shell-unstable-v1.xml $@
 
-PROTO_O = xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o
-ui.o: ui.c ui.h stb_image.h wlr-layer-shell-unstable-v1-protocol.h xdg-shell-protocol.h viewporter-protocol.h
+PROTO_O = xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o
+ui.o: ui.c ui.h stb_image.h wlr-layer-shell-unstable-v1-protocol.h xdg-shell-protocol.h viewporter-protocol.h xdg-output-unstable-v1-protocol.h
 wall.o: wall.c ui.h
 settings.o: settings.c ui.h
 
@@ -34,9 +38,11 @@ vanta-wall: wall.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-settings: settings.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o ui.o $(PROTO_O)
+vanta-popup: popup.o sysmenu.o sysinfo.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-popup.o: popup.c ui.h gpu_ids.h
+popup.o: popup.c ui.h sysmenu.h
+sysmenu.o: sysmenu.c sysmenu.h sysinfo.h distros.h ui.h
+sysinfo.o: sysinfo.c sysinfo.h ui.h gpu_ids.h
 vanta-osd: osd.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 osd.o: osd.c ui.h
@@ -47,6 +53,12 @@ snip.o: snip.c ui.h
 vanta-widgets: widgets.o ui.o $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 widgets.o: widgets.c ui.h
+
+vanta-menu: menu.o apps.o calc.o ui.o $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+menu.o: menu.c apps.h calc.h ui.h
+apps.o: apps.c apps.h ui.h stb_image.h nanosvg.h nanosvgrast.h
+calc.o: calc.c calc.h
 
 install: all
 	install -D -m0755 -t $(DESTDIR)$(PREFIX)/bin $(BINS)

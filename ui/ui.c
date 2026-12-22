@@ -19,6 +19,7 @@
 #include "ui.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
 #include "viewporter-protocol.h"
+#include "xdg-output-unstable-v1-protocol.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
@@ -34,6 +35,7 @@ typedef struct {
 	uint32_t *data;
 	size_t size;
 	bool busy, once;
+	Ui *ui;
 } Buffer;
 
 struct UiPriv {
@@ -66,7 +68,8 @@ struct UiPriv {
 	struct { uint32_t sym, mods; char text[16]; } kq[32];	/* keys typed faster than frames */
 	int kq_head, kq_len;
 
-	struct { struct wl_output *o; char name[64]; } outs[8];
+	struct { struct wl_output *o; char name[64]; struct zxdg_output_v1 *x; Rect r; } outs[8];
+	struct zxdg_output_manager_v1 *xdg_out;
 	int nouts;
 	struct wp_viewporter *viewporter;
 	/* invisible full-screen surface under a popup: a click on it closes the popup */
@@ -80,6 +83,7 @@ struct UiPriv {
 	/* desktop widgets (UiAnchor.desktop) */
 	bool desktop;
 	bool waiting;		/* frame sent, compositor has not shown it yet (covered or screen off) */
+	bool no_buf;		/* both buffers in use: wait for a release instead of spinning */
 	bool full;		/* next frame damages everything */
 	Rect dmg[16];
 	int ndmg;
@@ -107,35 +111,104 @@ rr_cov(float px, float py, float x, float y, float w, float h, float r)
 	return c < 0 ? 0 : c > 1 ? 1 : c;
 }
 
+static inline void
+put(uint32_t *d, float cr, float cg, float cb, float ca, float cov)
+{
+	float inv = 1.0f - ca * cov;
+	uint32_t oa = (uint32_t)(ca * cov * 255 + (*d >> 24) * inv + 0.5f);
+	uint32_t orr = (uint32_t)(cr * cov + ((*d >> 16) & 0xff) * inv + 0.5f);
+	uint32_t og = (uint32_t)(cg * cov + ((*d >> 8) & 0xff) * inv + 0.5f);
+	uint32_t ob = (uint32_t)(cb * cov + (*d & 0xff) * inv + 0.5f);
+	*d = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
+}
+
+/* solid run of pixels: integers only, two channels at a time */
+static inline void
+span(uint32_t *row, int x0, int x1, uint32_t src)
+{
+	uint32_t inv = 255 - (src >> 24);
+	if (!inv) {
+		for (int x = x0; x < x1; x++) row[x] = src;
+		return;
+	}
+	for (int x = x0; x < x1; x++) {
+		uint32_t rb = (row[x] & 0xff00ff) * inv + 0x800080, ag = ((row[x] >> 8) & 0xff00ff) * inv + 0x800080;
+		rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+		ag = (ag + ((ag >> 8) & 0xff00ff)) & 0xff00ff00;
+		row[x] = src + (rb | ag);
+	}
+}
+
+/* visible part of a box: x0 y0 x1 y1 */
+static void
+visible(Ui *ui, int *x0, int *y0, int *x1, int *y1)
+{
+	struct UiPriv *p = ui->priv;
+	*x0 = MAX(*x0, 0); *y0 = MAX(*y0, 0); *x1 = MIN(*x1, ui->w); *y1 = MIN(*y1, ui->h);
+	if (p->has_clip) {
+		*x0 = MAX(*x0, p->clip.x); *y0 = MAX(*y0, p->clip.y);
+		*x1 = MIN(*x1, p->clip.x + p->clip.w); *y1 = MIN(*y1, p->clip.y + p->clip.h);
+	}
+}
+
+/* rounded box, or only its outline (thick > 0). Just the corners need the
+ * antialiased math; everything else goes through span(). */
 static void
 blend(Ui *ui, Rect r, int radius, uint32_t rgba, int thick)
 {
 	struct UiPriv *p = ui->priv;
-	float ca = (rgba & 0xff) / 255.0f;
-	if (ca <= 0)
+	uint32_t a = rgba & 0xff;
+	if (!a || r.w <= 0 || r.h <= 0)
 		return;
+	float ca = a / 255.0f;
 	float cr = ((rgba >> 24) & 0xff) * ca, cg = ((rgba >> 16) & 0xff) * ca, cb = ((rgba >> 8) & 0xff) * ca;
-	int x0 = MAX(r.x, 0), y0 = MAX(r.y, 0), x1 = MIN(r.x + r.w, ui->w), y1 = MIN(r.y + r.h, ui->h);
-	if (p->has_clip) {
-		x0 = MAX(x0, p->clip.x); y0 = MAX(y0, p->clip.y);
-		x1 = MIN(x1, p->clip.x + p->clip.w); y1 = MIN(y1, p->clip.y + p->clip.h);
-	}
+	uint32_t src = a << 24 | (uint32_t)(cr + 0.5f) << 16 | (uint32_t)(cg + 0.5f) << 8 | (uint32_t)(cb + 0.5f);
+	int x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+	visible(ui, &x0, &y0, &x1, &y1);
+	int c = MIN(MAX(radius, 0), (MIN(r.w, r.h) + 1) / 2);	/* side of the corner boxes */
 	for (int py = y0; py < y1; py++) {
 		uint32_t *row = p->data + (size_t)py * ui->w;
+		int dy = MIN(py - r.y, r.y + r.h - 1 - py);
+		int side = dy < c ? c : 0;
+		if (side) {
+			for (int px = x0; px < x1; px++) {
+				if (px >= r.x + side && px < r.x + r.w - side) px = r.x + r.w - side;
+				if (px >= x1) break;
+				float fx = px + 0.5f, fy = py + 0.5f;
+				float cov = rr_cov(fx, fy, r.x, r.y, r.w, r.h, radius);
+				if (thick > 0 && cov > 0)
+					cov -= rr_cov(fx, fy, r.x + thick, r.y + thick, r.w - 2 * thick, r.h - 2 * thick, MAX(radius - thick, 0));
+				if (cov > 0) put(&row[px], cr, cg, cb, ca, cov);
+			}
+		}
+		if (!thick || dy < thick)
+			span(row, MAX(x0, r.x + side), MIN(x1, r.x + r.w - side), src);
+		else if (!side) {
+			int t = MIN(thick, r.w);
+			span(row, MAX(x0, r.x), MIN(x1, r.x + t), src);
+			span(row, MAX(MAX(x0, r.x + t), r.x + r.w - thick), x1, src);
+		}
+	}
+}
+
+/* line with round ends, antialiased. For diagonals; straight ones: ui_rect */
+void
+ui_line(Ui *ui, float ax, float ay, float bx, float by, float width, uint32_t rgba)
+{
+	float ca = (rgba & 0xff) / 255.0f, hw = width / 2, dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+	float cr = ((rgba >> 24) & 0xff) * ca, cg = ((rgba >> 16) & 0xff) * ca, cb = ((rgba >> 8) & 0xff) * ca;
+	int x0 = (int)floorf(MIN(ax, bx) - hw - 1), x1 = (int)ceilf(MAX(ax, bx) + hw + 1);
+	int y0 = (int)floorf(MIN(ay, by) - hw - 1), y1 = (int)ceilf(MAX(ay, by) + hw + 1);
+	visible(ui, &x0, &y0, &x1, &y1);
+	for (int py = y0; py < y1; py++) {
+		uint32_t *row = ui->priv->data + (size_t)py * ui->w;
 		for (int px = x0; px < x1; px++) {
-			float fx = px + 0.5f, fy = py + 0.5f;
-			float cov = rr_cov(fx, fy, r.x, r.y, r.w, r.h, radius);
-			if (thick > 0 && cov > 0)
-				cov -= rr_cov(fx, fy, r.x + thick, r.y + thick, r.w - 2 * thick, r.h - 2 * thick, MAX(radius - thick, 0));
-			if (cov <= 0)
-				continue;
-			uint32_t d = row[px];
-			float sa = ca * cov, inv = 1.0f - sa;
-			uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
-			uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
-			uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
-			uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
-			row[px] = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
+			float vx = px + 0.5f - ax, vy = py + 0.5f - ay;
+			float t = l2 > 0 ? (vx * dx + vy * dy) / l2 : 0;
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			vx -= t * dx; vy -= t * dy;
+			float cov = hw + 0.5f - sqrtf(vx * vx + vy * vy);
+			if (cov > 0) put(&row[px], cr, cg, cb, ca, MIN(cov, 1));
 		}
 	}
 }
@@ -187,6 +260,26 @@ pcolor(uint32_t rgba)
 	c.green = (uint32_t)c.green * c.alpha / 0xffff;
 	c.blue = (uint32_t)c.blue * c.alpha / 0xffff;
 	return c;
+}
+
+/* convex polygon, antialiased: xy = x0 y0 x1 y1 … (up to 8 points) */
+void
+ui_poly(Ui *ui, const float *xy, int n, uint32_t rgba)
+{
+	pixman_triangle_t t[6];
+	if (n < 3 || n > 8) return;
+	for (int i = 0; i < n - 2; i++) {
+		int v[3] = { 0, i + 1, i + 2 };
+		pixman_point_fixed_t *q[3] = { &t[i].p1, &t[i].p2, &t[i].p3 };
+		for (int k = 0; k < 3; k++) {
+			q[k]->x = pixman_double_to_fixed(xy[v[k] * 2]);
+			q[k]->y = pixman_double_to_fixed(xy[v[k] * 2 + 1]);
+		}
+	}
+	pixman_color_t c = pcolor(rgba);
+	pixman_image_t *fill = pixman_image_create_solid_fill(&c);
+	pixman_composite_triangles(PIXMAN_OP_OVER, fill, ui->img, PIXMAN_a8, 0, 0, 0, 0, n - 2, t);
+	pixman_image_unref(fill);
 }
 
 /* draw (or measure when ui == NULL) text; y is the top of the line box */
@@ -664,6 +757,7 @@ buf_release(void *data, struct wl_buffer *b)
 {
 	Buffer *bf = data;
 	bf->busy = false;
+	bf->ui->priv->no_buf = false;
 	if (bf->once) {		/* desktop widgets: no pixels kept in RAM between redraws */
 		wl_buffer_destroy(b);
 		munmap(bf->data, bf->size);
@@ -698,6 +792,7 @@ get_buffer(Ui *ui)
 		wl_shm_pool_destroy(pool);
 		close(fd);
 		b->size = size;
+		b->ui = ui;
 		b->once = p->desktop;
 		return b;
 	}
@@ -947,6 +1042,15 @@ static const struct wl_output_listener out_listener = {
 	.name = out_name, .description = out_desc,
 };
 
+/* where each output sits in the desktop (wl_output.geometry says 0,0 in wlroots) */
+static void xo_pos(void *d, struct zxdg_output_v1 *x, int32_t px, int32_t py) { (void)x; ((Rect *)d)->x = px; ((Rect *)d)->y = py; }
+static void xo_size(void *d, struct zxdg_output_v1 *x, int32_t w, int32_t h) { (void)x; ((Rect *)d)->w = w; ((Rect *)d)->h = h; }
+static void xo_done(void *d, struct zxdg_output_v1 *x) { (void)d; (void)x; }
+static void xo_str(void *d, struct zxdg_output_v1 *x, const char *s) { (void)d; (void)x; (void)s; }
+static const struct zxdg_output_v1_listener xo_listener = {
+	.logical_position = xo_pos, .logical_size = xo_size, .done = xo_done, .name = xo_str, .description = xo_str,
+};
+
 static void
 reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, uint32_t ver)
 {
@@ -962,7 +1066,9 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 		p->outs[p->nouts].o = wl_registry_bind(r, name, &wl_output_interface, 4);
 		wl_output_add_listener(p->outs[p->nouts].o, &out_listener, &p->outs[p->nouts]);
 		p->nouts++;
-	} else if (!strcmp(iface, wp_viewporter_interface.name))
+	} else if (!strcmp(iface, zxdg_output_manager_v1_interface.name))
+		p->xdg_out = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, MIN(ver, 3));
+	else if (!strcmp(iface, wp_viewporter_interface.name))
 		p->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
 	else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
 		p->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(ver, 5));
@@ -1000,6 +1106,7 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 {
 	memset(ui, 0, sizeof *ui);
 	struct UiPriv *p = calloc(1, sizeof *p);
+	if (!p) return -1;
 	ui->priv = p;
 	ui->w = w;
 	ui->h = h;
@@ -1017,6 +1124,10 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	if (!p->comp || !p->shm || !p->layer_shell) {
 		fprintf(stderr, "%s: compositor lacks wlr-layer-shell\n", name);
 		return -1;
+	}
+	for (int i = 0; p->xdg_out && i < p->nouts; i++) {
+		p->outs[i].x = zxdg_output_manager_v1_get_xdg_output(p->xdg_out, p->outs[i].o);
+		zxdg_output_v1_add_listener(p->outs[i].x, &xo_listener, &p->outs[i].r);
 	}
 	wl_display_roundtrip(p->dpy);
 
@@ -1057,6 +1168,9 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		wl_surface_commit(p->catch_surf);
 		for (int i = 0; i < 20 && !p->catch_w; i++)
 			wl_display_roundtrip(p->dpy);
+		/* pantalla chica: que quepa */
+		if (p->catch_w) w = ui->w = MIN(w, p->catch_w - 2 * at->margin);
+		if (p->catch_h) h = ui->h = MIN(h, p->catch_h - at->y - 6 - at->margin);
 	}
 
 	p->surf = wl_compositor_create_surface(p->comp);
@@ -1157,6 +1271,28 @@ ui_output_name(Ui *ui, int i)
 	return i >= 0 && i < ui->priv->nouts ? ui->priv->outs[i].name : NULL;
 }
 
+Rect ui_output_rect(Ui *ui, int i) { return ui->priv->outs[i].r; }
+
+int
+ui_list_outputs(char names[][64], int max)
+{
+	Ui u = { 0 };
+	struct UiPriv *p = calloc(1, sizeof *p);
+	int n = -1;
+	if (!p) return -1;
+	u.priv = p;
+	if ((p->dpy = wl_display_connect(NULL))) {
+		p->reg = wl_display_get_registry(p->dpy);
+		wl_registry_add_listener(p->reg, &reg_listener, &u);
+		wl_display_roundtrip(p->dpy);
+		wl_display_roundtrip(p->dpy);
+		for (n = 0; n < p->nouts && n < max; n++) snprintf(names[n], 64, "%s", p->outs[n].name);
+		wl_display_disconnect(p->dpy);
+	}
+	free(p);
+	return n;
+}
+
 bool ui_waiting(Ui *ui) { return ui->priv->waiting; }
 
 void
@@ -1249,7 +1385,7 @@ render(Ui *ui, UiFrameFn frame, void *data)
 {
 	struct UiPriv *p = ui->priv;
 	Buffer *b = get_buffer(ui);
-	if (!b) return;
+	if (!b) { p->no_buf = true; return; }
 	memset(b->data, 0, b->size);
 	p->data = b->data;
 	ui->img = pixman_image_create_bits(PIXMAN_a8r8g8b8, ui->w, ui->h, b->data, ui->w * 4);
@@ -1272,11 +1408,10 @@ render(Ui *ui, UiFrameFn frame, void *data)
 		wl_surface_damage_buffer(p->surf, 0, 0, ui->w, ui->h);
 	p->ndmg = 0;
 	p->full = false;
-	if (p->desktop) {
-		struct wl_callback *cb = wl_surface_frame(p->surf);
-		wl_callback_add_listener(cb, &frame_listener, ui);
-		p->waiting = true;
-	}
+	/* at most one redraw per screen refresh, however fast the mouse reports */
+	struct wl_callback *cb = wl_surface_frame(p->surf);
+	wl_callback_add_listener(cb, &frame_listener, ui);
+	p->waiting = true;
 	wl_surface_commit(p->surf);
 	b->busy = true;
 	/* input of this frame is consumed */
@@ -1299,39 +1434,59 @@ ms_until(struct timespec *t)
 void
 ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data)
 {
-	struct UiPriv *p = ui->priv;
+	ui_run_many(&ui, 1, frame, idle, data);
+}
+
+/* several windows (one per output) in the same loop. Ends when any stops. */
+void
+ui_run_many(Ui **uis, int n, UiFrameFn frame, UiIdleFn idle, void *data)
+{
 	int idle_to = idle ? 0 : -1;
-	while (ui->running) {
-		if (p->configured && ui->dirty && !p->waiting)
-			render(ui, frame, data);
-		if (!ui->running) break;
-
-		while (wl_display_prepare_read(p->dpy) != 0)
-			wl_display_dispatch_pending(p->dpy);
-		wl_display_flush(p->dpy);
-
-		int timeout = -1;
-		timeout = idle_to;
-		if (p->rep_code) {
-			long ms = ms_until(&p->rep_next);
-			timeout = timeout < 0 ? (int)ms : MIN(timeout, (int)ms);
+	struct pollfd pfd[8];
+	for (;;) {
+		for (int i = 0; i < n; i++) {
+			struct UiPriv *p = uis[i]->priv;
+			if (p->configured && uis[i]->dirty && !p->waiting && !p->no_buf)
+				render(uis[i], frame, data);
 		}
-		struct pollfd pfd = { .fd = wl_display_get_fd(p->dpy), .events = POLLIN };
-		int r = poll(&pfd, 1, timeout);
-		if (r > 0 && (pfd.revents & POLLIN)) wl_display_read_events(p->dpy);
-		else wl_display_cancel_read(p->dpy);
-		if (r > 0 && (pfd.revents & (POLLERR | POLLHUP))) break;
-		wl_display_dispatch_pending(p->dpy);
+		for (int i = 0; i < n; i++) if (!uis[i]->running) return;
 
-		if (p->rep_code && ms_until(&p->rep_next) == 0) {
-			handle_key(ui, p->rep_code);
-			int iv = p->rep_rate > 0 ? 1000 / p->rep_rate : 40;
-			p->rep_next.tv_nsec += (long)iv * 1000000L;
-			p->rep_next.tv_sec += p->rep_next.tv_nsec / 1000000000L;
-			p->rep_next.tv_nsec %= 1000000000L;
+		int timeout = idle_to;
+		for (int i = 0; i < n; i++) {
+			struct UiPriv *p = uis[i]->priv;
+			while (wl_display_prepare_read(p->dpy) != 0)
+				wl_display_dispatch_pending(p->dpy);
+			wl_display_flush(p->dpy);
+			if (p->rep_code) {
+				long ms = ms_until(&p->rep_next);
+				timeout = timeout < 0 ? (int)ms : MIN(timeout, (int)ms);
+			}
+			/* another window's frame (or this dispatch) asked for a redraw */
+			if (p->configured && uis[i]->dirty && !p->waiting && !p->no_buf) timeout = 0;
+			pfd[i] = (struct pollfd){ .fd = wl_display_get_fd(p->dpy), .events = POLLIN };
+		}
+		int r = poll(pfd, (nfds_t)n, timeout);
+		bool lost = false;
+		for (int i = 0; i < n; i++) {
+			struct UiPriv *p = uis[i]->priv;
+			if (r > 0 && (pfd[i].revents & POLLIN)) wl_display_read_events(p->dpy);
+			else wl_display_cancel_read(p->dpy);
+			if (r > 0 && (pfd[i].revents & (POLLERR | POLLHUP))) lost = true;
+		}
+		if (lost) return;
+		for (int i = 0; i < n; i++) {
+			struct UiPriv *p = uis[i]->priv;
+			wl_display_dispatch_pending(p->dpy);
+			if (p->rep_code && ms_until(&p->rep_next) == 0) {
+				handle_key(uis[i], p->rep_code);
+				int iv = p->rep_rate > 0 ? 1000 / p->rep_rate : 40;
+				p->rep_next.tv_nsec += (long)iv * 1000000L;
+				p->rep_next.tv_sec += p->rep_next.tv_nsec / 1000000000L;
+				p->rep_next.tv_nsec %= 1000000000L;
+			}
 		}
 		if (idle)
-			idle_to = idle(ui, data);
+			idle_to = idle(uis[0], data);
 	}
 }
 
@@ -1347,12 +1502,15 @@ ui_finish(Ui *ui)
 	wl_display_disconnect(p->dpy);
 }
 
-/* Same hotkey toggles: if another instance runs, close it and return true. */
+/* Same hotkey toggles: if another instance runs, close it and return true.
+ * The pid file always ends up with ours, so a popup that replaces another one
+ * can be closed in turn. */
 bool
 ui_toggle_instance(const char *name)
 {
 	const char *rt = getenv("XDG_RUNTIME_DIR");
 	char path[512], comm[64] = "", procp[64];
+	bool closed = false;
 	snprintf(path, sizeof path, "%s/%s.pid", rt && *rt ? rt : "/tmp", name);
 	FILE *f = fopen(path, "r");
 	if (f) {
@@ -1364,14 +1522,49 @@ ui_toggle_instance(const char *name)
 				if (fgets(comm, sizeof comm, c)) comm[strcspn(comm, "\n")] = 0;
 				fclose(c);
 			}
-			if (!strncmp(comm, name, 15) && kill(pid, SIGTERM) == 0) {
-				fclose(f);
-				return true;
-			}
+			/* un proceso muerto que nadie recogió conserva su nombre, pero no su cmdline */
+			snprintf(procp, sizeof procp, "/proc/%d/cmdline", pid);
+			bool alive = (c = fopen(procp, "r")) && fgetc(c) != EOF;
+			if (c) fclose(c);
+			closed = alive && !strncmp(comm, name, 15) && kill(pid, SIGTERM) == 0;
 		}
 		fclose(f);
 	}
 	f = fopen(path, "w");
 	if (f) { fprintf(f, "%d\n", getpid()); fclose(f); }
-	return false;
+	return closed;
+}
+
+/* file with the CPU temperature in millidegrees. hwmon first: AMD (k10temp)
+ * never shows up in thermal_zone. */
+bool
+ui_cpu_temp_path(char *out, size_t cap)
+{
+	static const char *good[] = { "coretemp", "k10temp", "zenpower", "cpu_thermal" };
+	char p[96], t[32];
+	FILE *f;
+	for (int i = 0; i < 32; i++) {
+		snprintf(p, sizeof p, "/sys/class/hwmon/hwmon%d/name", i);
+		if (!(f = fopen(p, "r"))) continue;
+		if (!fgets(t, sizeof t, f)) *t = 0;
+		fclose(f);
+		t[strcspn(t, "\n")] = 0;
+		for (size_t k = 0; k < sizeof good / sizeof *good; k++) {
+			if (strcmp(t, good[k])) continue;
+			snprintf(out, cap, "/sys/class/hwmon/hwmon%d/temp1_input", i);
+			if (!access(out, R_OK)) return true;
+		}
+	}
+	*out = 0;
+	for (int i = 0; i < 32; i++) {
+		snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/type", i);
+		if (!(f = fopen(p, "r"))) break;
+		if (!fgets(t, sizeof t, f)) *t = 0;
+		fclose(f);
+		bool best = !strncmp(t, "x86_pkg_temp", 12) || !strncmp(t, "cpu", 3);
+		if (!best && (*out || strncmp(t, "acpitz", 6))) continue;
+		snprintf(out, cap, "/sys/class/thermal/thermal_zone%d/temp", i);
+		if (best) break;
+	}
+	return *out;
 }

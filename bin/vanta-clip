@@ -12,6 +12,8 @@ case $1 in
 		pkill -u "$(id -u)" -f 'wl-paste --type text --watch vanta-clip store' 2>/dev/null
 		exec wl-paste --type text --watch vanta-clip store ;;
 	store)
+		# contraseñas: los gestores (KeePassXC…) las marcan como sensibles
+		[ "${CLIPBOARD_STATE:-}" = sensitive ] && exit 0
 		tmp=$DIR/.new
 		cat > "$tmp"
 		[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
@@ -26,7 +28,7 @@ case $1 in
 		done)
 		[ -n "$list" ] || { notify-send 'Portapapeles' 'Vacío' 2>/dev/null; exit 0; }
 		# --index devuelve la posición de la línea elegida (0 = primera)
-		sel=$(printf '%s\n' "$list" | cut -f2- | vanta-launcher fz --dmenu --index --prompt '󰅌  ') || exit 0
+		sel=$(printf '%s\n' "$list" | cut -f2- | vanta-menu dmenu --index --prompt '󰅌' --placeholder 'Buscar en el portapapeles…') || exit 0
 		case $sel in ''|*[!0-9]*) exit 0 ;; esac
 		f=$(printf '%s\n' "$list" | sed -n "$((sel + 1))p" | cut -f1)
 		[ -n "$f" ] && [ -e "$DIR/$f" ] || exit 0

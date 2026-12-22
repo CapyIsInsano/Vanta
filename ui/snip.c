@@ -30,7 +30,11 @@ frame(Ui *ui, void *data)
 		done = true; ui_quit(ui); return;
 	}
 	if (ui->mdown && !dragging && ui->mx >= 0) { dragging = true; ax = bx = ui->mx; ay = by = ui->my; }
-	if (dragging) { bx = ui->mx; by = ui->my; }
+	/* soltar sobre otro monitor llega como "el ratón salió" (-1,-1): no es una posición */
+	if (dragging && !(ui->mx == -1 && ui->my == -1)) {
+		bx = ui->mx < 0 ? 0 : ui->mx > ui->w ? ui->w : ui->mx;
+		by = ui->my < 0 ? 0 : ui->my > ui->h ? ui->h : ui->my;
+	}
 	if (!ui->mdown && dragging) {
 		dragging = false;
 		Rect r = sel_rect();
@@ -66,7 +70,6 @@ frame(Ui *ui, void *data)
 	ui_rect(ui, hr, 18, ui->th.bg | 0xff);
 	ui_border(ui, hr, 18, ui->th.line);
 	ui_text_in(ui, ui->font_small, hr, hint, ui->th.fg, 0);
-	if (dragging) ui->dirty = true;
 }
 
 int

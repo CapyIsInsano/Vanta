@@ -20,7 +20,7 @@ if [ -n "$missing" ]; then
 	say "Instálalas con: sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
 	exit 1
 fi
-for bin in fuzzel wpctl swaybg wl-copy wlr-randr; do
+for bin in wpctl swaybg wl-copy wlr-randr; do
 	command -v "$bin" >/dev/null || say "Aviso: no encuentro '$bin' (se usa en la barra)."
 done
 command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
@@ -43,7 +43,7 @@ fi
 $SUDO make -C "$REPO_DIR/bar/dwlb" install PREFIX="$PREFIX" >/dev/null
 
 # --- ventanas en C (ajustes y fondos) --------------------------------
-say "Compilando vanta-settings, vanta-wall, vanta-popup, vanta-osd y vanta-widgets"
+say "Compilando vanta-settings, vanta-wall, vanta-menu, vanta-popup, vanta-osd y vanta-widgets"
 make -C "$REPO_DIR/ui" clean >/dev/null
 make -C "$REPO_DIR/ui" >/dev/null
 $SUDO make -C "$REPO_DIR/ui" install PREFIX="$PREFIX" >/dev/null

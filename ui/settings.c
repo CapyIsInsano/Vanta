@@ -24,7 +24,7 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.6"
+#define VERSION "0.7"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 static const char *tab_icon[] = { "\U000f0004", "\U000f0493", "\U000f003b", "\U000f030c", "\U000f03d8", "\U000f0379", "\U000f0431", "\U000f03d7", "\U000f02fc" };
@@ -67,6 +67,7 @@ typedef struct {
 	/* keys */
 	Key keys[MAX_KEYS];
 	int nkeys;
+	char keys_mark[64];	/* "# vanta-extras vN": sin ella vanta-dwl repone los atajos que borraste */
 	int capture;		/* index of key row capturing a combo, -1 none */
 	bool keys_dirty;
 
@@ -266,6 +267,7 @@ static void
 load_keys(void)
 {
 	s.nkeys = 0;
+	*s.keys_mark = 0;
 	FILE *f = fopen(keys_path(), "r");
 	if (!f) {
 		/* first run: let vanta-keys create it from dwl's config.h or defaults */
@@ -276,6 +278,7 @@ load_keys(void)
 	while (f && fgets(line, sizeof line, f) && s.nkeys < MAX_KEYS) {
 		char *p = line;
 		while (isspace((unsigned char)*p)) p++;
+		if (!strncmp(p, "# vanta-extras", 14)) snprintf(s.keys_mark, sizeof s.keys_mark, "%.*s", (int)strcspn(p, "\n"), p);
 		if (!*p || *p == '#') continue;
 		p[strcspn(p, "\n")] = 0;
 		Key *k = &s.keys[s.nkeys];
@@ -303,11 +306,11 @@ save_keys(void)
 		   "#   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,\n"
 		   "#   setlayout tile|float|monocle, togglefloating, togglefullscreen,\n"
 		   "#   focusmon left|right, tagmon left|right\n"
-		   "# Generado por vanta-settings. Aplica con: vanta-dwl apply\n\n");
+		   "# Generado por vanta-settings. Aplica con: vanta-dwl apply\n%s\n\n", s.keys_mark);
 	for (int i = 0; i < s.nkeys; i++)
 		if (*s.keys[i].combo && *s.keys[i].action)
 			fprintf(f, "%-24s %s\n", s.keys[i].combo, s.keys[i].action);
-	fclose(f);
+	if (fclose(f)) return false;	/* disco lleno: se queda el archivo de antes */
 	rename(tmp, keys_path());
 	s.keys_dirty = false;
 	return true;
@@ -1014,14 +1017,17 @@ static void
 apply_outputs(void)
 {
 	char cmd[2048] = "wlr-randr";
+	int on = 0;
+	for (int i = 0; i < s.nout; i++) on += s.out[i].enabled;
+	if (!on) { toast("Deja al menos una pantalla encendida%s", ""); return; }	/* si no, te quedas a oscuras */
 	for (int i = 0; i < s.nout; i++) {
 		Output *o = &s.out[i];
 		char part[256];
 		if (!o->enabled) {
 			snprintf(part, sizeof part, " --output %s --off", o->name);
 		} else {
-			snprintf(part, sizeof part, " --output %s --on --mode %sHz --pos %s,%s --scale %.2f --transform %s",
-				 o->name, o->nmodes ? o->modes[o->mode] : "", o->x, o->y, o->scale100 / 100.0, transforms[o->transform]);
+			snprintf(part, sizeof part, " --output %s --on --mode %sHz --pos %d,%d --scale %.2f --transform %s",
+				 o->name, o->nmodes ? o->modes[o->mode] : "", atoi(o->x), atoi(o->y), o->scale100 / 100.0, transforms[o->transform]);
 			if (!o->nmodes) { char *m = strstr(part, " --mode Hz"); if (m) memmove(m, m + 10, strlen(m + 10) + 1); }
 		}
 		strncat(cmd, part, sizeof cmd - strlen(cmd) - 1);
@@ -1096,10 +1102,22 @@ page_screens(Ui *ui)
 	cy += 24;
 }
 
-static bool
+/* wifi / bluetooth encendidos: se pregunta una vez cada 5 s como mucho, no en
+ * cada redibujo (son procesos: nmcli y bluetoothctl) */
+static struct { const char *cmd; time_t at; bool ok; } probes[4];
+
+static bool *
 cmd_ok(const char *cmd)
 {
-	return system(cmd) == 0;
+	int i = 0;
+	while (i < 3 && probes[i].cmd && probes[i].cmd != cmd) i++;
+	time_t now = time(NULL);
+	if (probes[i].cmd != cmd || now - probes[i].at >= 5) {
+		probes[i].cmd = cmd;
+		probes[i].ok = system(cmd) == 0;
+		probes[i].at = now;
+	}
+	return &probes[i].ok;
 }
 
 static void
@@ -1108,8 +1126,10 @@ sys_row(Ui *ui, const char *label, const char *desc, bool available, const char 
 {
 	Rect c = row(ui, label, available ? desc : "No instalado");
 	if (!available) return;
-	bool v = conf_key ? conf_get_int(conf_key, def) != 0 : cmd_ok(probe);
+	bool *live = conf_key ? NULL : cmd_ok(probe);
+	bool v = live ? *live : conf_get_int(conf_key, def) != 0;
 	if (ui_toggle(ui, c, &v)) {
+		if (live) *live = v;
 		ui_spawn(v ? on : off);
 		if (conf_key) conf_set(conf_key, v ? "1" : "0");
 	}
@@ -1253,7 +1273,6 @@ static const Dep deps[] = {
 	{ D_BUILD, "pixman", "Dibujo", "pc:pixman-1", "x11-libs/pixman" },
 	{ D_BUILD, "fcft", "Texto", "pc:fcft", "media-libs/fcft" },
 	{ D_NEED, "dwl", "El compositor", "bin:dwl", "gui-wm/dwl" },
-	{ D_NEED, "fuzzel", "Lanzador, emojis, portapapeles", "bin:fuzzel", "gui-apps/fuzzel (GURU)" },
 	{ D_NEED, "wireplumber", "Volumen (wpctl)", "bin:wpctl", "media-video/wireplumber" },
 	{ D_NEED, "swaybg", "Fondo de pantalla", "bin:swaybg", "gui-apps/swaybg" },
 	{ D_NEED, "wl-clipboard", "Copiar y portapapeles", "bin:wl-copy", "gui-apps/wl-clipboard" },
@@ -1279,7 +1298,6 @@ static const Dep deps[] = {
 	{ D_OPT, "Video por hardware", "VA-API (fondos de video sin CPU)", "va", "media-libs/libva-intel-media-driver" },
 	{ D_OPT, "playerctl", "Widget de música", "bin:playerctl", "media-sound/playerctl" },
 	{ D_OPT, "curl", "Clima y carátulas", "bin:curl", "net-misc/curl" },
-	{ D_OPT, "bc", "Calculadora del lanzador", "bin:bc", "sys-devel/bc" },
 	{ D_OPT, "hwdata", "Más nombres de GPU", "file:/usr/share/hwdata/pci.ids|/usr/share/misc/pci.ids|/usr/share/pci.ids", "sys-apps/hwdata" },
 };
 #define NDEPS ((int)(sizeof deps / sizeof *deps))
@@ -1411,10 +1429,12 @@ page_credits(Ui *ui)
 	const char *credits[] = {
 		"dwl  ·  el compositor (GPL-3.0)",
 		"dwlb de kolunmi  ·  base de la barra (GPL-3.0)",
-		"fcft y fuzzel de dnkl  ·  texto y lanzador (MIT)",
+		"fcft de dnkl  ·  texto (MIT)",
 		"pixman  ·  dibujo",
 		"stb_image de Sean Barrett  ·  imágenes (dominio público)",
-		"Nerd Fonts  ·  iconos",
+		"NanoSVG de Mikko Mononen  ·  iconos SVG (zlib)",
+		"Nerd Fonts y Font Logos  ·  iconos y logos de distros",
+		"Linux Distribution Timeline de Fabio Loli y más  ·  árbol de distros",
 		"Open-Meteo.com  ·  datos del clima (CC BY 4.0)",
 		"swaybg, wlr-randr, wl-clipboard, wtype",
 	};

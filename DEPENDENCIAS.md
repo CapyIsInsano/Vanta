@@ -33,7 +33,6 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | Programa | Para qué |
 |---|---|
 | dwl | El compositor |
-| fuzzel | Lanzador, emojis, portapapeles, calculadora, menú de apagado |
 | wireplumber (`wpctl`) + PipeWire | Volumen |
 | swaybg | Fondo de pantalla |
 | wl-clipboard | Copiar emojis y capturas, historial del portapapeles |
@@ -60,7 +59,6 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | Driver VA-API (`intel-media-driver` en Intel nuevas, `mesa` en AMD) | Video por hardware sin gastar CPU |
 | playerctl | Widget de música |
 | curl | Clima (Open-Meteo) y carátulas |
-| bc | Calculadora del lanzador |
 | hwdata / pci.ids | Más nombres de GPU (ya trae una tabla propia) |
 
 ## Paso 0: dwl y los atajos
@@ -100,12 +98,12 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
    ```
 3. Para usarlo:
    ```sh
-   sudo apt install fuzzel wireplumber pipewire-pulse swaybg wl-clipboard
+   sudo apt install wireplumber pipewire-pulse swaybg wl-clipboard
    ```
 4. Opcionales:
    ```sh
    sudo apt install wtype network-manager bluez mako-notifier libnotify-bin grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver bc pci.ids ddcutil playerctl
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-va-driver pci.ids ddcutil playerctl
    ```
    - mpvpaper: búscalo con `apt search mpvpaper`; si no aparece **(✗)**, [compílalo](#compilar-desde-el-código).
    - swaylock-effects **(✗)**: usa swaylock normal (sin reloj ni desenfoque).
@@ -119,11 +117,11 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
      libxkbcommon-devel pixman-devel fcft-devel fontconfig curl git
    ```
 2. dwl: `sudo dnf install wlroots-devel libinput-devel xorg-x11-server-Xwayland`. Fíjate en la versión de wlroots, que puede ser 0.19 (en ese caso compila dwl desde `main`).
-3. Para usarlo: `sudo dnf install fuzzel wireplumber swaybg wl-clipboard`
+3. Para usarlo: `sudo dnf install wireplumber swaybg wl-clipboard`
 4. Opcionales:
    ```sh
    sudo dnf install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ddcutil playerctl
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock hwdata ddcutil playerctl
    ```
    - `power-profiles-daemon` en Fedora 41 o más nuevo se llama `tuned-ppd` (el comando `powerprofilesctl` es el mismo).
    - ffmpeg y el driver de video por hardware vienen de RPM Fusion:
@@ -137,11 +135,11 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
    sudo pacman -S --needed base-devel wayland wayland-protocols libxkbcommon pixman fcft fontconfig curl git
    ```
 2. dwl: `sudo pacman -S --needed wlroots0.18 libinput xorg-xwayland` (o `dwl` desde el AUR, que ya se compila por ti; ahí edita el `config.h` del PKGBUILD).
-3. Para usarlo: `sudo pacman -S --needed fuzzel wireplumber pipewire-pulse swaybg wl-clipboard`
+3. Para usarlo: `sudo pacman -S --needed wireplumber pipewire-pulse swaybg wl-clipboard`
 4. Opcionales:
    ```sh
    sudo pacman -S --needed wtype networkmanager bluez bluez-utils mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver bc hwdata ttf-nerd-fonts-symbols ddcutil playerctl
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock ffmpeg intel-media-driver hwdata ttf-nerd-fonts-symbols ddcutil playerctl
    ```
    - Desde el AUR (con `yay` o `paru`): `yay -S mpvpaper swaylock-effects`
    - **Artix** (sin systemd): instala también los servicios de tu init, por ejemplo `networkmanager-openrc bluez-openrc` (o `-runit`, `-s6`, `-dinit`), y `elogind`.
@@ -154,11 +152,11 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
      pixman-devel fcft-devel fontconfig curl git
    ```
 2. dwl: `sudo zypper in wlroots-devel libinput-devel xwayland` (revisa la versión de wlroots, igual que en Fedora).
-3. Para usarlo: `sudo zypper in fuzzel wireplumber swaybg wl-clipboard`
+3. Para usarlo: `sudo zypper in wireplumber swaybg wl-clipboard`
 4. Opcionales:
    ```sh
    sudo zypper in wtype NetworkManager bluez mako libnotify-tools grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock bc hwdata ffmpeg intel-media-driver ddcutil playerctl
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock hwdata ffmpeg intel-media-driver ddcutil playerctl
    ```
    - El ffmpeg completo y los codecs vienen del repo Packman.
    - mpvpaper y swaylock-effects: búscalos en OBS (software.opensuse.org) o [compílalos](#compilar-desde-el-código).
@@ -184,15 +182,15 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
    ```
 3. Para usarlo:
    ```sh
-   sudo emerge -av gui-apps/fuzzel media-video/wireplumber gui-apps/swaybg gui-apps/wl-clipboard sys-auth/elogind
+   sudo emerge -av media-video/wireplumber gui-apps/swaybg gui-apps/wl-clipboard sys-auth/elogind
    ```
-   (`fuzzel` es GURU. Con systemd no hace falta elogind.)
+   (Con systemd no hace falta elogind.)
 4. Opcionales:
    ```sh
    sudo emerge -av gui-apps/wtype net-misc/networkmanager net-wireless/bluez gui-apps/mako x11-libs/libnotify \
      gui-apps/grim gui-apps/slurp app-misc/brightnessctl sys-power/power-profiles-daemon gui-apps/wlr-randr \
      gui-apps/wlsunset gui-apps/swayidle gui-apps/swaylock gui-apps/mpvpaper media-video/ffmpeg \
-     media-libs/libva-intel-media-driver sys-devel/bc sys-apps/hwdata app-misc/ddcutil media-sound/playerctl
+     media-libs/libva-intel-media-driver sys-apps/hwdata app-misc/ddcutil media-sound/playerctl
    ```
    - Son GURU: `wtype`, `brightnessctl`, `wlr-randr`, `wlsunset`, `mpvpaper` y `swaylock-effects` (este último en lugar de `swaylock`, para tener reloj y desenfoque).
    - Para mpvpaper: `media-video/mpv` con USE `libmpv`.
@@ -208,12 +206,12 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
 2. dwl: `sudo xbps-install wlroots0.18-devel libinput-devel xorg-server-xwayland` (si no aparece con ese nombre, `xbps-query -Rs wlroots`).
 3. Para usarlo:
    ```sh
-   sudo xbps-install fuzzel pipewire wireplumber swaybg wl-clipboard elogind
+   sudo xbps-install pipewire wireplumber swaybg wl-clipboard elogind
    ```
 4. Opcionales:
    ```sh
    sudo xbps-install wtype NetworkManager bluez mako libnotify grim slurp brightnessctl power-profiles-daemon \
-     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver bc hwids nerd-fonts-symbols-ttf ddcutil playerctl
+     wlr-randr wlsunset swayidle swaylock mpvpaper ffmpeg intel-media-driver hwids nerd-fonts-symbols-ttf ddcutil playerctl
    ```
    - `intel-media-driver` está en el repo nonfree: `sudo xbps-install void-repo-nonfree` primero.
    - Servicios (runit): `sudo ln -s /etc/sv/{dbus,elogind,NetworkManager,bluetoothd} /var/service/`
@@ -232,12 +230,12 @@ Alpine usa musl y BusyBox, así que la info del sistema va a decir "Alpine BusyB
 2. dwl: `doas apk add dwl` sirve para probar; para los atajos compílalo ([Paso 0](#paso-0-dwl-y-los-atajos)) con `wlroots-dev libinput-dev xwayland`.
 3. Para usarlo:
    ```sh
-   doas apk add fuzzel pipewire wireplumber swaybg wl-clipboard elogind dbus
+   doas apk add pipewire wireplumber swaybg wl-clipboard elogind dbus
    ```
 4. Opcionales:
    ```sh
    doas apk add wtype networkmanager networkmanager-cli bluez mako libnotify grim slurp brightnessctl \
-     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver bc hwdata-pci ddcutil playerctl
+     power-profiles-daemon wlr-randr wlsunset swayidle swaylock-effects mpvpaper ffmpeg intel-media-driver hwdata-pci ddcutil playerctl
    ```
    - Servicios (OpenRC): `doas rc-update add dbus && doas rc-update add elogind && doas rc-update add networkmanager && doas rc-update add bluetooth`
    - Si algún script falla con las herramientas de BusyBox, instala las de GNU: `doas apk add coreutils gawk`.
@@ -249,9 +247,9 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
 1. Programas para usarlo, en `/etc/nixos/configuration.nix`:
    ```nix
    environment.systemPackages = with pkgs; [
-     fuzzel wireplumber swaybg wl-clipboard git
+     wireplumber swaybg wl-clipboard git
      wtype mako libnotify grim slurp brightnessctl wlr-randr wlsunset swayidle swaylock-effects
-     mpvpaper ffmpeg bc hwdata ddcutil playerctl
+     mpvpaper ffmpeg hwdata ddcutil playerctl
    ];
    hardware.i2c.enable = true;            # ddcutil: brillo de monitores externos (y agrega tu usuario al grupo i2c)
    fonts.packages = [ pkgs.nerd-fonts.symbols-only ];
@@ -275,8 +273,8 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
 
 1. Para usarlo:
    ```sh
-   guix install dwl fuzzel wireplumber swaybg wl-clipboard git \
-     wtype mako libnotify grim slurp brightnessctl wlr-randr wlsunset swayidle swaylock ffmpeg bc font-nerd-fonts
+   guix install dwl wireplumber swaybg wl-clipboard git \
+     wtype mako libnotify grim slurp brightnessctl wlr-randr wlsunset swayidle swaylock ffmpeg font-nerd-fonts
    ```
    (Si `font-nerd-fonts` no aparece, install.sh baja la Symbols Nerd Font sola.)
 2. Compilar Vanta en un entorno con las librerías:
@@ -300,8 +298,8 @@ Exherbo tiene pocos paquetes de Wayland, así que vas a compilar varios. Los nom
      media-libs/fontconfig net-misc/curl dev-scm/git
    ```
    - fcft **(✗)**: [compílalo](#compilar-desde-el-código) (necesita `tllist`, freetype y fontconfig).
-2. Para usarlo: `cave resolve -x media-sound/wireplumber` y lo que encuentres de `fuzzel`, `swaybg`, `wl-clipboard`; lo que no esté, compílalo.
-3. Opcionales: `cave search` cada uno de la tabla de arriba; lo normal es que estén NetworkManager, bluez, ffmpeg, bc y libnotify y que falten los de Wayland.
+2. Para usarlo: `cave resolve -x media-sound/wireplumber` y lo que encuentres de `swaybg`, `wl-clipboard`; lo que no esté, compílalo.
+3. Opcionales: `cave search` cada uno de la tabla de arriba; lo normal es que estén NetworkManager, bluez, ffmpeg y libnotify y que falten los de Wayland.
 4. Exherbo usa systemd, así que `loginctl` ya viene.
 
 ## CRUX (pkgadd / prt-get)
@@ -313,7 +311,7 @@ En CRUX `pkgadd` instala paquetes ya hechos y `prt-get` compila los ports y resu
    sudo prt-get depinst wayland wayland-protocols libxkbcommon pixman fontconfig curl git
    sudo prt-get depinst fcft          # si no existe el port: compílalo (abajo)
    ```
-2. Para usarlo: `sudo prt-get depinst pipewire wireplumber swaybg wl-clipboard fuzzel` y también `elogind` o `seatd` (CRUX no trae logind).
+2. Para usarlo: `sudo prt-get depinst pipewire wireplumber swaybg wl-clipboard` y también `elogind` o `seatd` (CRUX no trae logind).
 3. Opcionales: `prt-get search NOMBRE` para cada uno de la tabla. Lo que no tenga port, compílalo y regístralo:
    ```sh
    # dentro de un port propio con su Pkgfile:
@@ -330,7 +328,6 @@ Para lo que tu distro no tenga. Todo se instala en `/usr/local`.
 | Programa | Repo | Cómo |
 |---|---|---|
 | fcft | codeberg.org/dnkl/fcft | `meson setup build --buildtype=release && ninja -C build && sudo ninja -C build install` (pide tllist, freetype, fontconfig, pixman, harfbuzz opcional) |
-| fuzzel | codeberg.org/dnkl/fuzzel | igual que fcft (pide fcft, cairo o solo pixman) |
 | wtype | github.com/atx/wtype | meson + ninja |
 | wlr-randr | gitlab.freedesktop.org/emersion/wlr-randr | meson + ninja |
 | wlsunset | git.sr.ht/~kennylevinsen/wlsunset | meson + ninja |

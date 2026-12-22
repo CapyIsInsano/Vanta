@@ -9,6 +9,7 @@ BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
 STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_WARN=f2a65a BAR_ACCENT=d9303a
 BAT_LOW=15 BAT_CRITICAL=5
 [ -r "$CONF" ] && . "$CONF"
+case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 
 RUN=${XDG_RUNTIME_DIR:-/tmp}
 HIST=${XDG_STATE_HOME:-$HOME/.local/state}/vanta/notifications
@@ -29,9 +30,23 @@ trap ': refresh' USR1
 NAME=Linux ID=linux
 [ -r /etc/os-release ] && . /etc/os-release
 case $ID in
-	gentoo) dicon='' ;; arch) dicon='' ;; debian) dicon='' ;;
-	ubuntu) dicon='' ;; fedora) dicon='' ;; void) dicon='' ;;
-	nixos) dicon='' ;; alpine) dicon='' ;; *) dicon='' ;;
+	debian) dicon='' ;; ubuntu) dicon='' ;; kubuntu) dicon='' ;; xubuntu) dicon='' ;;
+	linuxmint|mint) dicon='' ;; trisquel) dicon='' ;; zorin) dicon='' ;; lubuntu) dicon='' ;;
+	lxle) dicon='' ;; elementary) dicon='' ;; ubuntu-mate) dicon='' ;; neon) dicon='' ;;
+	ubuntu-budgie) dicon='' ;; pop) dicon='' ;; ubuntucinnamon) dicon='' ;; tails) dicon='' ;;
+	lmde) dicon='' ;; raspbian) dicon='' ;; kali) dicon='' ;; mx|mxlinux) dicon='' ;; devuan) dicon='' ;;
+	deepin) dicon='' ;; parrot) dicon='' ;; vanilla) dicon='' ;; slackware) dicon='' ;;
+	redhat|rhel) dicon='' ;; mandrake|mandriva) dicon='' ;; mageia) dicon='' ;; centos) dicon='' ;;
+	almalinux) dicon='' ;; rocky) dicon='' ;; fedora) dicon='' ;; qubes) dicon='' ;; coreos) dicon='' ;;
+	nobara) dicon='' ;; opensuse) dicon='' ;; opensuse-tumbleweed) dicon='' ;; opensuse-leap) dicon='' ;;
+	gentoo) dicon='' ;; sabayon) dicon='' ;; chromeos|chromiumos) dicon='' ;; arch) dicon='' ;;
+	parabola) dicon='' ;; manjaro) dicon='' ;; biglinux) dicon='' ;; hyperbola) dicon='' ;;
+	artix) dicon='' ;; archlabs) dicon='' ;; arcolinux) dicon='' ;; endeavouros) dicon='' ;;
+	archcraft) dicon='' ;; garuda) dicon='' ;; cachyos) dicon='' ;; xerolinux) dicon='' ;;
+	steamos) dicon='' ;; crystal) dicon='' ;; openwrt) dicon='' ;; puppy) dicon='' ;; nixos) dicon='' ;;
+	guix) dicon='' ;; alpine) dicon='' ;; postmarketos) dicon='' ;; void) dicon='' ;; android) dicon='' ;;
+	aosc) dicon='' ;; solus) dicon='' ;;
+	*) dicon='' ;;
 esac
 DISTRO="$dicon  $NAME"
 
@@ -163,4 +178,5 @@ while :; do
 	wait "$sp"
 	kill "$sp" 2>/dev/null; sp=
 	[ -r "$CONF" ] && . "$CONF"   # cambios del menú de ajustes sin reiniciar
+	case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 done

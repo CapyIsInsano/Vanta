@@ -4,7 +4,7 @@ Escritorio ligerísimo para **dwl**. Todo en C o sh POSIX, sin GTK ni Qt. Se hac
 
 ## Dependencias
 
-Resumen: para compilar, wayland, wayland-protocols, libxkbcommon, pixman y fcft; para usarlo, dwl, fuzzel,
+Resumen: para compilar, wayland, wayland-protocols, libxkbcommon, pixman y fcft; para usarlo, dwl,
 wireplumber, swaybg y wl-clipboard. Todo lo demás es opcional y, si falta, solo se apaga lo suyo.
 
 **La guía paso a paso por distro está en [DEPENDENCIAS.md](DEPENDENCIAS.md):** apt, dnf, pacman, zypper,
@@ -49,14 +49,14 @@ Los cambios de la parte de estado se aplican solos; los de aspecto de la barra a
 | `vanta-bar` | Lanza la barra con tu config (va al final de autostart) |
 | `vanta-status -r` | Refresca la barra al instante |
 | `vanta-action vol-up\|vol-down\|mute\|wifi\|center\|tag N` | Acciones de la barra y teclas |
-| `vanta-power` | Menú de apagado con fuzzel (Mod+Shift+Esc); el icono de la barra usa `vanta-popup power` |
+| `vanta-power` | Menú de apagado (Mod+Shift+Esc); el icono de la barra usa `vanta-popup power` |
 
 ## Parte 2: lanzador, fondos y ajustes
 
 | Tecla | Qué abre | Hecho con | RAM |
 |---|---|---|---|
-| Mod+P | Lanzador: apps con icono ordenadas por uso, buscador, y como "apps" extra Emojis, Portapapeles, Calculadora, Fondos, Ajustes | fuzzel + sh | solo abierto |
-| Mod+Shift+E / Mod+Shift+V | Emojis / historial del portapapeles | fuzzel + sh (`vanta-clip`) | solo abierto |
+| Mod+P | Lanzador: apps con icono ordenadas por uso, buscador, y como "apps" extra Emojis, Portapapeles, Calculadora, Fondos, Ajustes | C propio (`vanta-menu`) | solo abierto |
+| Mod+Shift+E / Mod+Shift+V | Emojis / historial del portapapeles | `vanta-menu` + sh (`vanta-clip`) | solo abierto |
 | Mod+W | Selector de wallpaper con miniaturas (en caché) | C propio (`vanta-wall`) | ~15 MB abierto, 0 cerrado |
 | Mod+, | Ajustes con pestañas | C propio (`vanta-settings`) | ~15 MB abierto, 0 cerrado |
 
@@ -231,7 +231,7 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
   Se activan o apagan en Ajustes > Complementos, juntos o uno por uno; con todos apagados no queda ningún proceso.
 - **Editar widgets** (Ajustes > Complementos, o "Editar widgets" en el lanzador): cierra Ajustes y abre un escritorio limpio.
   Arrastra para acomodar (se pegan a los bordes y entre ellos; con Shift no), clic para elegir uno y cambiarle el tamaño,
-  quitarle la tarjeta o quitarlo; los quitados se agregan desde arriba. Con dos monitores, "Otro monitor" los cambia de pantalla.
+  quitarle la tarjeta o quitarlo; los quitados se agregan desde arriba.
 - **Datos en disco:** el clima, la canción y la carátula se guardan en `~/.cache/vanta/widgets` y las notas en
   `~/.config/vanta/notas.txt` (clic en el widget abre tu editor). CPU, RAM, disco y temperatura se leen de /proc y /sys cada 5 s.
   Solo se repinta lo que cambió, y si una ventana los tapa por completo se detienen.
@@ -244,8 +244,48 @@ Si ya tenías keys.conf, `vanta-dwl init` le agrega una sola vez los atajos nuev
 - **Fondos incluidos** (`wallpapers/`): se copian a la carpeta Wallpapers (o wallpapers) de tus imágenes. Si ya tienes la
   misma imagen, aunque tenga otro nombre, no se copia, y nunca se reemplaza un archivo tuyo. Si borras uno, no regresa.
 
+## 0.6.1
+
+- **Widgets en varios monitores:** cada widget puede ir en el monitor que quieras. "Editar widgets" se abre en todos a la vez:
+  arrastra un widget de uno a otro, o elígelo y usa el botón "A HDMI-A-1" (el siguiente monitor). "Todos aquí" los junta en ese.
+- Si desconectas un monitor, sus widgets se pasan al otro y regresan solos cuando lo vuelves a conectar.
+- En `vanta.conf`: `WIDGET_CLOCK_OUTPUT=HDMI-A-1` (igual con SYSTEM, WEATHER, CALENDAR, MUSIC y NOTES). `WIDGETS_OUTPUT` es el
+  monitor de los que no tienen uno propio.
+- Sigue siendo un solo proceso. Cada monitor extra con widgets suma su imagen en RAM (unos 8 MB en 1920x1080); sin widgets, nada.
+
+## 0.7: rediseño, parte 1
+
+![menú del sistema](docs/v07-sistema.png)
+
+- **Menú del sistema nuevo** (clic en la distro de la barra, o `vanta-popup system`): gráfica de GPU, tu distro, CPU y GPU en
+  números de siete segmentos, señal del CPU con reloj y un diagnóstico con temperatura, energía, memoria, disco, kernel,
+  procesador, **socket**, RAM (generación, velocidad y módulos), gráficos, sesión y tiempo encendida.
+  Mide cada medio segundo leyendo /proc y /sys, solo mientras está abierto.
+- **Socket del CPU:** el dato exacto del firmware pide root, así que se deduce de la familia y modelo del procesador. Si no lo
+  reconoce o se equivoca, escríbelo en `vanta.conf`: `CPU_SOCKET='AM4'`.
+- **Mapa de distros** (clic en tu distro dentro del menú):
+
+  ![mapa](docs/v07-mapa.png)
+
+  arrastra para moverte, rueda para acercarte, clic en cualquiera para ver de dónde sale. La tuya va marcada con todo su camino
+  (Debian → Ubuntu → Linux Mint). Esc o Volver regresa al menú. Teclado: flechas, `+`, `-`, Inicio. Si tu distro no está en la
+  lista se cuelga de su madre según `ID_LIKE`. Las que no tienen logo en la Symbols Nerd Font salen con su inicial.
+- **Lanzador nuevo** (`vanta-menu`, C propio):
+
+  ![lanzador](docs/v07-lanzador.png)
+
+  ya no usa `fuzzel` ni `bc` (puedes desinstalarlos). Busca sin acentos por nombre, descripción, palabras clave y comando;
+  si escribes una cuenta (`200+16%`, `sqrt(2)*5`) da el resultado y Enter lo copia. Conserva los usos que tenía fuzzel.
+  Emojis, portapapeles, calculadora, ejecutar y el menú de apagado usan la misma ventana.
+  Teclas: flechas o Tab, RePág/AvPág, Ctrl+U borra, Ctrl+V pega, Esc o la misma tecla cierra.
+- **Arreglos:** `vanta-dwl apply` se cortaba sin avisar si no había atajos nuevos que agregar; los atajos de Vanta que borrabas en
+  Ajustes volvían; temperatura en CPUs AMD; una red guardada "micasa" hacía pasar por conocida a "casa"; las ventanas de Vanta
+  podían quedarse gastando CPU con dibujos muy seguidos; ajustes lanzaba `nmcli` y `bluetoothctl` en cada redibujo; soltar la
+  captura en otro monitor rompía la selección; `STATUS_INTERVAL=0` tumbaba la barra de estado; una optimización de video
+  interrumpida bloqueaba las siguientes.
+
 ## Licencia
 
 Las imágenes de `wallpapers/` son de sus autores y no están bajo la GPL. Datos del clima: Open-Meteo.com (CC BY 4.0).
 
-`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+). El resto del repo también se distribuye como GPL-3.0.
+`bar/dwlb` es GPL-3.0 (de kolunmi/dwlb). `ui/stb_image.h` y `bar/dwlb/stb_image.h` son dominio público (Sean Barrett). `ui/gpu_ids.h` sale de la base pci.ids (BSD-3-Clause o GPL-2.0+). `ui/nanosvg.h` y `ui/nanosvgrast.h` son zlib (Mikko Mononen, ver `ui/LICENSE.nanosvg`). Los años y parentescos del mapa salen en su mayoría de [Linux Distribution Timeline](https://github.com/FabioLolix/LinuxTimeline). Los logos son de sus proyectos. El resto del repo también se distribuye como GPL-3.0.

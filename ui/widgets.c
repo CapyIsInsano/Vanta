@@ -46,8 +46,25 @@ static const struct { const char *key, *name, *pos; } info[W_N] = {
 typedef struct {
 	bool on, right, bottom, card;
 	int ox, oy, scale;	/* scale en % */
-	Rect r;			/* dónde quedó la última vez */
+	Rect r;			/* dónde quedó la última vez, dentro de su monitor */
+	int scr;		/* monitor donde se ve (índice en scr[]) */
+	char out[64];		/* monitor elegido; vacío = el de siempre */
+	bool sent;		/* editor: lo pasaste a otro monitor */
 } Widget;
+
+/* una ventana por monitor, todas en el mismo proceso */
+typedef struct {
+	Ui ui;
+	char name[64];		/* vacío = el que elija dwl (el enfocado) */
+	/* editor */
+	pixman_image_t *wall;
+	bool drawn, looked, was_down;
+	Rect panel, tool, pos;
+} Screen;
+#define MAX_SCR 6
+static Screen scr[MAX_SCR];
+static int nscr;
+static Screen *screen_of(Ui *ui) { return (Screen *)ui; }	/* ui es el primer campo */
 
 static struct {
 	Widget w[W_N];
@@ -85,15 +102,14 @@ static struct {
 	/* daemon */
 	int last_min, hover;
 	time_t next, soon;
+	char outs[8][64];	/* monitores conectados al arrancar */
+	int nouts;
+	bool told;
 
 	/* editor */
-	pixman_image_t *wall;
 	int sel, drag, gx, gy;	/* agarre del arrastre */
 	int guide_x, guide_y;
-	bool was_down, moved, drawn;
-	Rect panel, tool;
-	bool save;
-	const char *other;	/* pasar a este monitor */
+	bool moved, save;
 } s;
 
 static volatile sig_atomic_t got_usr1, got_term;
@@ -164,6 +180,8 @@ load_conf(void)
 		s.w[i].on = conf_get_int(info[i].key, 1) != 0;
 		parse_pos(&s.w[i], info[i].pos);
 		parse_pos(&s.w[i], conf_get(k, ""));
+		snprintf(k, sizeof k, "%s_OUTPUT", info[i].key);
+		snprintf(s.w[i].out, sizeof s.w[i].out, "%s", conf_get(k, ""));
 	}
 	if (strcmp(s.city, conf_get("WEATHER_CITY", ""))) s.wtry = 0;
 	snprintf(s.city, sizeof s.city, "%s", conf_get("WEATHER_CITY", ""));
@@ -180,6 +198,12 @@ save_conf(void)
 		snprintf(v, sizeof v, "%c%c %d %d %d %d", w->bottom ? 'b' : 't', w->right ? 'r' : 'l',
 			 w->ox, w->oy, w->scale, w->card);
 		if (strcmp(conf_get(k, info[i].pos), v)) conf_set(k, v);
+		/* con varios monitores cada widget recuerda el suyo. Si el suyo está
+		 * desconectado y no lo moviste, se queda anotado para cuando vuelva. */
+		if (nscr > 1 && (w->sent || !*w->out)) {
+			snprintf(k, sizeof k, "%s_OUTPUT", info[i].key);
+			if (strcmp(conf_get(k, ""), scr[w->scr].name)) conf_set(k, scr[w->scr].name);
+		}
 	}
 }
 
@@ -233,17 +257,7 @@ load_system(void)
 	static bool looked;
 	if (!looked) {
 		looked = true;
-		for (int i = 0; i < 16; i++) {
-			char p[96], t[32] = "";
-			snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/type", i);
-			if (!(f = fopen(p, "r"))) break;
-			if (!fgets(t, sizeof t, f)) *t = 0;
-			fclose(f);
-			bool good = !strncmp(t, "x86_pkg_temp", 12) || !strncmp(t, "k10temp", 7);
-			if (!good && strncmp(t, "acpitz", 6)) continue;
-			snprintf(zone, sizeof zone, "/sys/class/thermal/thermal_zone%d/temp", i);
-			if (good) break;
-		}
+		ui_cpu_temp_path(zone, sizeof zone);
 	}
 	if (*zone && (f = fopen(zone, "r"))) {
 		int v;
@@ -717,8 +731,10 @@ widget_size(int i, int *w, int *h)
 static void
 layout(Ui *ui)
 {
+	int me = (int)(screen_of(ui) - scr);
 	for (int i = 0; i < W_N; i++) {
 		Widget *w = &s.w[i];
+		if (w->on && w->scr != me) continue;
 		if (!w->on) { w->r = R(0, 0, 0, 0); continue; }
 		int ww, hh;
 		widget_size(i, &ww, &hh);
@@ -733,7 +749,7 @@ static void
 draw(Ui *ui, int i)
 {
 	Widget *w = &s.w[i];
-	if (!w->on) return;
+	if (!w->on || &scr[w->scr] != screen_of(ui)) return;
 	scale_now = w->scale;
 	if (w->card) card(ui, w->r);
 	switch (i) {
@@ -759,13 +775,14 @@ any_on(void)
 
 /* qué botón hay bajo el ratón: 1..3 música, 10 notas */
 static int
-hit(Ui *ui)
+hit(void)
 {
-	if (s.w[W_MUSIC].on && *s.player) {
-		scale_now = s.w[W_MUSIC].scale;
-		for (int i = 0; i < 3; i++) if (ui_hover(ui, music_btn(s.w[W_MUSIC].r, i))) return i + 1;
+	Widget *m = &s.w[W_MUSIC], *n = &s.w[W_NOTES];
+	if (m->on && *s.player) {
+		scale_now = m->scale;
+		for (int i = 0; i < 3; i++) if (ui_hover(&scr[m->scr].ui, music_btn(m->r, i))) return i + 1;
 	}
-	return s.w[W_NOTES].on && ui_hover(ui, s.w[W_NOTES].r) ? 10 : 0;
+	return n->on && ui_hover(&scr[n->scr].ui, n->r) ? 10 : 0;
 }
 
 static void
@@ -807,18 +824,20 @@ daemon_frame(Ui *ui, void *data)
 	layout(ui);
 	Rect in[4];
 	int n = 0;
-	if (s.w[W_MUSIC].on && *s.player) {
+	int me = (int)(screen_of(ui) - scr);
+	if (s.w[W_MUSIC].on && s.w[W_MUSIC].scr == me && *s.player) {
 		scale_now = s.w[W_MUSIC].scale;
 		for (int i = 0; i < 3; i++) in[n++] = music_btn(s.w[W_MUSIC].r, i);
 	}
-	if (s.w[W_NOTES].on) in[n++] = s.w[W_NOTES].r;
+	if (s.w[W_NOTES].on && s.w[W_NOTES].scr == me) in[n++] = s.w[W_NOTES].r;
 	ui_input_rects(ui, in, n);	/* el resto del escritorio no recibe clics */
 	for (int i = 0; i < W_N; i++) draw(ui, i);
 }
 
 static void
-refresh(Ui *ui, int i)
+refresh(int i)
 {
+	Ui *ui = &scr[s.w[i].scr].ui;
 	/* si cambia de tamaño (notas, mes de 6 semanas) hay que repintar también lo viejo */
 	Rect old = s.w[i].r;
 	layout(ui);
@@ -827,24 +846,88 @@ refresh(Ui *ui, int i)
 	ui_damage(ui, r);
 }
 
+static const char *
+pid_path(bool edit)
+{
+	static char p[512];
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	if (rt && *rt) snprintf(p, sizeof p, "%s/vanta-widgets%s.pid", rt, edit ? "-edit" : "");
+	else snprintf(p, sizeof p, "%s/.pid%s", s.dir, edit ? "-edit" : "");
+	return p;
+}
+
+static const char *
+where_path(void)
+{
+	static char p[512];
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	snprintf(p, sizeof p, "%s/vanta-widgets.output", rt && *rt ? rt : s.dir);
+	return p;
+}
+
+static void
+restart(void)	/* main vuelve a empezar con los monitores que haya */
+{
+	scr[0].ui.closed = true;
+	ui_quit(&scr[0].ui);
+}
+
+/* cada widget en su monitor; true si todos caben en las ventanas que ya hay */
+static bool
+connected(const char *name)
+{
+	for (int i = 0; i < s.nouts; i++) if (*name && !strcmp(s.outs[i], name)) return true;
+	return false;
+}
+
+static bool
+assign(bool create)
+{
+	const char *def = conf_get("WIDGETS_OUTPUT", "");
+	if (!connected(def)) def = "";
+	bool used[MAX_SCR] = { false };
+	for (int i = 0; i < W_N; i++) {
+		Widget *w = &s.w[i];
+		if (!w->on && !s.edit) continue;
+		const char *want = connected(w->out) ? w->out : def;
+		int k = 0;
+		while (k < nscr && strcmp(scr[k].name, want)) k++;
+		if (k == nscr) {
+			if (!create || nscr == MAX_SCR) { if (!create) return false; k = 0; }
+			else snprintf(scr[nscr++].name, sizeof scr[0].name, "%s", want);
+		}
+		w->scr = k;
+		used[k] = true;
+	}
+	for (int i = 0; i < nscr; i++) if (!used[i] && !s.edit) return false;	/* sobra una ventana */
+	return true;
+}
+
 static int
-daemon_idle(Ui *ui, void *data)
+daemon_idle(Ui *u0, void *data)
 {
 	(void)data;
-	if (got_term) { ui_quit(ui); return 0; }
+	if (got_term) { ui_quit(u0); return 0; }
 	s.now = time(NULL);
 	if (got_usr1) { got_usr1 = 0; s.next = 0; s.m_conf.tv_nsec = -1; }
 
-	int h = hit(ui);
-	if (ui->clicked) { ui->clicked = false; click(h); }
+	int h = hit();
+	bool clicked = false, waiting = true;
+	for (int i = 0; i < nscr; i++) {
+		clicked |= scr[i].ui.clicked;
+		scr[i].ui.clicked = false;
+		waiting &= ui_waiting(&scr[i].ui);
+	}
+	if (clicked) click(h);
 	if (h != s.hover) {
 		int o = s.hover;
 		s.hover = h;
-		if ((o && o < 10) || (h && h < 10)) refresh(ui, W_MUSIC);
-		if (o == 10 || h == 10) refresh(ui, W_NOTES);
+		if ((o && o < 10) || (h && h < 10)) refresh(W_MUSIC);
+		if (o == 10 || h == 10) refresh(W_NOTES);
 	}
 
-	if (s.next && ui_waiting(ui)) return -1;	/* tapado o pantalla apagada: nada que hacer */
+	/* todo tapado o pantallas apagadas: nada que hacer */
+	if (s.next && waiting) return -1;
 	if (s.now < s.next && !(s.soon && s.now >= s.soon)) {
 		time_t t = s.soon ? MIN(s.soon, s.next) : s.next;
 		return (int)(t - s.now) * 1000;
@@ -853,26 +936,35 @@ daemon_idle(Ui *ui, void *data)
 	s.soon = 0;
 
 	if (changed(conf_path(), &s.m_conf)) {
-		char *out = strdup(conf_get("WIDGETS_OUTPUT", "")), *fam = strdup(conf_get("UI_FONT", "sans"));
+		char *fam = strdup(conf_get("UI_FONT", "sans"));
 		load_conf();
-		ui_theme_reload(ui);
+		for (int i = 0; i < nscr; i++) ui_theme_reload(&scr[i].ui);
 		if (strcmp(fam, conf_get("UI_FONT", "sans"))) drop_fonts();
-		if (strcmp(out, conf_get("WIDGETS_OUTPUT", ""))) { ui->closed = true; ui_quit(ui); }
-		free(out);
 		free(fam);
-		if (!any_on()) { ui->closed = false; ui_quit(ui); return 0; }
+		if (!any_on()) { ui_quit(u0); return 0; }
+		if (!assign(false)) { restart(); return 0; }
 		full = true;
 	}
-	/* el monitor elegido volvió a conectarse */
-	const char *want = conf_get("WIDGETS_OUTPUT", ""), *cur = ui_output(ui);
-	if (*want && cur && strcmp(want, cur))
-		for (int i = 0; ui_output_name(ui, i); i++)
-			if (!strcmp(ui_output_name(ui, i), want)) { ui->closed = true; ui_quit(ui); return 0; }
+	/* se conectó un monitor donde va algún widget */
+	for (int i = 0; ui_output_name(u0, i); i++) {
+		const char *n = ui_output_name(u0, i);
+		if (!*n || connected(n)) continue;
+		bool wanted = !strcmp(conf_get("WIDGETS_OUTPUT", ""), n);
+		for (int j = 0; j < W_N; j++) wanted |= s.w[j].on && !strcmp(s.w[j].out, n);
+		if (wanted) { restart(); return 0; }
+	}
+	/* deja anotado en qué monitor cayó lo que no tiene uno fijo (lo lee el editor) */
+	for (int i = 0; i < nscr && !s.told; i++)
+		if (!*scr[i].name && ui_output(&scr[i].ui)) {
+			FILE *f = fopen(where_path(), "w");
+			if (f) { fprintf(f, "%s\n", ui_output(&scr[i].ui)); fclose(f); }
+			s.told = true;
+		}
 
-	if (s.w[W_SYSTEM].on && load_system() && !full) refresh(ui, W_SYSTEM);
-	if (s.w[W_NOTES].on && load_notes() && !full) refresh(ui, W_NOTES);
+	if (s.w[W_SYSTEM].on && load_system() && !full) refresh(W_SYSTEM);
+	if (s.w[W_NOTES].on && load_notes() && !full) refresh(W_NOTES);
 	if (s.w[W_WEATHER].on) {
-		if (load_weather() && !full) refresh(ui, W_WEATHER);
+		if (load_weather() && !full) refresh(W_WEATHER);
 		if (*s.city && s.now - s.wtime > WEATHER_AGE && s.now - s.wtry > WEATHER_RETRY) {
 			s.wtry = s.now;
 			ui_spawn("exec vanta-weather update >/dev/null 2>&1");
@@ -880,7 +972,7 @@ daemon_idle(Ui *ui, void *data)
 	}
 	if (s.w[W_MUSIC].on) {
 		bool playing = !strcmp(s.status, "Playing");
-		if ((load_music() || playing) && !full) refresh(ui, W_MUSIC);
+		if ((load_music() || playing) && !full) refresh(W_MUSIC);
 		/* sonando: cada 5 s; en silencio: cada 15 */
 		if (s.has_playerctl && --s.music_wait <= 0) {
 			s.music_wait = !strcmp(s.status, "Playing") ? 1 : 3;
@@ -896,11 +988,10 @@ daemon_idle(Ui *ui, void *data)
 		if (tm.tm_yday != yday) { newday = yday >= 0; yday = tm.tm_yday; }
 		s.last_min = min;
 		if (newday) full = true;
-		else if (s.w[W_CLOCK].on && !full) refresh(ui, W_CLOCK);
+		else if (s.w[W_CLOCK].on && !full) refresh(W_CLOCK);
 	}
 	if (full) {
-		ui->dirty = true;
-		ui_damage(ui, R(0, 0, ui->w, ui->h));
+		for (int i = 0; i < nscr; i++) ui_damage(&scr[i].ui, R(0, 0, scr[i].ui.w, scr[i].ui.h));
 	}
 	/* siguiente vuelta: en 5 s, o justo al cambiar el minuto */
 	s.next = s.now + TICK;
@@ -935,7 +1026,7 @@ snap(int v, int size, int total, int self, bool vertical, int *guide)
 	t[n++] = 36;
 	t[n++] = total - 36;
 	for (int i = 0; i < W_N; i++) {
-		if (i == self || !s.w[i].on) continue;
+		if (i == self || !s.w[i].on || s.w[i].scr != s.w[self].scr) continue;
 		Rect r = s.w[i].r;
 		t[n++] = vertical ? r.y : r.x;
 		t[n++] = vertical ? r.y + r.h : r.x + r.w;
@@ -951,43 +1042,55 @@ snap(int v, int size, int total, int self, bool vertical, int *guide)
 }
 
 static void
-reset_layout(void)
+redraw_all(void)
 {
-	for (int i = 0; i < W_N; i++) { s.w[i].on = true; parse_pos(&s.w[i], info[i].pos); }
+	for (int i = 0; i < nscr; i++) scr[i].ui.dirty = true;
+}
+
+/* pasa un widget a otro monitor */
+static void
+send_to(int i, int k)
+{
+	if (s.w[i].scr == k) return;
+	s.w[i].scr = k;
+	s.w[i].sent = true;
+	redraw_all();
+}
+
+static void
+reset_layout(int k)
+{
+	for (int i = 0; i < W_N; i++) { s.w[i].on = true; parse_pos(&s.w[i], info[i].pos); send_to(i, k); }
 	s.sel = -1;
+	redraw_all();
 }
 
 static void
 edit_panel(Ui *ui)
 {
 	const Theme *t = &ui->th;
-	int hidden = 0, nout = 0, cw = 0;
+	Screen *sc = screen_of(ui);
+	int hidden = 0, cw = 0, me = (int)(sc - scr);
 	for (int i = 0; i < W_N; i++) if (!s.w[i].on) { hidden++; cw += ui_text_width(ui->font, info[i].name) + 52; }
-	while (ui_output_name(ui, nout)) nout++;
-	int bw = nout > 1 ? 130 : 0;
-	Rect p = R(0, 18, 24 + 150 + bw + 120 + 100 + 100 + 60, hidden ? 104 : 58);
+	int bw = nscr > 1 ? 120 : 0;
+	Rect p = R(0, 18, 24 + 210 + bw + 120 + 100 + 100 + 40, hidden ? 104 : 58);
 	if (hidden && cw + 110 > p.w) p.w = cw + 110;
 	p.x = (ui->w - p.w) / 2;
-	s.panel = p;
+	sc->panel = p;
 	ui_rect(ui, p, 14, t->bg | 0xff);
 	ui_border(ui, p, 14, alpha(t->accent, 0x88));
-	ui_text_in(ui, ui->font, R(p.x + 20, p.y + 12, 150, 34), "Editar widgets", t->fg, -1);
+	int tw = ui_text(ui, ui->font, p.x + 20, p.y + 12 + (34 - ui->font->height) / 2, "Editar widgets", t->fg, 0);
+	if (nscr > 1) ui_text_in(ui, ui->font_small, R(p.x + 32 + tw, p.y + 12, 100, 34), sc->name, t->dim, -1);
 	int x = p.x + p.w - 16 - 100;
 	if (ui_button(ui, R(x, p.y + 12, 100, 34), "Guardar", true)) { s.save = true; ui_quit(ui); }
 	x -= 108;
 	if (ui_button(ui, R(x, p.y + 12, 100, 34), "Cancelar", false)) ui_quit(ui);
 	x -= 128;
-	if (ui_button(ui, R(x, p.y + 12, 120, 34), "Restablecer", false)) { reset_layout(); ui->dirty = true; }
-	if (nout > 1) {
-		x -= 138;
-		if (ui_button(ui, R(x, p.y + 12, 130, 34), "Otro monitor", false)) {
-			int cur = 0;
-			for (int i = 0; i < nout; i++)
-				if (ui_output(ui) && !strcmp(ui_output_name(ui, i), ui_output(ui))) cur = i;
-			s.other = ui_output_name(ui, (cur + 1) % nout);
-			s.save = true;
-			ui_quit(ui);
-		}
+	if (ui_button(ui, R(x, p.y + 12, 120, 34), "Restablecer", false)) reset_layout(me);
+	if (nscr > 1) {
+		x -= 120;
+		if (ui_button(ui, R(x, p.y + 12, 112, 34), "Todos aquí", false))
+			for (int i = 0; i < W_N; i++) send_to(i, me);
 	}
 	if (!hidden) return;
 	ui_text_in(ui, ui->font_small, R(p.x + 20, p.y + 58, 60, 32), "Agregar:", t->dim, -1);
@@ -999,26 +1102,34 @@ edit_panel(Ui *ui)
 		int w = ui_text_width(ui->font, b) + 24;
 		if (ui_button(ui, R(x, p.y + 58, w, 32), b, false)) {
 			s.w[i].on = true;
+			send_to(i, me);		/* aparece en el monitor donde le diste clic */
 			s.sel = i;
-			ui->dirty = true;
+			redraw_all();
 		}
 		x += w + 8;
 	}
 }
 
-/* barra del widget elegido: tamaño, tarjeta, quitar */
+/* barra del widget elegido: tamaño, tarjeta, monitor, quitar */
 static void
 edit_tool(Ui *ui)
 {
-	s.tool = R(0, 0, 0, 0);
-	if (s.sel < 0 || !s.w[s.sel].on || s.moved) return;
+	Screen *sc = screen_of(ui);
+	sc->tool = R(0, 0, 0, 0);
+	if (s.sel < 0 || !s.w[s.sel].on || s.moved || &scr[s.w[s.sel].scr] != sc) return;
 	Widget *w = &s.w[s.sel];
 	const Theme *t = &ui->th;
-	Rect p = R(w->r.x + (w->r.w - 392) / 2, w->r.y + w->r.h + 10, 392, 50);
+	/* con dos monitores o más, botón para mandarlo al siguiente */
+	int to = (w->scr + 1) % nscr, bw = 0;
+	char dest[80];
+	snprintf(dest, sizeof dest, "A %s", scr[to].name);
+	if (nscr > 1) bw = ui_text_width(ui->font, dest) + 24;
+	Rect p = R(0, w->r.y + w->r.h + 10, 392 + (bw ? bw + 8 : 0), 50);
+	p.x = w->r.x + (w->r.w - p.w) / 2;
 	if (p.y + p.h > ui->h - 8) p.y = w->r.y - p.h - 10;
 	if (p.y < 8) p.y = w->r.y + 8;		/* widget tan alto como la pantalla */
 	p.x = MAX(8, MIN(p.x, ui->w - p.w - 8));
-	s.tool = p;
+	sc->tool = p;
 	ui_rect(ui, p, 12, t->bg | 0xff);
 	ui_border(ui, p, 12, alpha(t->accent, 0x88));
 	int y = p.y + 9, x = p.x + 10, old = w->scale;
@@ -1030,7 +1141,8 @@ edit_tool(Ui *ui)
 	if (w->scale != old) ui->dirty = true;
 	ui_text_in(ui, ui->font, R(x + 136, y, 60, 32), "Tarjeta", t->fg, -1);
 	if (ui_toggle(ui, R(x + 192, y, 60, 32), &w->card)) ui->dirty = true;
-	if (ui_button(ui, R(p.x + p.w - 100, y, 90, 32), "Quitar", false)) { w->on = false; s.sel = -1; ui->dirty = true; }
+	if (bw && ui_button(ui, R(p.x + p.w - 108 - bw, y, bw, 32), dest, false)) send_to(s.sel, to);
+	if (ui_button(ui, R(p.x + p.w - 100, y, 90, 32), "Quitar", false)) { w->on = false; s.sel = -1; redraw_all(); }
 }
 
 static void
@@ -1039,8 +1151,10 @@ edit_frame(Ui *ui, void *data)
 	(void)data;
 	const Theme *t = &ui->th;
 	s.now = time(NULL);
-	s.drawn = true;
-	if (s.wall) ui_image(ui, s.wall, R(0, 0, ui->w, ui->h));
+	Screen *sc = screen_of(ui);
+	int me = (int)(sc - scr);
+	sc->drawn = true;
+	if (sc->wall) ui_image(ui, sc->wall, R(0, 0, ui->w, ui->h));
 	else ui_rect(ui, R(0, 0, ui->w, ui->h), 0, t->bg | 0xff);
 	layout(ui);
 
@@ -1052,42 +1166,57 @@ edit_frame(Ui *ui, void *data)
 		else if (ui->key == XKB_KEY_Up) dy = -st;
 		else if (ui->key == XKB_KEY_Down) dy = st;
 		else if (ui->key == XKB_KEY_Delete || ui->key == XKB_KEY_BackSpace) { w->on = false; s.sel = -1; }
-		if (dx || dy) set_pos(ui, w, w->r.x + dx, w->r.y + dy);
+		if (dx || dy) set_pos(&scr[w->scr].ui, w, w->r.x + dx, w->r.y + dy);
+		if (ui->key) redraw_all();	/* el teclado llega a un solo monitor */
 	}
 	if (ui->key == XKB_KEY_Escape) { ui_quit(ui); return; }
 	if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter) { s.save = true; ui_quit(ui); return; }
 
 	/* ratón: los paneles van primero, luego el widget de más arriba */
-	bool on_ui = ui_hover(ui, s.panel) || ui_hover(ui, s.tool);
-	bool press = (ui->mdown && !s.was_down) || (ui->clicked && !s.was_down);
-	int over = -1;
-	for (int i = 0; i < W_N; i++) if (s.w[i].on && ui_hover(ui, s.w[i].r)) over = i;
+	bool on_ui = ui_hover(ui, sc->panel) || ui_hover(ui, sc->tool);
+	bool press = (ui->mdown && !sc->was_down) || (ui->clicked && !sc->was_down);
+	int over = -1, old_sel = s.sel;
+	for (int i = 0; i < W_N; i++) if (s.w[i].on && s.w[i].scr == me && ui_hover(ui, s.w[i].r)) over = i;
 	if (press && !on_ui) {
 		s.sel = s.drag = over;
 		if (over >= 0) { s.gx = ui->mx - s.w[over].r.x; s.gy = ui->my - s.w[over].r.y; }
+		if (s.sel != old_sel) redraw_all();
 	}
-	s.guide_x = s.guide_y = -1;
-	if (s.drag >= 0 && s.w[s.drag].on && (ui->mdown || ui->clicked)) {
+	if (ui->mdown || ui->clicked || sc->was_down) s.guide_x = s.guide_y = -1;
+	/* al soltar sobre otro monitor llega junto "el ratón salió" (-1,-1): esa no es una posición */
+	bool left = ui->mx == -1 && ui->my == -1;
+	if (s.drag >= 0 && s.w[s.drag].on && !left && (ui->mdown || ui->clicked)) {
+		/* mientras arrastras, el ratón sigue llegando a este monitor aunque ya
+		 * esté sobre otro: se busca en cuál cae y el widget se pasa ahí */
 		Widget *w = &s.w[s.drag];
-		int x = ui->mx - s.gx, y = ui->my - s.gy;
-		if (s.moved || abs(x - w->r.x) + abs(y - w->r.y) > 3) {
+		int gx = sc->pos.x + ui->mx, gy = sc->pos.y + ui->my, k = w->scr;
+		for (int i = 0; i < nscr; i++) {
+			Rect o = scr[i].pos;
+			if (gx >= o.x && gx < o.x + o.w && gy >= o.y && gy < o.y + o.h) k = i;
+		}
+		Ui *dst = &scr[k].ui;
+		int x = gx - scr[k].pos.x - s.gx, y = gy - scr[k].pos.y - s.gy;
+		if (s.moved || k != w->scr || abs(x - w->r.x) + abs(y - w->r.y) > 3) {
 			s.moved = true;
+			send_to(s.drag, k);
 			if (!(ui->mods & UI_MOD_SHIFT)) {
-				x = snap(x, w->r.w, ui->w, s.drag, false, &s.guide_x);
-				y = snap(y, w->r.h, ui->h, s.drag, true, &s.guide_y);
+				x = snap(x, w->r.w, dst->w, s.drag, false, &s.guide_x);
+				y = snap(y, w->r.h, dst->h, s.drag, true, &s.guide_y);
 			}
-			set_pos(ui, w, x, y);
+			set_pos(dst, w, x, y);
+			dst->dirty = true;
 		}
 	}
-	if (!ui->mdown) {
+	if (!ui->mdown && (sc->was_down || ui->clicked)) {	/* soltaste */
+		if (s.drag >= 0) redraw_all();
 		s.drag = -1;
 		s.moved = false;
 		s.guide_x = s.guide_y = -1;
 	}
-	s.was_down = ui->mdown;
+	sc->was_down = ui->mdown;
 
 	for (int i = 0; i < W_N; i++) {
-		if (!s.w[i].on) continue;
+		if (!s.w[i].on || s.w[i].scr != me) continue;
 		draw(ui, i);
 		Rect r = s.w[i].r, o = R(r.x - 4, r.y - 4, r.w + 8, r.h + 8);
 		if (i == s.sel) {
@@ -1095,11 +1224,13 @@ edit_frame(Ui *ui, void *data)
 			ui_border(ui, R(o.x + 1, o.y + 1, o.w - 2, o.h - 2), 17, t->accent);
 		} else ui_border(ui, o, 18, alpha(t->fg, i == over && !on_ui ? 0xaa : 0x44));
 	}
-	if (s.guide_x >= 0) ui_rect(ui, R(s.guide_x, 0, 1, ui->h), 0, t->accent);
-	if (s.guide_y >= 0) ui_rect(ui, R(0, s.guide_y, ui->w, 1), 0, t->accent);
+	bool guides = s.drag >= 0 && s.w[s.drag].scr == me;
+	if (guides && s.guide_x >= 0) ui_rect(ui, R(s.guide_x, 0, 1, ui->h), 0, t->accent);
+	if (guides && s.guide_y >= 0) ui_rect(ui, R(0, s.guide_y, ui->w, 1), 0, t->accent);
 	edit_tool(ui);
 	edit_panel(ui);
-	const char *hint = "Arrastra para acomodar  ·  clic para elegir  ·  flechas mueven  ·  Supr quita  ·  Enter guarda  ·  Esc cancela";
+	const char *hint = nscr > 1 ? "Arrastra para acomodar, también de un monitor a otro  ·  flechas mueven  ·  Supr quita  ·  Enter guarda  ·  Esc cancela" :
+		"Arrastra para acomodar  ·  clic para elegir  ·  flechas mueven  ·  Supr quita  ·  Enter guarda  ·  Esc cancela";
 	int hw = ui_text_width(ui->font_small, hint) + 28;
 	if (s.drag < 0) {
 		Rect h = R((ui->w - hw) / 2, ui->h - 36, hw, 26);
@@ -1108,43 +1239,47 @@ edit_frame(Ui *ui, void *data)
 	}
 }
 
+static void
+load_wall(Screen *sc)
+{
+	/* mismo tamaño que otro monitor: se comparte */
+	for (int i = 0; i < nscr; i++)
+		if (scr[i].wall && scr[i].ui.w == sc->ui.w && scr[i].ui.h == sc->ui.h) {
+			sc->wall = pixman_image_ref(scr[i].wall);
+			return;
+		}
+	const char *w = conf_get("WALLPAPER", ""), *home = getenv("HOME");
+	char p[600], out[600], q[1300], cmd[1400];
+	if (w[0] == '~' && home) snprintf(p, sizeof p, "%s%s", home, w + 1);
+	else if (!strncmp(w, "$HOME", 5) && home) snprintf(p, sizeof p, "%s%s", home, w + 5);
+	else snprintf(p, sizeof p, "%s", w);
+	if (*p && !(sc->wall = ui_load_image(p, sc->ui.w, sc->ui.h))) {	/* video: un fotograma */
+		shq(q, sizeof q, p);
+		snprintf(cmd, sizeof cmd, "vanta-wallpaper still %s 2>/dev/null", q);
+		if (!ui_run_cmd(cmd, out, sizeof out)) {
+			out[strcspn(out, "\n")] = 0;
+			sc->wall = *out ? ui_load_image(out, sc->ui.w, sc->ui.h) : NULL;
+		}
+	}
+	malloc_trim(0);
+}
+
 static int
-edit_idle(Ui *ui, void *data)
+edit_idle(Ui *u0, void *data)
 {
 	(void)data;
-	if (got_term) ui_quit(ui);
-	if (!s.wall && !s.next && s.drawn) {	/* tras el primer cuadro: ya se sabe el tamaño real */
-		s.next = 1;
-		const char *w = conf_get("WALLPAPER", ""), *home = getenv("HOME");
-		char p[600], out[600], q[1300], cmd[1400];
-		if (w[0] == '~' && home) snprintf(p, sizeof p, "%s%s", home, w + 1);
-		else if (!strncmp(w, "$HOME", 5) && home) snprintf(p, sizeof p, "%s%s", home, w + 5);
-		else snprintf(p, sizeof p, "%s", w);
-		if (*p && !(s.wall = ui_load_image(p, ui->w, ui->h))) {	/* video: un fotograma */
-			shq(q, sizeof q, p);
-			snprintf(cmd, sizeof cmd, "vanta-wallpaper still %s 2>/dev/null", q);
-			if (!ui_run_cmd(cmd, out, sizeof out)) {
-				out[strcspn(out, "\n")] = 0;
-				s.wall = *out ? ui_load_image(out, ui->w, ui->h) : NULL;
-			}
-		}
-		malloc_trim(0);
-		if (s.wall) ui->dirty = true;
+	if (got_term) ui_quit(u0);
+	for (int i = 0; i < nscr; i++) {	/* tras el primer cuadro: ya se sabe el tamaño real */
+		if (scr[i].looked || !scr[i].drawn) continue;
+		scr[i].looked = true;
+		load_wall(&scr[i]);
+		if (scr[i].wall) scr[i].ui.dirty = true;
+		return 0;
 	}
 	return -1;
 }
 
 /* ------------------------------------------------------------------ */
-
-static const char *
-pid_path(bool edit)
-{
-	static char p[512];
-	const char *rt = getenv("XDG_RUNTIME_DIR");
-	if (rt && *rt) snprintf(p, sizeof p, "%s/vanta-widgets%s.pid", rt, edit ? "-edit" : "");
-	else snprintf(p, sizeof p, "%s/.pid%s", s.dir, edit ? "-edit" : "");
-	return p;
-}
 
 /* pid del daemon si corre (el candado se suelta solo cuando muere), 0 si no;
  * con take, si no corre se queda con el candado */
@@ -1219,11 +1354,13 @@ main(int argc, char **argv)
 	} else if (daemon_pid(true)) return 0;	/* el editor ya está abierto */
 
 	s.now = time(NULL);
-	s.sel = s.drag = -1;
-	s.cpu = s.ram = s.disk = 0;
+	s.sel = s.drag = s.guide_x = s.guide_y = -1;
 	s.temp = -1;
 	s.m_weather.tv_nsec = s.m_music.tv_nsec = s.m_notes.tv_nsec = s.m_conf.tv_nsec = -1;
 	s.has_playerctl = system("command -v playerctl >/dev/null 2>&1") == 0;
+	/* sin ningún monitor (tapa cerrada, todo apagado) se espera; sin dwl, se sale */
+	while ((s.nouts = ui_list_outputs(s.outs, 8)) == 0 && !s.edit && !got_term) nap(2000);
+	if (s.nouts <= 0) return s.nouts < 0;
 	load_system();
 	nap(120);		/* dos muestras para que la CPU no salga en 0 */
 	load_system();
@@ -1232,29 +1369,46 @@ main(int argc, char **argv)
 	load_notes();
 	changed(conf_path(), &s.m_conf);
 
-	char out[64];
-	snprintf(out, sizeof out, "%s", conf_get("WIDGETS_OUTPUT", ""));
-	UiAnchor at = { .x = -1, .fullscreen = true, .desktop = !s.edit, .output = *out ? out : NULL };
-	Ui ui;
-	if (ui_init_at(&ui, s.edit ? "vanta-widgets-edit" : "vanta-widgets", 640, 480, &at) < 0) return 1;
-	ui_run(&ui, s.edit ? edit_frame : daemon_frame, s.edit ? edit_idle : daemon_idle, NULL);
-
 	if (s.edit) {
-		if (s.save) {
-			save_conf();
-			if (s.other) conf_set("WIDGETS_OUTPUT", s.other);
-			if (!conf_get_int("WIDGETS", 1)) conf_set("WIDGETS", "1");
+		/* un escritorio limpio en cada monitor; los widgets sin monitor fijo van donde
+		 * los tiene ahora el daemon */
+		char cur[64] = "";
+		FILE *f = fopen(where_path(), "r");
+		if (f) { if (fgets(cur, sizeof cur, f)) cur[strcspn(cur, "\n")] = 0; fclose(f); }
+		for (nscr = 0; nscr < s.nouts && nscr < MAX_SCR; nscr++)
+			snprintf(scr[nscr].name, sizeof scr[0].name, "%s", s.outs[nscr]);
+		const char *def = conf_get("WIDGETS_OUTPUT", "");
+		if (!connected(def)) def = connected(cur) ? cur : scr[0].name;
+		for (int i = 0; i < W_N; i++) {
+			const char *want = connected(s.w[i].out) ? s.w[i].out : def;
+			for (int k = 0; k < nscr; k++) if (!strcmp(scr[k].name, want)) s.w[i].scr = k;
 		}
-		ui_finish(&ui);
+	} else assign(true);
+
+	Ui *uis[MAX_SCR];
+	for (int i = 0; i < nscr; i++) {
+		UiAnchor at = { .x = -1, .fullscreen = true, .desktop = !s.edit, .output = *scr[i].name ? scr[i].name : NULL };
+		if (ui_init_at(&scr[i].ui, s.edit ? "vanta-widgets-edit" : "vanta-widgets", 640, 480, &at) < 0) return 1;
+		uis[i] = &scr[i].ui;
+		for (int k = 0; ui_output_name(uis[i], k); k++)
+			if (!strcmp(ui_output_name(uis[i], k), scr[i].name)) scr[i].pos = ui_output_rect(uis[i], k);
+	}
+	ui_run_many(uis, nscr, s.edit ? edit_frame : daemon_frame, s.edit ? edit_idle : daemon_idle, NULL);
+
+	bool again = false;
+	for (int i = 0; i < nscr; i++) again |= scr[i].ui.closed;
+	if (s.edit && s.save) {
+		save_conf();
+		if (!conf_get_int("WIDGETS", 1)) conf_set("WIDGETS", "1");
+	}
+	for (int i = 0; i < nscr; i++) ui_finish(&scr[i].ui);
+	if (s.edit) {
 		if (s.save) ui_spawn("exec vanta-widgets");
-		if (s.other) { execlp("vanta-widgets", "vanta-widgets", "edit", (char *)NULL); return 1; }
 		return 0;
 	}
-	bool again = ui.closed && !got_term;
-	ui_finish(&ui);
-	if (again) {
-		/* se desconectó el monitor o elegiste otro: empieza de nuevo donde toque */
-		nap(1500);
+	if (again && !got_term) {
+		/* cambió algún monitor: empieza de nuevo con los que haya */
+		nap(500);
 		execlp("vanta-widgets", "vanta-widgets", (char *)NULL);
 	}
 	return 0;
