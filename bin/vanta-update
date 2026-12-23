@@ -8,11 +8,23 @@ VANTA_REPO=https://github.com/CapyIsInsano/Vanta.git
 [ -r "$CONF" ] && . "$CONF"
 case $VANTA_DIR in "~"/*) VANTA_DIR=$HOME/${VANTA_DIR#"~/"} ;; esac
 
+# La marca queda puesta hasta que install.sh termine bien: si falla o cierras la
+# terminal a medias, la próxima vez se reintenta aunque git ya esté al día.
+PENDING=$VANTA_DIR/.git/vanta-pendiente
+setup() {
+	: > "$PENDING"
+	if ./install.sh; then rm -f "$PENDING"; return 0; fi
+	echo ":: La instalación falló: sigues con la versión de antes, o con una parte de cada una."
+	echo "   Corrige lo que dice el error de arriba y vuelve a correr vanta-update."
+	return 1
+}
+
 if [ ! -d "$VANTA_DIR/.git" ]; then
 	[ "$1" = check ] && { echo "Sin clonar todavía en $VANTA_DIR"; exit 0; }
 	echo ":: Clonando $VANTA_REPO en $VANTA_DIR"
 	git clone --depth 1 "$VANTA_REPO" "$VANTA_DIR" || exit 1
-	cd "$VANTA_DIR" && exec ./install.sh
+	cd "$VANTA_DIR" && setup && exit 0
+	exit 1
 fi
 
 cd "$VANTA_DIR" || exit 1
@@ -20,15 +32,19 @@ export GIT_PAGER=cat PAGER=cat   # en la terminal de Ajustes no debe abrirse les
 git fetch --quiet origin || { echo "No pude conectar con GitHub"; exit 1; }
 behind=$(git rev-list --count HEAD..@{u} 2>/dev/null || echo 0)
 if [ "$1" = check ]; then
-	if [ "$behind" -gt 0 ]; then echo "Hay $behind cambio(s) nuevo(s)"; else echo "Vanta está al día ($(git rev-parse --short HEAD))"; fi
+	if [ "$behind" -eq 0 ] && [ -e "$PENDING" ]; then echo "La última actualización no se terminó de instalar: vuelve a actualizar"
+	elif [ "$behind" -gt 0 ]; then echo "Hay $behind cambio(s) nuevo(s)"; else echo "Vanta está al día ($(git rev-parse --short HEAD))"; fi
 	exit 0
 fi
-if [ "$behind" -eq 0 ]; then
+if [ "$behind" -eq 0 ] && [ -e "$PENDING" ]; then
+	echo ":: La última actualización no se terminó de instalar; la repito."
+elif [ "$behind" -eq 0 ]; then
 	echo ":: Vanta ya está al día ($(git rev-parse --short HEAD))"
 	exit 0
+else
+	echo ":: Cambios nuevos:"
+	git --no-pager log --oneline HEAD..@{u}
+	git pull --ff-only || { echo "No pude actualizar (¿cambios locales en $VANTA_DIR?)"; exit 1; }
 fi
-echo ":: Cambios nuevos:"
-git --no-pager log --oneline HEAD..@{u}
-git pull --ff-only || { echo "No pude actualizar (¿cambios locales en $VANTA_DIR?)"; exit 1; }
-./install.sh
+setup || exit 1
 echo ":: Listo. La barra y los atajos nuevos se notan al volver a entrar a la sesión."

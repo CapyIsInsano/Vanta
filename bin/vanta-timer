@@ -5,12 +5,20 @@
 #   vanta-timer stop
 #   vanta-timer status           run|pause SEGUNDOS_QUE_FALTAN TOTAL; nada si no hay
 # Un solo archivo de estado y un sleep: mientras no suena no gasta nada.
-RUN=${XDG_RUNTIME_DIR:-/tmp}
+[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-timer: falta XDG_RUNTIME_DIR (lo pone elogind, systemd o tu sesión)" >&2; exit 1; }
+RUN=$XDG_RUNTIME_DIR
 F=$RUN/vanta-timer        # "run FIN TOTAL" (FIN en epoch) | "pause FALTAN TOTAL"
 PID=$RUN/vanta-timer.pid
 
-mode= at= total=
-[ -r "$F" ] && read -r mode at total < "$F"
+# lo leído acaba en $(( )): solo números, o no hay temporizador
+load() {
+	mode= at= total=
+	[ -r "$F" ] && read -r mode at total < "$F" 2>/dev/null || return 1
+	for v in "$at" "$total"; do
+		case $v in ''|0?*|*[!0-9]*) mode= at= total=; return 1 ;; esac
+	done
+}
+load
 now=$(date +%s)
 
 unwatch() {
@@ -31,7 +39,7 @@ case ${1:-} in
 	watch)
 		echo $$ > "$PID"
 		while :; do
-			read -r mode at total < "$F" 2>/dev/null || exit 0
+			load || exit 0
 			[ "$mode" = run ] || exit 0
 			left=$(( at - $(date +%s) ))
 			[ "$left" -le 0 ] && break

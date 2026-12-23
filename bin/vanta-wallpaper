@@ -9,7 +9,7 @@
 #      vanta-wallpaper install DIR  (copia los fondos incluidos que te falten)
 #
 # Videos, para que no quemen CPU:
-#  - se decodifican por hardware (VA-API en tu Iris Xe) y se pausan solos cuando
+#  - se decodifican por hardware (VA-API) y se pausan solos cuando
 #    las ventanas tapan el fondo (mpvpaper -p);
 #  - la primera vez se crea en segundo plano (nice 19) una copia optimizada
 #    en ~/.cache/vanta/wall: sin audio, a la altura de tu pantalla y máx. 30 fps;
@@ -22,16 +22,6 @@ VIDEO_ON_BATTERY=still VIDEO_FPS=30 VIDEO_HEIGHT=
 CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/wall
 uid=$(id -u)
 has() { command -v "$1" >/dev/null 2>&1; }
-
-setconf() { # KEY VALUE
-	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		tmp=$CONF.tmp
-		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' "$CONF" > "$tmp" && mv "$tmp" "$CONF"
-	else
-		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
-	fi
-}
 
 is_video() {
 	case $1 in
@@ -112,7 +102,7 @@ show_video() { # VIDEO MODO
 		s=$(still "$1") && { show_image "$s" "$2"; return; }
 	fi
 	if ! has mpvpaper; then
-		vanta-notify "Fondo de video" "Falta mpvpaper (emerge gui-apps/mpvpaper); pongo un fotograma fijo."
+		vanta-notify "Fondo de video" "Falta mpvpaper (mira Ajustes > Dependencias); pongo un fotograma fijo."
 		s=$(still "$1") && show_image "$s" "$2"
 		return
 	fi
@@ -182,11 +172,11 @@ install_walls() { # DIR
 	# el selector (Mod+W) mira ahí, salvo que hayas elegido otra carpeta que existe
 	case $WALL_DIR in "~"/*) WALL_DIR=$HOME/${WALL_DIR#"~/"} ;; esac
 	if [ "$WALL_DIR" != "$dst" ]; then
-		if [ ! -d "$WALL_DIR" ]; then setconf WALL_DIR "$dst"
+		if [ ! -d "$WALL_DIR" ]; then vanta-conf set WALL_DIR "$dst"
 		else echo "Tu selector sigue en $WALL_DIR (WALL_DIR en vanta.conf)."; fi
 	fi
 	# sin fondo elegido todavía: el de Vanta
-	if [ -z "$WALLPAPER" ] && [ -r "$dst/wallhaven-k81k16.png" ]; then setconf WALLPAPER "$dst/wallhaven-k81k16.png"; fi
+	if [ -z "$WALLPAPER" ] && [ -r "$dst/wallhaven-k81k16.png" ]; then vanta-conf set WALLPAPER "$dst/wallhaven-k81k16.png"; fi
 }
 
 case $1 in
@@ -194,7 +184,7 @@ case $1 in
 		[ -n "$2" ] || exit 1
 		mode=${3:-$WALL_MODE}
 		show "$2" "$mode"
-		setconf WALLPAPER "$2"; setconf WALL_MODE "$mode" ;;
+		vanta-conf set WALLPAPER "$2" WALL_MODE "$mode" ;;
 	restore)
 		[ -n "$WALLPAPER" ] && [ -r "$WALLPAPER" ] && show "$WALLPAPER" "$WALL_MODE" ;;
 	random)

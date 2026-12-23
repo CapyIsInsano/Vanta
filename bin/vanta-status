@@ -1,8 +1,9 @@
 #!/bin/sh
 # vanta-status: alimenta la barra (dwlb parcheado) con estado y texto central.
-# POSIX sh. Por vuelta solo hace 2 forks (date, wpctl) y solo llama a dwlb si
-# algo cambió. `vanta-status -r` fuerza un refresco instantáneo (lo usan las
-# teclas de volumen y los clics de la barra).
+# POSIX sh. Por vuelta hace 3 forks (date, wpctl, sleep; 2 sin volumen), nmcli
+# cada 30 s si WIFI_SSID=1, y solo llama a dwlb si algo cambió. `vanta-status -r`
+# fuerza un refresco instantáneo (lo usan las teclas de volumen y los clics de
+# la barra).
 
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
@@ -12,7 +13,9 @@ MODULE_CLOCK=1 MODULE_CALENDAR=1 MODULE_BATTERY=1 MODULE_NETWORK=1 MODULE_VOLUME
 [ -r "$CONF" ] && . "$CONF"
 case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 
-RUN=${XDG_RUNTIME_DIR:-/tmp}
+# sin /tmp de respaldo: otro usuario podría adivinar los nombres
+[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-status: falta XDG_RUNTIME_DIR" >&2; exit 1; }
+RUN=$XDG_RUNTIME_DIR
 HIST=${XDG_STATE_HOME:-$HOME/.local/state}/vanta/notifications
 PIDF=$RUN/vanta-status.pid
 
@@ -83,6 +86,20 @@ volume() {
 	else VOL='󰕿'; fi
 }
 
+# el nombre de la red lo elige un desconocido y dwlb ejecuta ^lm(orden):
+# cada ^ se dobla (^^ es un ^ literal) y se quitan los caracteres de control
+literal() {
+	t=$SSID SSID=
+	while [ -n "$t" ]; do
+		rest=${t#?}; ch=${t%"$rest"}; t=$rest
+		case $ch in
+			[[:cntrl:]]) ;;
+			'^') SSID="$SSID^^" ;;
+			*) SSID=$SSID$ch ;;
+		esac
+	done
+}
+
 ssid_tick=0
 network() {
 	NET='󰖪'
@@ -93,7 +110,8 @@ network() {
 		else NET="^fg($BAR_DIM)󰖩^fg($BAR_FG)"; fi
 		if [ "$WIFI_SSID" = 1 ]; then
 			if [ "$ssid_tick" -le 0 ]; then
-				SSID=$(LC_ALL=C nmcli -t -g GENERAL.CONNECTION dev show "${ifc%:}" 2>/dev/null)
+				SSID=$(nmcli -t -e no -g GENERAL.CONNECTION dev show "${ifc%:}" 2>/dev/null)
+				literal
 				ssid_tick=$(( 30 / STATUS_INTERVAL ))
 			fi
 			ssid_tick=$(( ssid_tick - 1 ))
@@ -153,7 +171,9 @@ while :; do
 			case $t in *[:\ ]*) clock=$clock${t%%[: ]*}$NL t=${t#*[: ]} ;; *) clock=$clock$t; break ;; esac
 		done
 	fi
-	battery; volume; network; bluetooth; timer
+	battery; bluetooth; timer
+	[ "$MODULE_VOLUME" = 0 ] || volume
+	[ "$MODULE_NETWORK" = 0 ] || network
 	# aviso de batería baja: una vez por nivel en cada descarga
 	if [ -n "$BAT" ] && [ "$MODULE_BATTERY" != 0 ] && [ "${BAT_LOW:-0}" -gt 0 ] && [ "${st:-}" = Discharging ]; then
 		if [ "$cap" -le "$BAT_CRITICAL" ] && [ "$bat_warned" != crit ]; then

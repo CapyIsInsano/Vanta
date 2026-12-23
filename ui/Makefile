@@ -83,9 +83,9 @@ image.o: image.c image.h stb_image.h nanosvg.h nanosvgrast.h
 calc.o: calc.c calc.h
 
 install: all
-	install -D -m0755 -t $(DESTDIR)$(PREFIX)/bin $(BINS)
-	install -D -m0644 distros.txt $(DESTDIR)$(PREFIX)/share/vanta/distros/info.txt
-	install -D -m0644 -t $(DESTDIR)$(PREFIX)/share/vanta/distros/logos ../distros/logos/*.png
+	install -D -m0755 -t "$(DESTDIR)$(PREFIX)/bin" $(BINS)
+	install -D -m0644 distros.txt "$(DESTDIR)$(PREFIX)/share/vanta/distros/info.txt"
+	install -D -m0644 -t "$(DESTDIR)$(PREFIX)/share/vanta/distros/logos" ../distros/logos/*.png
 
 clean:
 	rm -f $(BINS) distros.txt *.o *-protocol.[ch]

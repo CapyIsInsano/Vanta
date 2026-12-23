@@ -5,10 +5,11 @@
 #   reproductor / estado / duración µs / posición µs / epoch / carátula / título / artista
 #   vanta-widget-music            actualiza
 #   vanta-widget-music CMD PLAYER previous|play-pause|next y actualiza
+umask 077
 DIR=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/widgets
 OUT=$DIR/musica
 command -v playerctl >/dev/null 2>&1 || exit 1
-mkdir -p "$DIR"
+[ -d "$DIR" ] || mkdir -p "$DIR"
 case ${1:-} in
 	previous|play-pause|next) playerctl -p "$2" "$1" >/dev/null 2>&1; sleep 0.3 ;;
 esac
@@ -21,14 +22,22 @@ if [ -z "$line" ]; then
 	[ -s "$OUT" ] || [ ! -e "$OUT" ] && : > "$OUT"
 	exit 0
 fi
-f() { printf '%s\n' "$line" | cut -f"$1"; }
-player=$(f 1) st=$(f 2) len=$(f 3) pos=$(f 4) art=$(f 5) title=$(f 6) artist=$(f 7)
+# separar sin procesos; read con IFS=tab juntaría los campos vacíos
+TAB='	'
+field() { v=${line%%"$TAB"*} line=${line#*"$TAB"}; }
+field; player=$v; field; st=$v; field; len=$v; field; pos=$v
+field; art=$v; field; title=$v; field; artist=$v
 len=${len%%.*} pos=${pos%%.*}
+# los números llegan de fuera y en $(( )) pueden ejecutar órdenes: solo dígitos
+case $len in ''|*[!0-9]*|0?*) len=0 ;; esac
+case ${pos#-} in ''|*[!0-9]*|0?*) pos=0 ;; esac
 
 cover=
 case $art in
 	file://*)
-		cover=$(printf '%s\n' "${art#file://}" | LC_ALL=C awk '{
+		cover=${art#file://}
+		# awk solo si hay algo que decodificar
+		case $cover in *%[0-9A-Fa-f][0-9A-Fa-f]*) cover=$(LC_ALL=C awk '{
 			# %20 y compañía -> bytes
 			hex = "0123456789abcdef"; out = ""
 			while (match($0, /%[0-9A-Fa-f][0-9A-Fa-f]/)) {
@@ -36,21 +45,34 @@ case $art in
 				n = (index(hex, substr(h, 1, 1)) - 1) * 16 + index(hex, substr(h, 2, 1)) - 1
 				out = out substr($0, 1, RSTART - 1) sprintf("%c", n); $0 = substr($0, RSTART + 3)
 			}
-			print out $0 }') ;;
+			print out $0 }' <<EOF
+$cover
+EOF
+		) ;; esac ;;
 	http://*|https://*)
-		# una sola carátula en disco; se baja cuando cambia la canción
-		cover=$DIR/caratula-$(printf '%s' "$art" | cksum | cut -d' ' -f1)
-		if [ ! -e "$cover" ]; then
-			rm -f "$DIR"/caratula-*
-			curl -fsSL --max-filesize 5000000 -m 10 -o "$cover.tmp" "$art" 2>/dev/null && mv "$cover.tmp" "$cover" || { rm -f "$cover.tmp"; : > "$cover"; }
+		# una sola carátula en disco; se baja cuando cambia la canción.
+		# caratula.url recuerda la última (URL y archivo) para no repetir cksum
+		o_url= cover=
+		[ -r "$DIR/caratula.url" ] && { IFS= read -r o_url; IFS= read -r cover; } < "$DIR/caratula.url"
+		if [ "$o_url" != "$art" ] || [ ! -e "$cover" ]; then
+			sum=$(printf '%s' "$art" | cksum)
+			cover=$DIR/caratula-${sum%% *}
+			if [ ! -e "$cover" ]; then
+				rm -f "$DIR"/caratula-*
+				curl -fsSLg --proto '=http,https' --proto-redir '=http,https' --max-filesize 5000000 -m 10 -o "$cover.tmp" -- "$art" 2>/dev/null && mv "$cover.tmp" "$cover" || { rm -f "$cover.tmp"; : > "$cover"; }
+			fi
+			printf '%s\n' "$art" "$cover" > "$DIR/caratula.url"
 		fi ;;
 esac
 
 if [ -s "$OUT" ]; then
-	{ read -r o_pl; read -r o_st; read -r o_len; read -r o_pos; read -r o_at; read -r o_cov; read -r o_ti; read -r o_ar; } < "$OUT"
-	want=${o_pos:-0}
-	[ "$o_st" = Playing ] && want=$(( want + (now - ${o_at:-0}) * 1000000 ))
-	diff=$(( ${pos:-0} - want )); [ "$diff" -lt 0 ] && diff=$(( -diff ))
-	[ "$o_pl|$o_st|$o_len|$o_cov|$o_ti|$o_ar" = "$player|$st|${len:-0}|$cover|$title|$artist" ] && [ "$diff" -lt 3000000 ] && exit 0
+	{ IFS= read -r o_pl; IFS= read -r o_st; IFS= read -r o_len; IFS= read -r o_pos; IFS= read -r o_at
+	  IFS= read -r o_cov; IFS= read -r o_ti; IFS= read -r o_ar; } < "$OUT"
+	case ${o_pos#-} in ''|*[!0-9]*|0?*) o_pos=0 ;; esac
+	case $o_at in ''|*[!0-9]*|0?*) o_at=0 ;; esac
+	want=$o_pos
+	[ "$o_st" = Playing ] && want=$(( want + (now - o_at) * 1000000 ))
+	diff=$(( pos - want )); [ "$diff" -lt 0 ] && diff=$(( -diff ))
+	[ "$o_pl|$o_st|$o_len|$o_cov|$o_ti|$o_ar" = "$player|$st|$len|$cover|$title|$artist" ] && [ "$diff" -lt 3000000 ] && exit 0
 fi
-printf '%s\n' "$player" "$st" "${len:-0}" "${pos:-0}" "$now" "$cover" "$title" "$artist" > "$OUT.$$" && mv "$OUT.$$" "$OUT"
+printf '%s\n' "$player" "$st" "$len" "$pos" "$now" "$cover" "$title" "$artist" > "$OUT.$$" && mv "$OUT.$$" "$OUT"

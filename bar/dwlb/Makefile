@@ -10,11 +10,11 @@ config.h: config.def.h
 	cp config.def.h $@
 
 clean:
-	$(RM) $(BINS) $(addsuffix .o,$(BINS))
+	$(RM) $(BINS) $(addsuffix .o,$(BINS)) apps.o image.o stb.o
 
 install: all
-	install -D -t $(PREFIX)/bin $(BINS)
-	install -D -m0644 -t $(PREFIX)/share/man/man1 $(MANS)
+	install -D -t "$(PREFIX)/bin" $(BINS)
+	install -D -m0644 -t "$(PREFIX)/share/man/man1" $(MANS)
 
 WAYLAND_PROTOCOLS=$(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER=$(shell pkg-config --variable=wayland_scanner wayland-scanner)
@@ -44,6 +44,16 @@ dwl-ipc-unstable-v2-protocol.c:
 dwl-ipc-unstable-v2-protocol.o: dwl-ipc-unstable-v2-protocol.h
 
 dwlb.o: utf8.h config.h xdg-shell-protocol.h xdg-output-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h dwl-ipc-unstable-v2-protocol.h
+
+# icon loader and image decoders, shared with the launcher
+UI = ../../ui
+apps.o: $(UI)/apps.c $(UI)/apps.h $(UI)/image.h $(UI)/ui.h
+	$(CC) $(CFLAGS) -std=c11 -D_GNU_SOURCE $(shell pkg-config --cflags fcft pixman-1) -c -o $@ $<
+image.o: $(UI)/image.c $(UI)/image.h $(UI)/stb_image.h $(UI)/nanosvg.h $(UI)/nanosvgrast.h
+	$(CC) $(CFLAGS) -std=c11 -D_GNU_SOURCE $(shell pkg-config --cflags pixman-1) -c -o $@ $<
+stb.o: $(UI)/stb_image.h
+	$(CC) $(CFLAGS) -DSTB_IMAGE_IMPLEMENTATION -DSTBI_ONLY_PNG -Wno-unused-function -x c -c -o $@ $<
+dwlb: apps.o image.o stb.o
 
 # Protocol dependencies
 dwlb: xdg-shell-protocol.o xdg-output-unstable-v1-protocol.o wlr-layer-shell-unstable-v1-protocol.o dwl-ipc-unstable-v2-protocol.o

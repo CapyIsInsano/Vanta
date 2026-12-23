@@ -26,16 +26,6 @@ rosa      191724e6 e0def4 908caa ebbcba 191724 eb6f92
 bosque    141a16e6 e3eadf 87978a 8fc89a 101612 e8a07a
 claro     f4f2f8ee 26222f 7a7590 7c5cd6 ffffff d6456b'
 
-setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
-	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
-			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
-	else
-		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
-	fi
-}
-
 hex() { # valida RRGGBB o RRGGBBAA (acepta #)
 	h=${1#\#}
 	case $h in
@@ -126,10 +116,8 @@ case $1 in
 		[ -n "$row" ] || { echo "vanta-theme: no conozco el tema '$2' (prueba: vanta-theme list)" >&2; exit 1; }
 		set -- $row
 		BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7 BAR_LINE=${8:-}
-		for k in BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN BAR_LINE; do
-			eval "setconf $k \$$k"
-		done
-		setconf THEME "$1"
+		vanta-conf set BAR_BG "$BAR_BG" BAR_FG "$BAR_FG" BAR_DIM "$BAR_DIM" BAR_ACCENT "$BAR_ACCENT" \
+			BAR_ACCENT_FG "$BAR_ACCENT_FG" BAR_WARN "$BAR_WARN" BAR_LINE "$BAR_LINE" THEME "$1" || exit 1
 		apply ;;
 	custom)
 		shift
@@ -139,11 +127,12 @@ case $1 in
 			n=$((n + 1))
 			[ $# -ge 1 ] || break
 			v=$(hex "$1") || { echo "vanta-theme: '$1' no es un color RRGGBB" >&2; exit 1; }
-			eval "$k=\$v"; setconf "$k" "$v"
+			eval "$k=\$v"
 			shift
 		done
-		BAR_LINE=; setconf BAR_LINE ''
-		setconf THEME custom
+		BAR_LINE=
+		vanta-conf set BAR_BG "$BAR_BG" BAR_FG "$BAR_FG" BAR_DIM "$BAR_DIM" BAR_ACCENT "$BAR_ACCENT" \
+			BAR_ACCENT_FG "$BAR_ACCENT_FG" BAR_WARN "$BAR_WARN" BAR_LINE '' THEME custom || exit 1
 		apply ;;
 	apply|'')
 		apply ;;

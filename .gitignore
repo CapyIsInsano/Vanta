@@ -4,5 +4,16 @@ bar/dwlb/config.h
 bar/dwlb/*-protocol.[ch]
 ui/vanta-wall
 ui/vanta-settings
+ui/vanta-popup
+ui/vanta-osd
+ui/vanta-snip
+ui/vanta-widgets
+ui/vanta-menu
+ui/vanta-modules
+ui/vanta-clipboard
+ui/vanta-calc
+ui/vanta-overview
+ui/vanta-distros
+ui/distros.txt
 ui/*.o
 ui/*-protocol.[ch]

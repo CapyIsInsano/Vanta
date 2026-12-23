@@ -69,7 +69,7 @@ int  ui_bar_space(void);	/* pixels the bar takes from that edge */
 
 int  ui_init(Ui *ui, const char *name, int w, int h);
 int  ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at);
-void ui_resize(Ui *ui, int w, int h);
+void ui_resize(Ui *ui, int w, int h);	/* asks the compositor for a new size */
 void ui_theme_reload(Ui *ui);
 					/* ^ re-read colors after conf_load() */
 const char *ui_output(Ui *ui);		/* name of the output the window is on, or NULL */
@@ -80,7 +80,9 @@ bool ui_waiting(Ui *ui);		/* desktop: last frame not shown yet, so nothing is wo
 void ui_damage(Ui *ui, Rect r);		/* next frame only changes these rects (default: everything) */
 void ui_input_rects(Ui *ui, const Rect *r, int n);	/* clicks elsewhere go through */
 struct fcft_font *ui_load_font(const char *spec);	/* "sans:size=11,Symbols Nerd Font:size=11" */
-pixman_image_t *ui_load_xcursor(const char *path, int size);	/* asks the compositor for a new size */
+void ui_free_font(struct fcft_font *f);	/* and its HiDPI versions */
+int  ui_px(int v);			/* window pixels -> buffer pixels: size to load an image at */
+pixman_image_t *ui_load_xcursor(const char *path, int size);
 void ui_run(Ui *ui, UiFrameFn frame, UiIdleFn idle, void *data);
 void ui_run_many(Ui **uis, int n, UiFrameFn frame, UiIdleFn idle, void *data);	/* up to 8 */
 void ui_quit(Ui *ui);
@@ -114,6 +116,7 @@ bool ui_toggle(Ui *ui, Rect r, bool *v);
 bool ui_stepper(Ui *ui, Rect r, int *v, int min, int max, int step);
 bool ui_choice(Ui *ui, Rect r, const char **opts, int n, int *sel);
 bool ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder);
+bool ui_password(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder);	/* shows dots */
 bool ui_swatch(Ui *ui, Rect r, uint32_t rgba, bool selected);
 bool ui_slider(Ui *ui, Rect r, int *v, int min, int max);
 
@@ -129,6 +132,10 @@ void ui_battery(Battery *b);	/* all the batteries of the machine as one; not pre
 bool ui_cpu_temp_path(char *out, size_t cap);	/* millidegrees; false = no sensor */
 void ui_shq(char *out, size_t cap, const char *in);	/* 'quoted' for sh */
 int  ui_spawn(const char *cmd);			/* sh -c, detached */
+void ui_spawn_last(int slot, const char *cmd);	/* for sliders: slot 0..3, one at a time, the newest wins */
+typedef struct { int pid, fd, rc; size_t len; char out[512]; } UiJob;
+bool ui_job_start(UiJob *j, const char *cmd, const char *input);	/* without waiting; input goes to its stdin */
+bool ui_job_done(UiJob *j);			/* call it now and then; true = finished: rc and out */
 int  ui_run_cmd(const char *cmd, char *out, size_t cap); /* capture stdout */
 
 /* ~/.config/vanta/vanta.conf */

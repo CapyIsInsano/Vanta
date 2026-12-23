@@ -9,9 +9,8 @@ nanosvg.h linguist-vendored
 nanosvgrast.h linguist-vendored
 gpu_ids.h linguist-generated
 
-# el manual (Roff) es documentación; el ejemplo para dwl es C, no un snippet de Vim
+# el manual (Roff) es documentación
 *.1 linguist-documentation
-*.snippet linguist-language=C
 
 *.png binary
 *.jpg binary

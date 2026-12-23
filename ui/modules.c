@@ -343,7 +343,7 @@ c_notes(Ui *ui, Rect r)
 	for (int i = 0; i < s.nnotes; i++) ui_text_in(ui, ui->font, R(r.x, r.y + 24 + i * 27, r.w, 24), s.note[i], ui->th.fg, -1);
 	if (ui_hover(ui, r) && ui->clicked) {
 		/* el mismo archivo que abre el widget; que exista antes de abrirlo */
-		ui_spawn("f=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/notas.txt; [ -e \"$f\" ] || : > \"$f\"; exec vanta-open editor \"$f\"");
+		ui_spawn("f=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/notas.txt; [ -e \"$f\" ] || (umask 077; : > \"$f\"); exec vanta-open editor \"$f\"");
 	}
 }
 
@@ -411,7 +411,7 @@ c_volume(Ui *ui, Rect r)
 		if (drag(ui, r, y, s.mute ? "Mudo" : "Sonido", &s.vol, 0, s.mute, &s.vol_drag)) {
 			s.held = s.now;
 			snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%%; exec vanta-status -r", s.vol);
-			ui_spawn(c);
+			ui_spawn_last(0, c);
 		}
 		if (ui_hover(ui, R(r.x, y, 66, 24)) && ui->clicked) {
 			s.mute = !s.mute;

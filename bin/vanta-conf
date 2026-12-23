@@ -1,0 +1,70 @@
+#!/bin/sh
+# vanta-conf: el único que escribe vanta.conf desde los scripts.
+#   vanta-conf set CLAVE VALOR [CLAVE VALOR...]
+# Todo va en una sola escritura, con candado (el mismo que usan las ventanas, ver
+# conf_set en ui/ui.c): dos cambios a la vez no se pisan ni dejan el archivo a medias.
+# Respeta los comentarios, los permisos y el enlace si tu vanta.conf vive en tus dotfiles.
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
+usage() { sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+
+[ "${1:-}" = set ] && [ $# -ge 3 ] && [ $(( $# % 2 )) -eq 1 ] || usage
+shift
+
+dir=${CONF%/*}
+mkdir -p "$dir" || exit 1
+# el candado es la propia carpeta: no deja archivos sueltos y se quita solo al salir
+exec 9< "$dir" || exit 1
+command -v flock >/dev/null 2>&1 && { flock -w 10 9 || { echo "vanta-conf: la config está ocupada" >&2; exit 1; }; }
+
+real=$(readlink -f "$CONF" 2>/dev/null)
+[ -n "$real" ] || real=$CONF
+tmp=$real.tmp.$$
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+if [ -e "$real" ]; then cp -p "$real" "$tmp" || exit 1; src=$real
+else : > "$tmp" || exit 1; src=/dev/null; fi
+
+n=0
+while [ $# -gt 0 ]; do
+	case $1 in ''|[0-9]*|*[!A-Za-z0-9_]*) echo "vanta-conf: clave rara: $1" >&2; exit 1 ;; esac
+	n=$((n + 1))
+	export "VK$n=$1" "VV$n=$2"
+	shift 2
+done
+
+LC_ALL=C awk -v n="$n" -v sq="'" '
+	function quote(v,   p, i, m, o) {
+		gsub(/[\r\n]+/, " ", v)
+		if (v ~ /^[A-Za-z0-9_.,:\/%+@-]+$/) return v
+		m = split(v, p, sq)	# sin gsub: cada awk trata la barra a su manera
+		o = p[1]
+		for (i = 2; i <= m; i++) o = o sq "\\" sq sq p[i]
+		return sq o sq
+	}
+	# lo que sigue al valor; mismas reglas que parse_line en ui.c
+	function after(s,   q) {
+		q = substr(s, 1, 1)
+		if (q != sq && q != "\"") { sub(/^[^ \t#]*/, "", s); return s }
+		for (s = substr(s, 2); s != ""; s = substr(s, 2)) {
+			if (q == sq && substr(s, 1, 4) == sq "\\" sq sq) { s = substr(s, 4); continue }
+			if (substr(s, 1, 1) == q) return substr(s, 2)
+		}
+		return ""
+	}
+	BEGIN { for (i = 1; i <= n; i++) { k = ENVIRON["VK" i]; val[k] = quote(ENVIRON["VV" i]); if (!(k in seen)) { seen[k] = 1; order[++m] = k } } }
+	{
+		if (match($0, /^[ \t]*[A-Za-z0-9_]+=/)) {
+			k = substr($0, 1, RLENGTH - 1); rest = substr($0, RLENGTH + 1)
+			sub(/^[ \t]*/, "", k)
+			if (k in val) {
+				if (k in done) next
+				done[k] = 1
+				rest = after(rest); c = index(rest, "#"); l = k "=" val[k]
+				if (c) { do l = l " "; while (length(l) < 24); l = l substr(rest, c) }
+				print l; next
+			}
+		}
+		print
+	}
+	END { for (i = 1; i <= m; i++) if (!(order[i] in done)) print order[i] "=" val[order[i]] }
+' "$src" > "$tmp" && mv -f "$tmp" "$real" || { echo "vanta-conf: no pude guardar $real" >&2; exit 1; }

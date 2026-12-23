@@ -104,8 +104,8 @@ solve(void)
 {
 	CalcOpt o = { .deg = s.deg, .ans = s.nh ? strtod(s.h[s.nh - 1].res, NULL) : 0 };
 	s.op = false;
+	*s.res = 0;
 	s.ok = *s.q && calc(s.q, s.res, sizeof s.res, &s.op, &o);
-	if (!s.ok) *s.res = 0;
 	s.bad = false;
 }
 
@@ -360,7 +360,7 @@ screen(Ui *ui, Rect r)
 	bool done = s.copied == -2 && time(NULL) - s.copied_at < 2, h = s.ok && ui_hover(ui, sub);
 	char b[96] = "";
 	if (done) snprintf(b, sizeof b, "Copiado");
-	else if (s.bad) snprintf(b, sizeof b, "Falta algo en la cuenta");
+	else if (s.bad) snprintf(b, sizeof b, "%s", *s.res ? s.res : "Falta algo en la cuenta");
 	else if (s.fresh && h) snprintf(b, sizeof b, "Clic para copiar");
 	else if (s.ok && s.op && !s.fresh) snprintf(b, sizeof b, "= %s", s.res);
 	ui_text_in(ui, ui_font(18, 'n'), sub, b, done || s.bad ? t->accent : h ? t->fg : t->dim, 1);

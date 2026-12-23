@@ -1,19 +1,38 @@
 #!/bin/sh
-# vanta-power: menú de apagado (OpenRC + elogind -> loginctl).
-lock() { vanta-lock; }
+# vanta-power: menú de energía.
+#   vanta-power                                         abre el menú
+#   vanta-power lock|logout|suspend|reboot|poweroff     lo hace directo
+# Con systemd lo hace systemctl; con OpenRC, runit y demás, el loginctl de elogind
+# (el loginctl de systemd no sabe suspender ni apagar).
+ctl() { if [ -d /run/systemd/system ]; then systemctl "$1"; else loginctl "$1"; fi; }
 
-choice=$(printf '%s\n' \
-	'󰌾  Bloquear' \
-	'󰍃  Cerrar sesión' \
-	'󰤄  Suspender' \
-	'󰜉  Reiniciar' \
-	'󰐥  Apagar' |
-	vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder 'Energía') || exit 0
+act=${1:-}
+if [ -z "$act" ]; then
+	choice=$(printf '%s\n' \
+		'󰌾  Bloquear' \
+		'󰍃  Cerrar sesión' \
+		'󰤄  Suspender' \
+		'󰜉  Reiniciar' \
+		'󰐥  Apagar' |
+		vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder 'Energía') || exit 0
+	case $choice in
+		*Bloquear) act=lock ;;
+		*Cerrar*) act=logout ;;
+		*Suspender) act=suspend ;;
+		*Reiniciar) act=reboot ;;
+		*Apagar) act=poweroff ;;
+		*) exit 0 ;;
+	esac
+fi
 
-case $choice in
-	*Bloquear)  lock ;;
-	*Cerrar*)   pkill -x -u "$USER" dwl ;;
-	*Suspender) lock & sleep 0.3; loginctl suspend ;;
-	*Reiniciar) loginctl reboot ;;
-	*Apagar)    loginctl poweroff ;;
+case $act in
+	lock) exec vanta-lock ;;
+	logout) pkill -x -u "$(id -u)" dwl; exit ;;
+	suspend) vanta-lock; sleep 0.4 ;;   # vanta-lock vuelve cuando ya bloqueó
+	reboot|poweroff) ;;
+	*) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac
+out=$(ctl "$act" 2>&1) || {
+	vanta-notify -u critical "No se pudo $(case $act in suspend) echo suspender ;; reboot) echo reiniciar ;; *) echo apagar ;; esac)" "$out"
+	exit 1
+}

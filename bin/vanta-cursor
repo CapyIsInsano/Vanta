@@ -12,16 +12,6 @@ ENVF=$CONF_DIR/env
 SESSION=${DWL_SESSION:-$HOME/.config/dwl/session.sh}
 LINE='[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env" ] && . "${XDG_CONFIG_HOME:-$HOME/.config}/vanta/env"  # vanta'
 
-setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
-	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
-			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
-	else
-		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
-	fi
-}
-
 themes() {
 	for d in "$HOME/.local/share/icons" "$HOME/.icons" /usr/share/icons; do
 		for t in "$d"/*/cursors; do
@@ -44,8 +34,7 @@ case $1 in
 		{ [ -r "$ENVF" ] && grep -v '^export XCURSOR_' "$ENVF"
 		  printf "export XCURSOR_THEME='%s'\n" "$(printf '%s' "$t" | sed "s/'/'\\\\''/g")"
 		  echo "export XCURSOR_SIZE=$size"; } > "$ENVF.tmp" && mv "$ENVF.tmp" "$ENVF"
-		setconf CURSOR_THEME "$t"
-		setconf CURSOR_SIZE "$size"
+		vanta-conf set CURSOR_THEME "$t" CURSOR_SIZE "$size"
 		if [ -f "$SESSION" ] && ! grep -qF '/vanta/env' "$SESSION"; then
 			[ -e "$SESSION.vanta-bak" ] || cp -p "$SESSION" "$SESSION.vanta-bak"
 			# justo después del shebang (o al inicio si no tiene)

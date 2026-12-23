@@ -127,7 +127,7 @@ font(int size10, char kind, int scale)
 	for (int i = 0; i < nfonts; i++)
 		if (fonts[i].size10 == size10 && fonts[i].kind == kind) return fonts[i].f;
 	if (nfonts == (int)(sizeof fonts / sizeof *fonts)) {
-		for (int i = 0; i < nfonts; i++) fcft_destroy(fonts[i].f);
+		for (int i = 0; i < nfonts; i++) ui_free_font(fonts[i].f);
 		nfonts = 0;
 	}
 	char spec[300];
@@ -145,7 +145,7 @@ font(int size10, char kind, int scale)
 static void
 drop_fonts(void)
 {
-	for (int i = 0; i < nfonts; i++) if (fonts[i].f) fcft_destroy(fonts[i].f);
+	for (int i = 0; i < nfonts; i++) ui_free_font(fonts[i].f);
 	nfonts = 0;
 }
 
@@ -534,12 +534,12 @@ draw_music(Ui *ui, Rect r)
 {
 	Rect cv = R(r.x + k(20), r.y + k(19), k(92), k(92));
 	bool any = *s.mu.title || *s.mu.player;
-	if (*s.mu.cover && s.cover_px != cv.w) {
+	if (*s.mu.cover && s.cover_px != ui_px(cv.w)) {
 		if (s.cover_img) pixman_image_unref(s.cover_img);
 		struct stat st;
-		s.cover_img = !stat(s.mu.cover, &st) && S_ISREG(st.st_mode) && st.st_size > 0 ? ui_load_image(s.mu.cover, cv.w, cv.w) : NULL;
-		if (s.cover_img) round_corners(s.cover_img, k(12));
-		s.cover_px = cv.w;
+		s.cover_img = !stat(s.mu.cover, &st) && S_ISREG(st.st_mode) && st.st_size > 0 ? ui_load_image(s.mu.cover, ui_px(cv.w), ui_px(cv.w)) : NULL;
+		if (s.cover_img) round_corners(s.cover_img, ui_px(k(12)));
+		s.cover_px = ui_px(cv.w);
 		malloc_trim(0);
 	}
 	if (s.cover_img) ui_image(ui, s.cover_img, cv);
@@ -706,7 +706,7 @@ click(int h)
 {
 	char q[1200], cmd[1400];
 	if (h == 10) {
-		int fd = open(s.notes, O_CREAT | O_WRONLY | O_CLOEXEC, 0644);
+		int fd = open(s.notes, O_CREAT | O_WRONLY | O_CLOEXEC, 0600);
 		if (fd >= 0) close(fd);
 		ui_shq(q, sizeof q, s.notes);
 		snprintf(cmd, sizeof cmd, "exec vanta-open editor %s", q);

@@ -406,10 +406,10 @@ find_logo(Ui *ui, Node *n)
 static void
 logo(Ui *ui, Node *n, int cx, int cy, int px, uint32_t c)
 {
-	if (n->kind >= L_MASK && (!n->img || n->ipx != px)) {
+	if (n->kind >= L_MASK && (!n->img || n->ipx != ui_px(px))) {
 		if (n->img) pixman_image_unref(n->img);
-		n->ipx = px;
-		if (!(n->img = image_load(n->file, px))) n->kind = L_NONE;
+		n->ipx = ui_px(px);
+		if (!(n->img = image_load(n->file, n->ipx))) n->kind = L_NONE;
 	}
 	Rect box = R(cx - px / 2, cy - px / 2, px, px);
 	if (n->kind == L_OWN) ui_image(ui, n->img, box);

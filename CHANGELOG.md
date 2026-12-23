@@ -2,6 +2,28 @@
 
 Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
+## Nueva · Sin publicar
+
+- **Barra nítida** en pantallas con escala.
+- **Otras distros:** con `DWL_SRC`, `vanta-dwl apply` compila tu propio dwl.
+- **Instalar en tu carpeta** ya no pide `sudo`.
+- La calculadora avisa cuando una cuenta no se puede hacer (1/0).
+- El nombre de una red ya no puede meter órdenes en la barra.
+- **Más privado:** el historial de avisos, las notas y tu ubicación solo los puedes leer tú.
+- Los módulos apagados y el widget de música gastan menos.
+- **Pruebas:** `tests/run.sh` revisa lo principal sin tocar tu sesión.
+- **Pantallas de alta resolución:** Ajustes, los menús y los widgets se ven nítidos con escala.
+- **Acentos y ñ** con teclas muertas en todos los campos de texto.
+- **Menú del wifi:** no se congela mientras conecta, dice por qué falló, y la clave ya no se ve en la lista de procesos.
+- **Pantallas:** después de Aplicar pregunta si conservas los cambios. Si no contestas en 15 segundos, vuelve a como estaba, aunque hayas apagado el monitor de Ajustes.
+- **Iconos SVG en la barra:** busca los iconos igual que el lanzador.
+- **Luz nocturna** según el sol de tu ciudad; sin ciudad, con el horario NIGHT_FROM y NIGHT_TO.
+- **Energía:** `vanta-power` funciona con systemd o elogind, y avisa si algo falla.
+- **Actualizador:** si una actualización se queda a medias, la próxima vez la termina.
+- `vanta.conf` ya no se daña ni pierde cambios cuando dos programas lo guardan a la vez (`vanta-conf set`).
+- Mover el volumen o el brillo ya no lanza un proceso por cada píxel.
+- Quitados `vanta-keys` (ahora es `vanta-dwl`), el ejemplo viejo de `config.h` y ocho capturas sin uso.
+
 ## 0.8.1 · Ramas (2026-12-22)
 
 - **Vista de escritorios** con Mod+Tab: todos tus escritorios a la vez, con la app que hay en cada uno y el lugar que ocupa cada ventana. Ve con un clic, con las flechas y Enter, o con el número. "Escritorio anterior" pasó a Mod+Shift+Tab. Hay que correr `vanta-dwl apply` y volver a entrar.

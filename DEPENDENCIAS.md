@@ -36,7 +36,7 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | wireplumber (`wpctl`) + PipeWire | Volumen |
 | swaybg | Fondo de pantalla |
 | wl-clipboard | Copiar emojis y capturas, historial del portapapeles |
-| elogind o systemd-logind (`loginctl`) | Suspender, reiniciar y apagar sin root |
+| systemd (`systemctl`) o elogind (`loginctl`) | Suspender, reiniciar y apagar sin root |
 | Symbols Nerd Font | Iconos (install.sh la baja si falta) |
 
 **Opcionales** (si falta alguno, solo se apaga lo suyo):
@@ -59,6 +59,7 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | Driver VA-API (`intel-media-driver` en Intel nuevas, `mesa` en AMD) | Video por hardware sin gastar CPU |
 | playerctl | Widget de música |
 | curl | Clima (Open-Meteo) y carátulas |
+| flock (util-linux; BusyBox ya lo trae) | Evita que dos programas pisen `vanta.conf` |
 | hwdata / pci.ids | Más nombres de GPU (ya trae una tabla propia) |
 
 ## Paso 0: dwl y los atajos
@@ -66,19 +67,29 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 dwl se configura en C. `vanta-dwl apply` mete los atajos, bordes, gaps y colores en tu `config.h` y vuelve a compilar dwl.
 
 - **Gentoo:** funciona solo, porque usa `/etc/portage/savedconfig/gui-wm/dwl-*` y `emerge`.
-- **Otras distros:** por ahora `vanta-dwl apply` solo sabe recompilar con `emerge`. Compila dwl tú mismo y engancha tu `config.h` así:
+- **Otras distros:** dile a Vanta dónde está el código de dwl. Baja dwl:
 
 ```sh
 git clone https://codeberg.org/dwl/dwl.git ~/src/dwl
 cd ~/src/dwl && git checkout v0.7      # v0.7 = wlroots 0.18; si tu distro trae wlroots 0.19, usa main
-cp config.def.h config.h
-DWL_SAVEDCONFIG=$HOME/src/dwl/config.h vanta-dwl apply   # engancha config.h; el "emerge" del final va a fallar, ignóralo
-make && sudo make install
 ```
 
-Cada vez que cambies atajos o bordes desde Ajustes, repite las dos últimas líneas. Para compilar dwl te hacen falta
-además **wlroots** (versión 0.18 para dwl 0.7) y **libinput**, y si quieres apps de X también xwayland y libxcb.
-Si tu distro empaqueta dwl, puedes instalarlo para probar Vanta, pero sin compilarlo no vas a poder cambiar los atajos.
+Después pon esta línea en `~/.config/vanta/vanta.conf` y corre `vanta-dwl apply`:
+
+```sh
+DWL_SRC=~/src/dwl
+```
+
+Vanta crea el `config.h` si falta, lo engancha (deja una copia en `config.h.vanta-bak`), compila con tu usuario
+y solo si compila bien lo instala. Ahí sí te pide `sudo` o `doas`. No lo corras como root.
+Cuando cambies atajos o bordes en Ajustes, vuelve a aplicar.
+
+Si ya tienes un `config.h` con atajos tuyos, ponlo en esa carpeta. Antes del primer `apply`, borra
+`~/.config/vanta/keys.conf` para que Vanta los importe.
+
+Para compilar dwl te hacen falta además **wlroots** (versión 0.18 para dwl 0.7) y **libinput**, y si quieres apps
+de X también xwayland y libxcb. Si tu distro empaqueta dwl, puedes instalarlo para probar Vanta, pero sin
+compilarlo no vas a poder cambiar los atajos.
 
 ---
 
@@ -226,7 +237,7 @@ Alpine usa musl y BusyBox, así que la info del sistema va a decir "Alpine BusyB
    doas apk add build-base pkgconf wayland-dev wayland-protocols libxkbcommon-dev pixman-dev fcft-dev \
      fontconfig curl git doas-sudo-shim
    ```
-   (`install.sh` llama a `sudo`; `doas-sudo-shim` lo redirige a `doas`.)
+   (Vanta usa `doas` si no hay `sudo`. `doas-sudo-shim` sirve para los comandos de la guía que usan `sudo`.)
 2. dwl: `doas apk add dwl` sirve para probar; para los atajos compílalo ([Paso 0](#paso-0-dwl-y-los-atajos)) con `wlroots-dev libinput-dev xwayland`.
 3. Para usarlo:
    ```sh
@@ -267,7 +278,7 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
      --run 'PREFIX=$HOME/.local ./install.sh'
    ```
    Agrega `~/.local/bin` a tu PATH. Repite esto después de cada Actualizar.
-3. dwl: `pkgs.dwl` acepta un `config.h` propio (`pkgs.dwl.override { configH = ./config.h; }`). Genera el tuyo con `DWL_SAVEDCONFIG=./config.h vanta-dwl apply` y luego `nixos-rebuild switch`.
+3. dwl: `pkgs.dwl` acepta un `config.h` propio (`pkgs.dwl.override { configH = ./config.h; }`). Parte del `config.def.h` de dwl, cópialo a `config.h`, engánchalo con `DWL_SAVEDCONFIG=./config.h vanta-dwl apply` (Vanta no compila aquí, solo lo prepara) y luego `nixos-rebuild switch`. El `config.h` incluye archivos de `/etc/vanta` y Nix compila aislado: puede que no los vea. No está probado.
 
 ## Guix System (guix)
 
@@ -286,7 +297,7 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
    swaylock funcione `(service screen-locker-service-type (screen-locker-configuration (name "swaylock") (program (file-append swaylock "/bin/swaylock")) (using-pam? #t) (using-setuid? #f)))`.
    Luego `sudo guix system reconfigure /etc/config.scm`.
 4. mpvpaper, swaylock-effects y el driver de Intel **(✗)** no están en Guix (el driver no es libre): [compila mpvpaper](#compilar-desde-el-código) si quieres fondos de video.
-5. dwl: para los atajos, compílalo dentro de `guix shell wlroots libinput ...` ([Paso 0](#paso-0-dwl-y-los-atajos)).
+5. dwl: para los atajos, usa `DWL_SRC` ([Paso 0](#paso-0-dwl-y-los-atajos)) y corre `vanta-dwl apply` dentro de `guix shell wlroots libinput ...`.
 
 ## Exherbo (Paludis / cave)
 
@@ -300,7 +311,7 @@ Exherbo tiene pocos paquetes de Wayland, así que vas a compilar varios. Los nom
    - fcft **(✗)**: [compílalo](#compilar-desde-el-código) (necesita `tllist`, freetype y fontconfig).
 2. Para usarlo: `cave resolve -x media-sound/wireplumber` y lo que encuentres de `swaybg`, `wl-clipboard`; lo que no esté, compílalo.
 3. Opcionales: `cave search` cada uno de la tabla de arriba; lo normal es que estén NetworkManager, bluez, ffmpeg y libnotify y que falten los de Wayland.
-4. Exherbo usa systemd, así que `loginctl` ya viene.
+4. Exherbo usa systemd, así que `systemctl` ya viene.
 
 ## CRUX (pkgadd / prt-get)
 
@@ -317,7 +328,7 @@ En CRUX `pkgadd` instala paquetes ya hechos y `prt-get` compila los ports y resu
    # dentro de un port propio con su Pkgfile:
    pkgmk -d && sudo pkgadd NOMBRE#VERSION.pkg.tar.gz
    ```
-4. Sin `loginctl` (si usas seatd), los botones de suspender y apagar del menú no funcionan, pero el resto sí.
+4. Sin `loginctl` ni systemd (si usas seatd), los botones de suspender y apagar del menú no funcionan, pero el resto sí.
 
 ---
 

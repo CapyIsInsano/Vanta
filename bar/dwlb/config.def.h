@@ -24,8 +24,8 @@ static bool center_title = false;
 static bool custom_title = false;
 // title color use active colors
 static bool active_color_title = false;
-// scale
-static uint32_t buffer_scale = 1;
+// integer buffer scale; 0 = follow the outputs (the biggest one)
+static uint32_t buffer_scale = 0;
 // font (second entry is the icon fallback)
 static char *fontstr = "sans:size=11,Symbols Nerd Font:size=11";
 // big centered text font ("" disables the center element)

@@ -22,11 +22,7 @@ case $1 in
 	center)
 		# alterna hora <-> distro y lo guarda en la config
 		case $BAR_CENTER in clock) new=distro ;; *) new=clock ;; esac
-		if grep -q '^BAR_CENTER=' "$CONF" 2>/dev/null; then
-			sed -i "s/^BAR_CENTER=[a-z]*/BAR_CENTER=$new/" "$CONF"
-		else
-			mkdir -p "${CONF%/*}" && echo "BAR_CENTER=$new" >> "$CONF"
-		fi ;;
+		vanta-conf set BAR_CENTER "$new" ;;
 	tag)
 		# clic en un tag sin el parche ipc de dwl: simula MOD+N con wtype
 		[ -n "$2" ] || exit 1

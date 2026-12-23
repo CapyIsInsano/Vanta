@@ -8,7 +8,8 @@
 #     "ddc:N" = monitor externo por DDC/CI (ddcutil, opcional; tarda ~0.1-0.3 s)
 # ddcutil solo se llama al detectar (una vez por sesión) y al cambiar el brillo;
 # el último valor queda en $XDG_RUNTIME_DIR, así abrir el menú no espera al monitor.
-RUN=${XDG_RUNTIME_DIR:-/tmp}
+[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-bright: falta XDG_RUNTIME_DIR (lo pone elogind, systemd o tu sesión)" >&2; exit 1; }
+RUN=$XDG_RUNTIME_DIR
 DDC=$RUN/vanta-ddc            # N<TAB>salida<TAB>modelo
 VALS=$RUN/vanta-ddc-values    # N<TAB>porcentaje<TAB>máximo
 LOCK=$RUN/vanta-bright.lock

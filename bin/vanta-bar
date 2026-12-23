@@ -8,6 +8,7 @@ BAR_MARGIN_TOP=8 BAR_MARGIN_SIDE=10 BAR_RADIUS=12 BAR_CENTER_LINES=140
 BAR_HIDE_VACANT=1 BAR_POSITION= BAR_BOTTOM=0 BAR_TITLE=app ICON_THEME=
 BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff BAR_WARN=f2a65a BAR_LINE=
 [ -r "$CONF" ] && . "$CONF"
+[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-bar: falta XDG_RUNTIME_DIR (lo pone elogind, systemd o tu sesión)" >&2; exit 1; }
 
 set -- -font "$BAR_FONT" -center-font "$BAR_CENTER_FONT" \
 	-margin "$BAR_MARGIN_TOP" "$BAR_MARGIN_SIDE" -radius "$BAR_RADIUS" \
@@ -29,7 +30,7 @@ esac
 (
 	pkill -u "$(id -u)" -f '/vanta-status$' 2>/dev/null
 	i=0
-	while [ $i -lt 50 ] && ! ls "${XDG_RUNTIME_DIR:-/tmp}"/dwlb/dwlb-* >/dev/null 2>&1; do
+	while [ $i -lt 50 ] && ! ls "$XDG_RUNTIME_DIR"/dwlb/dwlb-* >/dev/null 2>&1; do
 		sleep 0.2; i=$((i + 1))
 	done
 	exec vanta-status

@@ -10,7 +10,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 [ -x "$CONF_DIR/monitors.sh" ] && "$CONF_DIR/monitors.sh"
 vanta-wallpaper restore &
 [ "$CLIP_HISTORY" = 1 ] && has wl-paste && { vanta-clip daemon & }
-[ "$NIGHT_LIGHT" = 1 ] && has wlsunset && { wlsunset -t 4000 -T 6500 -l 0 -L 0 & }
+[ "$NIGHT_LIGHT" = 1 ] && has wlsunset && { vanta-night on & }
 [ "$NOTIFICATIONS" = 1 ] && has mako && { vanta-notify daemon & }
 # monitores externos con brillo por DDC/CI: se buscan una vez, en segundo plano
 has ddcutil && { vanta-bright detect >/dev/null 2>&1 & }

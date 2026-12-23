@@ -7,20 +7,13 @@
 # Nombres: clock weather system calendar music notes network battery volume
 #          bluetooth night timer
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-RUN=${XDG_RUNTIME_DIR:-/tmp}
 ALL='clock weather system calendar music notes network battery volume bluetooth night timer'
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
 usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
 
-setconf() { # KEY VALOR (solo 0 y 1: no hace falta escapar nada)
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		sed "s/^$1=[^ 	#]*/$1=$2/" "$CONF" > "$CONF.tmp.$$" && cat "$CONF.tmp.$$" > "$CONF"
-		rm -f "$CONF.tmp.$$"
-	else
-		mkdir -p "${CONF%/*}" && printf '%s=%s\n' "$1" "$2" >> "$CONF"
-	fi
-	eval "$1=$2"
+setconf() { # KEY VALOR (0 o 1)
+	vanta-conf set "$1" "$2" && eval "$1=$2"
 }
 
 get() { eval "echo \"\${$1:-$2}\""; }
@@ -66,8 +59,7 @@ turn() { # NOMBRE 0|1
 	fi
 	case $1 in
 		night)
-			pkill -x -u "$(id -u)" wlsunset 2>/dev/null
-			[ "$2" = 1 ] && has wlsunset && { wlsunset -t 4000 -T 6500 -l 0 -L 0 >/dev/null 2>&1 & } ;;
+			if [ "$2" = 1 ]; then vanta-night on >/dev/null 2>&1 & else vanta-night off; fi ;;
 		bluetooth)
 			has bluetoothctl && { if [ "$2" = 1 ]; then bluetoothctl power on; else bluetoothctl power off; fi; } >/dev/null 2>&1 ;;
 		timer) [ "$2" = 0 ] && vanta-timer stop ;;
@@ -76,7 +68,8 @@ turn() { # NOMBRE 0|1
 }
 
 info() {
-	out=$RUN/vanta-modules.info
+	[ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-module: falta XDG_RUNTIME_DIR (lo pone elogind, systemd o tu sesión)" >&2; exit 1; }
+	out=$XDG_RUNTIME_DIR/vanta-modules.info
 	{
 		if has nmcli; then
 			echo "wifi=$(LC_ALL=C nmcli radio wifi 2>/dev/null)"

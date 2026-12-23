@@ -8,7 +8,7 @@ WALLPAPER= UI_FONT=sans
 [ -r "$CONF" ] && . "$CONF"
 
 command -v swaylock >/dev/null 2>&1 || {
-	vanta-notify -u critical "Bloqueo" "Falta swaylock (emerge gui-apps/swaylock)"; exit 1; }
+	vanta-notify -u critical "Bloqueo" "Falta swaylock. Mira Ajustes > Dependencias."; exit 1; }
 # ya bloqueado: no apiles otro
 pgrep -x -u "$(id -u)" swaylock >/dev/null && exit 0
 

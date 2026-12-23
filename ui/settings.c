@@ -6,6 +6,7 @@
 #include <math.h>
 #include <dirent.h>
 #include <pwd.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 
 #include "ui.h"
 
+#define FIELD 1024	/* campos de texto: lo mismo que ConfEntry.val en ui.c, para no recortar */
 #define WIN_W 980
 #define WIN_H 660
 #define SIDE_W 228
@@ -41,6 +43,7 @@ typedef struct { char combo[64]; char action[192]; } Key;
 /* ---- outputs (wlr-randr) ----------------------------------------- */
 #define MAX_OUT 4
 #define MAX_MODES 48
+#define OUTPUT_CHARS "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
 typedef struct {
 	char name[32], desc[96];
 	bool enabled;
@@ -66,7 +69,7 @@ typedef struct {
 	char face_path[600];
 
 	/* apps */
-	char terminal[128], browser[128], files[128], editor[128], launcher_font[96], ui_font[96];
+	char terminal[FIELD], browser[FIELD], files[FIELD], editor[FIELD], launcher_font[FIELD], ui_font[FIELD];
 
 	/* keys */
 	Key keys[MAX_KEYS];
@@ -78,6 +81,10 @@ typedef struct {
 	/* screens */
 	Output out[MAX_OUT];
 	int nout;
+	/* aplicado y sin confirmar: cómo guardarlo, cómo deshacerlo y hasta cuándo (0 = nada) */
+	char scr_keep[2048], scr_back[2048];
+	long scr_until;
+	bool scr_move;		/* se apagó el monitor de esta ventana: hay que preguntar en otro */
 
 	/* look */
 	char icon_themes[24][64];
@@ -90,8 +97,8 @@ typedef struct {
 	pixman_image_t *cursor_img[4];
 
 	/* system */
-	char bt_mac[32];
-	char city[96], city_found[160];	/* clima: lo escrito y lo que encontró el servicio */
+	char bt_mac[FIELD];
+	char city[FIELD], city_found[160];	/* clima: lo escrito y lo que encontró el servicio */
 	bool has[16];
 
 	/* credits */
@@ -274,7 +281,7 @@ load_keys(void)
 	*s.keys_mark = 0;
 	FILE *f = fopen(keys_path(), "r");
 	if (!f) {
-		/* first run: let vanta-keys create it from dwl's config.h or defaults */
+		/* first run: let vanta-dwl create it from dwl's config.h or defaults */
 		if (system("vanta-dwl init >/dev/null 2>&1")) {}
 		f = fopen(keys_path(), "r");
 	}
@@ -331,15 +338,21 @@ load_outputs(void)
 	bool in_modes = false;
 	for (char *line = strtok(buf, "\n"); line; line = strtok(NULL, "\n")) {
 		if (line[0] != ' ') {
+			/* el nombre acaba en órdenes y en monitors.sh: si es raro, se ignora
+			 * la salida entera (o = NULL salta sus líneas) */
+			char name[64] = "";
+			o = NULL;
+			in_modes = false;
+			sscanf(line, "%63s", name);
+			if (!*name || strlen(name) >= sizeof s.out[0].name || name[strspn(name, OUTPUT_CHARS)]) continue;
 			if (s.nout >= MAX_OUT) break;
 			o = &s.out[s.nout++];
 			memset(o, 0, sizeof *o);
 			o->scale100 = 100;
 			strcpy(o->x, "0"); strcpy(o->y, "0");
-			sscanf(line, "%31s", o->name);
+			strcpy(o->name, name);
 			char *q = strchr(line, '"');
 			if (q) { snprintf(o->desc, sizeof o->desc, "%s", q + 1); o->desc[strcspn(o->desc, "\"")] = 0; }
-			in_modes = false;
 			continue;
 		}
 		if (!o) continue;
@@ -503,19 +516,34 @@ load_place(void)
 	snprintf(s.city_found, sizeof s.city_found, "%s", l);
 }
 
+/* lo guardado para un campo de texto, o su valor por defecto. Un campo solo se
+ * escribe si lo que hay en él es distinto de esto */
+static const char *
+saved(const char *key)
+{
+	static const char *const defs[][2] = {
+		{ "TERMINAL", "kitty" }, { "BROWSER", "firefox" }, { "FILES", "pcmanfm" },
+		{ "EDITOR_APP", "vanta-open terminal -e nvim" }, { "LAUNCHER_FONT", "sans:size=12" },
+		{ "UI_FONT", "sans" }, { "BAR_FONT", "sans:size=11,Symbols Nerd Font:size=11" },
+	};
+	for (size_t i = 0; i < sizeof defs / sizeof *defs; i++)
+		if (!strcmp(key, defs[i][0])) return conf_get(key, defs[i][1]);
+	return conf_get(key, "");
+}
+
 static void
 load_all(void)
 {
 	conf_load();
 	load_user();
-	snprintf(s.terminal, sizeof s.terminal, "%s", conf_get("TERMINAL", "kitty"));
-	snprintf(s.browser, sizeof s.browser, "%s", conf_get("BROWSER", "firefox"));
-	snprintf(s.files, sizeof s.files, "%s", conf_get("FILES", "pcmanfm"));
-	snprintf(s.editor, sizeof s.editor, "%s", conf_get("EDITOR_APP", "vanta-open terminal -e nvim"));
-	snprintf(s.launcher_font, sizeof s.launcher_font, "%s", conf_get("LAUNCHER_FONT", "sans:size=12"));
-	snprintf(s.ui_font, sizeof s.ui_font, "%s", conf_get("UI_FONT", "sans"));
-	snprintf(s.bt_mac, sizeof s.bt_mac, "%s", conf_get("BT_HEADSET", ""));
-	snprintf(s.city, sizeof s.city, "%s", conf_get("WEATHER_CITY", ""));
+	snprintf(s.terminal, sizeof s.terminal, "%s", saved("TERMINAL"));
+	snprintf(s.browser, sizeof s.browser, "%s", saved("BROWSER"));
+	snprintf(s.files, sizeof s.files, "%s", saved("FILES"));
+	snprintf(s.editor, sizeof s.editor, "%s", saved("EDITOR_APP"));
+	snprintf(s.launcher_font, sizeof s.launcher_font, "%s", saved("LAUNCHER_FONT"));
+	snprintf(s.ui_font, sizeof s.ui_font, "%s", saved("UI_FONT"));
+	snprintf(s.bt_mac, sizeof s.bt_mac, "%s", saved("BT_HEADSET"));
+	snprintf(s.city, sizeof s.city, "%s", saved("WEATHER_CITY"));
 	load_place();
 	load_keys();
 	load_outputs();
@@ -594,7 +622,7 @@ static void
 conf_input(Ui *ui, const char *label, const char *desc, const char *key, char *buf, size_t cap)
 {
 	Rect c = row(ui, label, desc);
-	if (ui_input(ui, c, buf, cap, "") && ui->focus == 0) {
+	if (ui_input(ui, c, buf, cap, "") && ui->focus == 0 && strcmp(buf, saved(key))) {
 		conf_set(key, buf);
 		toast("Guardado: %s", label);
 	}
@@ -971,8 +999,8 @@ page_look(Ui *ui)
 	}
 	conf_input(ui, "Fuente de las ventanas", "Familia (ajustes y fondos)", "UI_FONT", s.ui_font, sizeof s.ui_font);
 	{
-		static char bar_font[128];
-		if (!*bar_font) snprintf(bar_font, sizeof bar_font, "%s", conf_get("BAR_FONT", "sans:size=11,Symbols Nerd Font:size=11"));
+		static char bar_font[FIELD];
+		if (!*bar_font) snprintf(bar_font, sizeof bar_font, "%s", saved("BAR_FONT"));
 		conf_input(ui, "Fuente de la barra", "fontconfig, con el fallback de iconos", "BAR_FONT", bar_font, sizeof bar_font);
 	}
 	section(ui, "CURSOR DEL RATÓN");
@@ -1020,13 +1048,24 @@ page_look(Ui *ui)
 	}
 }
 
-static void
-apply_outputs(void)
+#define SCR_SECS 15
+
+static long
+mono(void)
 {
-	char cmd[2048] = "wlr-randr";
-	int on = 0;
-	for (int i = 0; i < s.nout; i++) on += s.out[i].enabled;
-	if (!on) { toast("Deja al menos una pantalla encendida%s", ""); return; }	/* si no, te quedas a oscuras */
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec;
+}
+
+static volatile sig_atomic_t got_term;
+static void on_term(int sig) { (void)sig; got_term = 1; }
+
+/* s.out -> orden de wlr-randr */
+static void
+outputs_cmd(char *cmd, size_t cap)
+{
+	snprintf(cmd, cap, "wlr-randr");
 	for (int i = 0; i < s.nout; i++) {
 		Output *o = &s.out[i];
 		char part[256];
@@ -1037,21 +1076,78 @@ apply_outputs(void)
 				 o->name, o->nmodes ? o->modes[o->mode] : "", atoi(o->x), atoi(o->y), o->scale100 / 100.0, transforms[o->transform]);
 			if (!o->nmodes) { char *m = strstr(part, " --mode Hz"); if (m) memmove(m, m + 10, strlen(m + 10) + 1); }
 		}
-		strncat(cmd, part, sizeof cmd - strlen(cmd) - 1);
+		strncat(cmd, part, cap - strlen(cmd) - 1);
 	}
-	if (system(cmd) != 0) { toast("wlr-randr falló%s", ""); return; }
+}
+
+/* Aplica y pregunta. Si la pantalla se queda en negro nadie contesta, y a los
+ * SCR_SECS segundos vuelve sola a como estaba. */
+static void
+apply_outputs(Ui *ui)
+{
+	static Output want[MAX_OUT];
+	int on = 0, n = s.nout;
+	for (int i = 0; i < s.nout; i++) on += s.out[i].enabled;
+	if (!on) { toast("Deja al menos una pantalla encendida%s", ""); return; }	/* si no, te quedas a oscuras */
+	outputs_cmd(s.scr_keep, sizeof s.scr_keep);
+	memcpy(want, s.out, sizeof want);
+	load_outputs();		/* cómo está ahora de verdad */
+	if (!s.nout) { toast("wlr-randr falló%s", ""); return; }
+	outputs_cmd(s.scr_back, sizeof s.scr_back);
+	memcpy(s.out, want, sizeof want);
+	s.nout = n;
+	if (system(s.scr_keep) != 0) {
+		if (system(s.scr_back)) {}
+		toast("wlr-randr falló%s", "");
+		return;
+	}
+	signal(SIGTERM, on_term);
+	s.scr_until = mono() + SCR_SECS;
+	const char *here = ui_output(ui);	/* dwl no cierra la ventana: se queda donde no se ve */
+	for (int i = 0; here && i < s.nout; i++)
+		if (!strcmp(s.out[i].name, here) && !s.out[i].enabled) { s.scr_move = true; ui_quit(ui); }
+}
+
+static void
+keep_outputs(void)
+{
+	s.scr_until = 0;
 	/* persist for autostart */
 	char path[600];
 	snprintf(path, sizeof path, "%s", conf_path());
 	char *sl = strrchr(path, '/');
 	if (sl) strcpy(sl + 1, "monitors.sh");
 	FILE *f = fopen(path, "w");
-	if (f) {
-		fprintf(f, "#!/bin/sh\n# generado por vanta-settings; lo ejecuta autostart.sh\n%s\n", cmd);
-		fclose(f);
-		chmod(path, 0755);
-	}
-	toast("Pantallas aplicadas y guardadas en monitors.sh%s", "");
+	if (!f) { toast("No pude guardar monitors.sh%s", ""); return; }
+	fprintf(f, "#!/bin/sh\n# generado por vanta-settings; lo ejecuta autostart.sh\n%s\n", s.scr_keep);
+	fclose(f);
+	chmod(path, 0755);
+	toast("Pantallas guardadas en monitors.sh%s", "");
+}
+
+static void
+undo_outputs(void)
+{
+	s.scr_until = 0;
+	if (system(s.scr_back)) {}
+	load_outputs();
+	toast("Pantallas como estaban%s", "");
+}
+
+/* lo único que se ve mientras no contestes */
+static void
+confirm_outputs(Ui *ui)
+{
+	long left = s.scr_until - mono();
+	int w = 420, x = (ui->w - w) / 2, y0 = ui->h / 2 - 80;
+	char b[96];
+	if (left <= 0 || ui->key == XKB_KEY_Escape) { undo_outputs(); ui->dirty = true; return; }
+	if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter) { keep_outputs(); ui->dirty = true; return; }
+	ui_text_in(ui, ui->font_big, R(x, y0, w, 34), "¿Conservar estos cambios?", ui->th.fg, 0);
+	snprintf(b, sizeof b, "Si no contestas, vuelve a como estaba en %ld s", left);
+	ui_text_in(ui, ui->font, R(x, y0 + 44, w, 24), b, ui->th.dim, 0);
+	if (ui_button(ui, R(x, y0 + 92, w / 2 - 6, 40), "Volver a como estaba", false)) { undo_outputs(); ui->dirty = true; }
+	else if (ui_button(ui, R(x + w / 2 + 6, y0 + 92, w / 2 - 6, 40), "Conservar", true)) { keep_outputs(); ui->dirty = true; }
 }
 
 /* tamaño que ocupa en el escritorio: resolución entre escala, girada si toca */
@@ -1205,7 +1301,7 @@ page_screens(Ui *ui)
 	}
 	if (!s.nout) { ui_text(ui, ui->font, CX, cy, "No encontré pantallas.", ui->th.dim, 0); cy += 30; }
 	if (s.nout) {
-		if (ui_button(ui, R(CX + CW - 150, cy + 240, 150, 30), "Aplicar", true)) apply_outputs();
+		if (ui_button(ui, R(CX + CW - 150, cy + 240, 150, 30), "Aplicar", true)) apply_outputs(ui);
 		screens_map(ui);
 		cy += 8;
 	}
@@ -1248,7 +1344,7 @@ page_screens(Ui *ui)
 		}
 	}
 	cy += 12;
-	if (ui_button(ui, R(CX + CW - 150, cy, 150, 34), "Aplicar", true)) apply_outputs();
+	if (ui_button(ui, R(CX + CW - 150, cy, 150, 34), "Aplicar", true)) apply_outputs(ui);
 	if (ui_button(ui, R(CX + CW - 300, cy, 140, 34), "Recargar", false)) load_outputs();
 	cy += 50;
 	ui_text(ui, ui->font_small, CX, cy, "En autostart.sh cambia tu línea de wlr-randr por: ~/.config/vanta/monitors.sh", ui->th.dim, 0);
@@ -1283,8 +1379,8 @@ sys_row(Ui *ui, const char *label, const char *desc, bool available, const char 
 	bool v = live ? *live : conf_get_int(conf_key, def) != 0;
 	if (ui_toggle(ui, c, &v)) {
 		if (live) *live = v;
+		if (conf_key) conf_set(conf_key, v ? "1" : "0");	/* antes: lo que arranca lee la config */
 		ui_spawn(v ? on : off);
-		if (conf_key) conf_set(conf_key, v ? "1" : "0");
 	}
 }
 
@@ -1292,7 +1388,7 @@ sys_row(Ui *ui, const char *label, const char *desc, bool available, const char 
 static void
 apply_city(void)
 {
-	char q[420], cmd[480], out[200];
+	char q[4 * FIELD], cmd[4 * FIELD + 40], out[200];
 	size_t o = 0;
 	trim(s.city);
 	for (const char *c = s.city; *c && o < sizeof q - 5; c++) {
@@ -1374,7 +1470,10 @@ page_widgets(Ui *ui)
 		Rect c = row(ui, "Ubicación", *s.city_found ? s.city_found : "Tu ciudad, para el clima (Ciudad, País)");
 		bool enter = ui_input(ui, R(c.x, c.y, c.w - 100, 36), s.city, sizeof s.city, "Ciudad, País") && !ui->focus
 			     && (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter);
-		if (ui_button(ui, R(c.x + c.w - 90, c.y + 2, 90, 32), "Buscar", false) || enter) {
+		if (enter) ui->key = 0;
+		/* Intro sin cambios no busca ni guarda; el botón sí, para reintentar */
+		if (ui_button(ui, R(c.x + c.w - 90, c.y + 2, 90, 32), "Buscar", false)
+		    || (enter && strcmp(s.city, saved("WEATHER_CITY")))) {
 			ui->key = 0;
 			apply_city();
 		}
@@ -1396,11 +1495,13 @@ page_system(Ui *ui)
 		"bluetoothctl show | grep -q 'Powered: yes'", "bluetoothctl power on", "bluetoothctl power off", NULL, 0);
 	if (s.has[H_BT]) {
 		Rect c = row(ui, "Audífonos", "MAC para conectar con un clic");
-		if (ui_input(ui, R(c.x, c.y, c.w - 130, 36), s.bt_mac, sizeof s.bt_mac, "AA:BB:CC:DD:EE:FF") && !ui->focus)
+		if (ui_input(ui, R(c.x, c.y, c.w - 130, 36), s.bt_mac, sizeof s.bt_mac, "AA:BB:CC:DD:EE:FF") && !ui->focus
+		    && strcmp(s.bt_mac, saved("BT_HEADSET")))
 			conf_set("BT_HEADSET", s.bt_mac);
 		if (ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Conectar", false) && *s.bt_mac) {
-			char cmd[128];
-			snprintf(cmd, sizeof cmd, "bluetoothctl connect %s", s.bt_mac);
+			char q[4 * FIELD + 8], cmd[sizeof q + 32];
+			ui_shq(q, sizeof q, s.bt_mac);
+			snprintf(cmd, sizeof cmd, "bluetoothctl connect %s", q);
 			ui_spawn(cmd);
 			toast("Conectando %s…", s.bt_mac);
 		}
@@ -1408,8 +1509,8 @@ page_system(Ui *ui)
 	section(ui, "ESCRITORIO");
 	sys_row(ui, "Historial del portapapeles", "vanta-clip (sh, solo texto)", s.has[H_WLPASTE],
 		NULL, "vanta-clip daemon", "pkill -f 'wl-paste --type text --watch vanta-clip'", "CLIP_HISTORY", 1);
-	sys_row(ui, "Luz nocturna", "wlsunset", s.has[H_SUNSET],
-		NULL, "wlsunset -t 4000 -T 6500 -l 0 -L 0", "pkill -x wlsunset", "NIGHT_LIGHT", 0);
+	sys_row(ui, "Luz nocturna", *s.city_found ? "Según el sol de tu ciudad" : "De 20:00 a 7:00; con tu ciudad en Ubicación, según el sol", s.has[H_SUNSET],
+		NULL, "vanta-night on", "vanta-night off", "NIGHT_LIGHT", 0);
 	sys_row(ui, "Notificaciones", "mako, con los colores del tema", s.has[H_MAKO], NULL,
 		"vanta-notify daemon", "pkill -x mako", "NOTIFICATIONS", 1);
 	if (s.has[H_MAKO] && conf_get_int("NOTIFICATIONS", 1))
@@ -1731,6 +1832,7 @@ frame(Ui *ui, void *data)
 	(void)data;
 	const Theme *t = &ui->th;
 
+	if (s.scr_until) { confirm_outputs(ui); return; }
 	if (ui->key == XKB_KEY_Escape && ui->focus == 0 && s.capture < 0) { ui_quit(ui); return; }
 	if (ui->focus == 0 && s.capture < 0 && (ui->mods & UI_MOD_CTRL)) {
 		if (ui->key == XKB_KEY_Page_Down || ui->key == XKB_KEY_Tab) s.tab = (s.tab + 1) % T_COUNT;
@@ -1844,6 +1946,8 @@ static int
 idle(Ui *ui, void *data)
 {
 	(void)data;
+	if (got_term) { ui_quit(ui); return 0; }
+	if (s.scr_until) { ui->dirty = true; if (mono() >= s.scr_until) undo_outputs(); return 500; }
 	if (!*s.msg) return -1;
 	long left = 5 - (long)(time(NULL) - s.msg_t);
 	if (left <= 0) { s.msg[0] = 0; ui->dirty = true; return -1; }
@@ -1855,10 +1959,21 @@ main(int argc, char **argv)
 {
 	if (ui_toggle_instance("vanta-settings"))
 		return 0;
+	/* viene de otra ventana de Ajustes que se quedó sin monitor a media pregunta */
+	const char *keep = getenv("VANTA_SCR_KEEP"), *back = getenv("VANTA_SCR_BACK"), *until = getenv("VANTA_SCR_UNTIL");
+	if (keep && back && until) {
+		signal(SIGTERM, on_term);
+		snprintf(s.scr_keep, sizeof s.scr_keep, "%s", keep);
+		snprintf(s.scr_back, sizeof s.scr_back, "%s", back);
+		s.scr_until = atol(until);
+		unsetenv("VANTA_SCR_KEEP"); unsetenv("VANTA_SCR_BACK"); unsetenv("VANTA_SCR_UNTIL");
+	}
 	Ui ui;
 	UiAnchor at = { .x = -1, .movable = true };
-	if (ui_init_at(&ui, "vanta-settings", WIN_W, WIN_H, &at) < 0)
+	if (ui_init_at(&ui, "vanta-settings", WIN_W, WIN_H, &at) < 0) {
+		if (s.scr_until && system(s.scr_back)) {}
 		return 1;
+	}
 	s.capture = -1;
 	load_all();
 	if (argc > 1) {
@@ -1869,5 +1984,16 @@ main(int argc, char **argv)
 	ui_run(&ui, frame, idle, NULL);
 	if (s.keys_dirty) save_keys();
 	ui_finish(&ui);
+	if (s.scr_until && (ui.closed || s.scr_move) && !got_term) {
+		/* Ajustes se quedó sin monitor: se pregunta en otro */
+		char exe[600], b[24];
+		ssize_t l = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		snprintf(b, sizeof b, "%ld", s.scr_until);
+		setenv("VANTA_SCR_KEEP", s.scr_keep, 1);
+		setenv("VANTA_SCR_BACK", s.scr_back, 1);
+		setenv("VANTA_SCR_UNTIL", b, 1);
+		if (l > 0) { exe[l] = 0; execl(exe, "vanta-settings", "Pantallas", (char *)NULL); }
+	}
+	if (s.scr_until && system(s.scr_back)) {}	/* se cerró sin contestar */
 	return 0;
 }

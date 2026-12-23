@@ -12,8 +12,11 @@ SCREENSHOTS=0 SHOT_DIR="$HOME/Pictures/Screenshots"
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
 
-[ "$SCREENSHOTS" = 1 ] || exit 0
-has grim || { vanta-notify -u critical "Capturas" "Falta grim (emerge gui-apps/grim)"; exit 1; }
+[ "$SCREENSHOTS" = 1 ] || {
+	vanta-notify "Las capturas están apagadas" "Préndelas en Ajustes > Complementos > Capturas de pantalla."
+	exit 0
+}
+has grim || { vanta-notify -u critical "Capturas" "Falta grim. Mira Ajustes > Dependencias."; exit 1; }
 
 mkdir -p "$SHOT_DIR"
 f=$SHOT_DIR/$(date +%Y-%m-%d_%H-%M-%S).png
@@ -37,13 +40,13 @@ case ${1:-area} in
 			sleep 0.15                           # que el selector ya no se vea
 			grim -g "$((x + ox)),$((y + oy)) $3" "$f"
 		else
-			has slurp || { vanta-notify -u critical "Capturas" "Falta slurp (emerge gui-apps/slurp)"; exit 1; }
+			has slurp || { vanta-notify -u critical "Capturas" "Falta slurp. Mira Ajustes > Dependencias."; exit 1; }
 			g=$(slurp -d 2>/dev/null)
 			[ -n "$g" ] || exit 0
 			grim -g "$g" "$f"
 		fi ;;
 	output)
-		has slurp || { vanta-notify -u critical "Capturas" "Falta slurp (emerge gui-apps/slurp)"; exit 1; }
+		has slurp || { vanta-notify -u critical "Capturas" "Falta slurp. Mira Ajustes > Dependencias."; exit 1; }
 		g=$(slurp -o 2>/dev/null)
 		[ -n "$g" ] || exit 0
 		grim -g "$g" "$f" ;;

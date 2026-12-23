@@ -7,6 +7,7 @@
 #   vanta-dwl header    imprime el C de keys.h y look.h (para revisar)
 #   vanta-dwl apply     instala /etc/vanta/{keys,look}.h, engancha tu config.h
 #                       (copia .vanta-bak la primera vez) y recompila dwl
+#                       (Gentoo: emerge; otras distros: DWL_SRC en vanta.conf)
 #
 # look.h sale de vanta.conf: MODKEY, BORDER_PX, GAP_INNER, GAP_OUTER,
 # GAPS_SINGLE y los colores del tema. Los TAGKEYS se quedan en config.h
@@ -18,12 +19,26 @@ KEYS=$CONF_DIR/keys.conf
 CONF=$CONF_DIR/vanta.conf
 MODKEY=alt BORDER_PX=2 GAP_INNER=8 GAP_OUTER=10 GAPS_SINGLE=1
 BAR_BG=0d0a0be6 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_WARN=f2a65a BORDER_COLOR= BAR_LINE=
+DWL_SRC=
 [ -r "$CONF" ] && . "$CONF"
 SYS_DIR=/etc/vanta
 SAVED=${DWL_SAVEDCONFIG:-}
-SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=
+case $DWL_SRC in "~"/*) DWL_SRC=$HOME/${DWL_SRC#"~/"} ;; esac
+# sudo, o doas si no hay sudo
+SUDO=
+if [ "$(id -u)" != 0 ]; then
+	if command -v sudo >/dev/null 2>&1; then SUDO=sudo
+	elif command -v doas >/dev/null 2>&1; then SUDO=doas
+	fi
+fi
 
+# el config.h que se engancha: el de DWL_SRC, DWL_SAVEDCONFIG o el de portage
 find_saved() {
+	if [ -n "$DWL_SRC" ]; then
+		SAVED=$DWL_SRC/config.h
+		[ -f "$SAVED" ]
+		return
+	fi
 	[ -n "$SAVED" ] && return 0
 	SAVED=$(ls -t /etc/portage/savedconfig/gui-wm/dwl-* 2>/dev/null | grep -v '\.vanta-bak$' | head -n 1 || true)
 	[ -n "$SAVED" ]
@@ -115,7 +130,7 @@ BEGIN {
 	split("1 2 3 4 5 6 7 8 9 0", d, " ")
 	split("exclam at numbersign dollar percent asciicircum ampersand asterisk parenleft parenright", sh, " ")
 	for (i = 1; i <= 10; i++) shifted[d[i]] = sh[i]
-	print "/* generado por vanta-keys desde keys.conf: no editar a mano */"
+	print "/* generado por vanta-dwl desde keys.conf: no editar a mano */"
 }
 /^[ \t]*(#|$)/ { next }
 {
@@ -129,7 +144,7 @@ BEGIN {
 		else if (t == "CTRL") t = "WLR_MODIFIER_CTRL"
 		else if (t == "ALT") t = "WLR_MODIFIER_ALT"
 		else if (t == "SUPER") t = "WLR_MODIFIER_LOGO"
-		else { printf "vanta-keys: modificador desconocido %s (línea %d)\n", t, NR > "/dev/stderr"; bad = 1; next }
+		else { printf "vanta-dwl: modificador desconocido %s (línea %d)\n", t, NR > "/dev/stderr"; bad = 1; next }
 		mods = mods (mods ? "|" : "") t
 	}
 	if (mods == "") mods = "0"
@@ -145,7 +160,7 @@ BEGIN {
 	else if (fn == "setlayout") a = arg == "tile" ? "{.v = &layouts[0]}" : arg == "float" ? "{.v = &layouts[1]}" : arg == "monocle" ? "{.v = &layouts[2]}" : "{0}"
 	else if (fn ~ /^(focusmon|tagmon)$/) a = "{.i = WLR_DIRECTION_" toupper(arg) "}"
 	else if (fn == "chvt") a = "{.ui = " (arg + 0) "}"
-	else { printf "vanta-keys: acción desconocida %s (línea %d)\n", fn, NR > "/dev/stderr"; bad = 1; next }
+	else { printf "vanta-dwl: acción desconocida %s (línea %d)\n", fn, NR > "/dev/stderr"; bad = 1; next }
 	printf "\t{ %s, XKB_KEY_%s, %s, %s },\n", mods, key, fn, a
 }
 END { exit bad }'
@@ -200,7 +215,7 @@ HEADER='# Vanta keybinds: COMBO ACCION [ARGS]
 #   setmfact +0.05|-0.05, zoom, view N|all, tag N|all, toggleview N, toggletag N,
 #   setlayout tile|float|monocle, togglefloating, togglefullscreen,
 #   focusmon left|right, tagmon left|right, overview (vista de escritorios)
-# Aplica con: vanta-keys apply   (o el botón Aplicar en Ajustes)
+# Aplica con: vanta-dwl apply   (o el botón Aplicar en Ajustes)
 '
 
 # vanta.conf -> look.h (se incluye en la línea 1 de config.h)
@@ -540,9 +555,40 @@ cmd_header() {
 	gen_look
 }
 
+# compila como tu usuario e instala solo si compiló. clean: make no mira los .h de /etc/vanta
+build_src() {
+	[ -n "$DWL_SRC" ] || { $SUDO emerge -1 gui-wm/dwl; return; }
+	make -C "$DWL_SRC" clean >/dev/null && make -C "$DWL_SRC" || return 1
+	# primero sin privilegios (PREFIX tuyo); si no se puede, con sudo o doas
+	make -C "$DWL_SRC" install >/dev/null 2>&1 && return 0
+	[ -n "$SUDO" ] && $SUDO make -C "$DWL_SRC" install
+}
+
 cmd_apply() {
+	if [ -n "$DWL_SRC" ]; then
+		[ "$(id -u)" != 0 ] || { echo "Con DWL_SRC corre vanta-dwl apply con tu usuario, no como root."; exit 1; }
+		[ -d "$DWL_SRC" ] && [ -f "$DWL_SRC/Makefile" ] && [ -f "$DWL_SRC/config.def.h" ] || {
+			echo "DWL_SRC no sirve: $DWL_SRC"
+			echo "Tiene que ser la carpeta con el código de dwl (con Makefile y config.def.h)."
+			exit 1
+		}
+	fi
+	[ "$(id -u)" = 0 ] || [ -n "$SUDO" ] || { echo "No encuentro sudo ni doas; los necesito para escribir en $SYS_DIR."; exit 1; }
 	cmd_init
-	find_saved || { echo "No encuentro /etc/portage/savedconfig/gui-wm/dwl-*"; exit 1; }
+	# después de init: un config.h recién copiado no tiene atajos tuyos que importar
+	if [ -n "$DWL_SRC" ] && [ ! -e "$DWL_SRC/config.h" ]; then
+		cp "$DWL_SRC/config.def.h" "$DWL_SRC/config.h" || exit 1
+		echo "Creé $DWL_SRC/config.h desde config.def.h"
+	fi
+	if ! find_saved; then
+		if command -v emerge >/dev/null 2>&1; then
+			echo "No encuentro /etc/portage/savedconfig/gui-wm/dwl-*"
+		else
+			echo "No sé dónde está el código de dwl."
+			echo "Pon DWL_SRC=~/src/dwl (tu carpeta de dwl) en $CONF y vuelve a aplicar."
+		fi
+		exit 1
+	fi
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	awk "$GEN_AWK" "$KEYS" > "$tmp/keys.h"
@@ -552,19 +598,33 @@ cmd_apply() {
 	$SUDO install -D -m 0644 "$tmp/keys.h" "$SYS_DIR/keys.h"
 	$SUDO install -m 0644 "$tmp/look.h" "$SYS_DIR/look.h"
 	$SUDO install -m 0644 "$KEYS" "$SYS_DIR/keys.conf"
+	# tu carpeta (o sin emerge, un archivo tuyo) se escribe sin privilegios
+	as=$SUDO
+	if [ -n "$DWL_SRC" ]; then
+		as=
+	elif [ -w "$SAVED" ] && ! command -v emerge >/dev/null 2>&1; then
+		as=
+	fi
 	if ! cmp -s "$tmp/config.h" "$SAVED"; then
-		[ -e "$SAVED.vanta-bak" ] || $SUDO cp "$SAVED" "$SAVED.vanta-bak"
+		[ -e "$SAVED.vanta-bak" ] || $as cp "$SAVED" "$SAVED.vanta-bak"
 		echo "Enganchando $SAVED (copia original en $SAVED.vanta-bak)"
-		$SUDO install -m 0644 "$tmp/config.h" "$SAVED"
+		$as install -m 0644 "$tmp/config.h" "$SAVED"
+	fi
+	if [ -z "$DWL_SRC" ] && ! command -v emerge >/dev/null 2>&1; then
+		vanta-notify "Vanta" "config.h listo. Falta compilar dwl." || true
+		echo "Aquí no hay emerge: compila e instala dwl con ese config.h,"
+		echo "o pon DWL_SRC en $CONF y Vanta lo hace solo."
+		return 0
 	fi
 	echo "Recompilando dwl…"
-	if $SUDO emerge -1 gui-wm/dwl; then
+	if build_src; then
 		vanta-notify "Vanta" "dwl recompilado. Vuelve a entrar a la sesión para ver los cambios." || true
 		echo "Listo. Cierra sesión y vuelve a entrar a dwl."
 	else
 		vanta-notify -u critical "Vanta" "Falló la compilación de dwl. Tu dwl actual sigue igual." || true
 		echo "Falló la compilación. Tu dwl instalado no cambió."
-		echo "Para volver al config original: sudo cp $SAVED.vanta-bak $SAVED"
+		q=; [ -z "$DWL_SRC" ] || q='"'
+		echo "Para volver al config original: ${as:+$as }cp $q$SAVED.vanta-bak$q $q$SAVED$q"
 		exit 1
 	fi
 }
@@ -596,5 +656,5 @@ case ${1:-} in
 	header) cmd_header ;;
 	patched) cmd_patched ;;
 	apply) cmd_apply ;;
-	*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+	*) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

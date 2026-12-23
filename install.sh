@@ -1,14 +1,32 @@
 #!/bin/sh
 # Vanta installer (Gentoo, OpenRC). Idempotente: se puede correr de nuevo
-# para actualizar (lo usará el botón "Actualizar" del menú de ajustes).
+# para actualizar.
 set -eu
 
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 PREFIX=${PREFIX:-/usr/local}
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
-SUDO=sudo; [ "$(id -u)" = 0 ] && SUDO=
+PATH=$REPO_DIR/bin:$PATH   # los scripts se llaman entre sí
 
 say() { printf '\033[1;35m::\033[0m %s\n' "$*"; }
+
+# privilegios solo si no se puede escribir en PREFIX (así no quedan archivos
+# de root en tu carpeta personal). Se mira la primera carpeta que ya exista.
+writable() {
+	d=$1
+	while [ ! -e "$d" ]; do d=$(dirname "$d"); done
+	[ -w "$d" ]
+}
+SUDO=
+if ! writable "$PREFIX/bin" || ! writable "$PREFIX/share/vanta"; then
+	if command -v sudo >/dev/null; then SUDO=sudo
+	elif command -v doas >/dev/null; then SUDO=doas
+	else
+		say "No puedo escribir en $PREFIX y no encuentro sudo ni doas."
+		say "Córrelo como root o elige una carpeta tuya: PREFIX=\$HOME/.local ./install.sh"
+		exit 1
+	fi
+fi
 
 # --- dependencias -------------------------------------------------------
 missing=
@@ -17,19 +35,36 @@ for pc in wayland-client wayland-cursor wayland-protocols wayland-scanner xkbcom
 done
 if [ -n "$missing" ]; then
 	say "Faltan librerías:$missing"
-	say "Instálalas con: sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
+	if command -v emerge >/dev/null; then
+		say "Instálalas con: sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon"
+	else
+		say "Instálalas con el gestor de paquetes de tu distro (nombres en DEPENDENCIAS.md)."
+	fi
 	exit 1
 fi
 for bin in wpctl swaybg wl-copy wlr-randr; do
 	command -v "$bin" >/dev/null || say "Aviso: no encuentro '$bin' (se usa en la barra)."
 done
-command -v wtype >/dev/null || say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
-opt=
+if ! command -v wtype >/dev/null; then
+	if command -v emerge >/dev/null; then
+		say "Opcional: 'sudo emerge gui-apps/wtype' para cambiar de tag con clic (dwl sin parche ipc)."
+	else
+		say "Opcional: instala wtype para cambiar de tag con clic (dwl sin parche ipc)."
+	fi
+fi
+opt= names=
 for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl \
 	swaylock:gui-apps/swaylock playerctl:media-sound/playerctl mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil; do
-	command -v "${pair%%:*}" >/dev/null || opt="$opt ${pair#*:}"
+	command -v "${pair%%:*}" >/dev/null || { opt="$opt ${pair#*:}"; names="$names ${pair%%:*}"; }
 done
-[ -n "$opt" ] && say "Opcional (notificaciones, capturas, brillo, bloqueo, widget de música, fondos de video, brillo de monitores externos):  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
+if [ -n "$opt" ]; then
+	what="Opcional (notificaciones, capturas, brillo, bloqueo, widget de música, fondos de video, brillo de monitores externos)"
+	if command -v emerge >/dev/null; then
+		say "$what:  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
+	else
+		say "$what:$names   (cómo instalarlos en DEPENDENCIAS.md)"
+	fi
+fi
 
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
@@ -58,6 +93,8 @@ $SUDO install -D -m 0644 "$REPO_DIR/share/emoji.txt" "$PREFIX/share/vanta/emoji.
 $SUDO install -D -m 0644 -t "$PREFIX/share/vanta" "$REPO_DIR/CHANGELOG.md"
 # hasta la 0.8.1 los logos iban sueltos aquí; ahora los instala ui/Makefile en distros/logos
 $SUDO rm -f "$PREFIX"/share/vanta/distros/*.png
+# nombre viejo de vanta-dwl (0.2)
+$SUDO rm -f "$PREFIX/bin/vanta-keys"
 
 # entradas del lanzador (solo se ven en dwl: OnlyShowIn=dwl)
 APPS=${XDG_DATA_HOME:-$HOME/.local/share}/applications
@@ -97,6 +134,15 @@ if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 		say "No pude descargarla; los iconos se verán como cuadros."
 	fi
 	rm -rf "$tmp"
+fi
+
+# historial, ubicación y notas: privados (los de versiones viejas quedaron abiertos).
+# Los enlaces (dotfiles) no se tocan.
+for d in "${XDG_STATE_HOME:-$HOME/.local/state}/vanta" "${XDG_CACHE_HOME:-$HOME/.cache}/vanta/widgets"; do
+	if [ -d "$d" ] && [ ! -L "$d" ]; then chmod 700 "$d" || say "Aviso: no pude cerrar $d"; fi
+done
+if [ -f "$CONF_DIR/notas.txt" ] && [ ! -L "$CONF_DIR/notas.txt" ]; then
+	chmod 600 "$CONF_DIR/notas.txt" || say "Aviso: no pude cerrar $CONF_DIR/notas.txt"
 fi
 
 # distros tuyas para el mapa: ID.txt con sus datos, ID.svg o ID.png con su logo

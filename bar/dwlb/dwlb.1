@@ -122,22 +122,26 @@ Status commands can be disabled with
 .SS Scaling
 .
 .PP
-If you use scaling in Wayland,
-you can specify
+The bar follows the integer scale of the outputs:
+everything is drawn for the biggest one,
+also when it changes or a monitor is plugged in.
+A fractional scale such as 1.25 counts as 2
+and the compositor shrinks the result.
+Sizes given in pixels in the font string
+.RI ( pixelsize )
+do not follow the scale; use point sizes
+.RI ( size ).
+.
+.PP
+To fix the scale instead, set
 .B buffer_scale
-through config file or by passing it as an option
-(only integer values):
+in the config file or pass it as an option
+(only integer values, 0 means automatic):
 .
 .IP
 .EX
 dwlb \-scale 2
 .EE
-.
-.PP
-This will render both surface and a cursor with 2\(mu detail.
-If your monitor is set to 1.25 or 1.5 scaling,
-setting scale to 2 will also work as compositor
-will downscale the buffer properly.
 .
 .SS Someblocks
 .
@@ -259,7 +263,8 @@ Specify background color of urgent tags
 .TP
 .BR \-scale \~\c
 .I BUFFER_SCALE
-Specify buffer scale value for integer scaling
+Fix the buffer scale (integer).
+By default, or with 0, the biggest output scale is used.
 .
 .SS Commands
 .

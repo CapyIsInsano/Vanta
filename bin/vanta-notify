@@ -74,16 +74,6 @@ END {
 }
 '
 
-setconf() { # KEY VALUE  (entre comillas simples: el conf lo lee sh)
-	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
-			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
-	else
-		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
-	fi
-}
-
 mode() { # on|off
 	has makoctl || return 0
 	if [ "$1" = on ]; then makoctl mode -a do-not-disturb >/dev/null 2>&1
@@ -106,7 +96,8 @@ case $1 in
 		out=$(makoctl list -j 2>/dev/null) || out=$(makoctl list 2>/dev/null) || exit 0
 		line=$(printf '%s\n' "$out" | awk -v ID="$2" "$PARSE")
 		[ -n "$line" ] || exit 0
-		mkdir -p "${HIST%/*}"
+		umask 077	# el historial puede tener mensajes privados
+		mkdir -p "${HIST%/*}" && chmod 700 "${HIST%/*}"
 		printf '%s\t%s\n' "$(date +%s)" "$line" >> "$HIST"
 		# recorta sin reescribir en cada notificación
 		n=$(wc -l < "$HIST")
@@ -130,7 +121,7 @@ case $1 in
 			on) v=1 ;; off) v=0 ;;
 			*) [ "$NOTIFY_MUTE" = 1 ] && v=0 || v=1 ;;
 		esac
-		setconf NOTIFY_MUTE $v
+		vanta-conf set NOTIFY_MUTE $v
 		[ $v = 1 ] && mode on || mode off
 		vanta-status -r 2>/dev/null
 		exit 0 ;;

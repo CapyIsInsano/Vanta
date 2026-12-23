@@ -226,10 +226,10 @@ draw_window(Ui *ui, const Win *w, Rect r, bool hot, bool corner)
 	int cx = corner ? r.x + 8 + px / 2 : r.x + r.w / 2, y = corner ? r.y + 8 : r.y + (r.h - px - (name ? fh + 8 : 0)) / 2;
 	AppInfo *a = w->app;
 	if (px >= 8) {
-		if (a->px != px) {	/* varias tarjetas del mismo tamaño comparten el icono ya cargado */
+		if (a->px != ui_px(px)) {	/* varias tarjetas del mismo tamaño comparten el icono ya cargado */
 			if (a->img) pixman_image_unref(a->img);
-			a->img = icon_load(a->icon, px);
-			a->px = px;
+			a->img = icon_load(a->icon, ui_px(px));
+			a->px = ui_px(px);
 		}
 		if (a->img) ui_image(ui, a->img, R(cx - px / 2, y, px, px));
 		else {

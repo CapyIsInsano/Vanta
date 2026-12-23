@@ -28,8 +28,8 @@ typedef struct { char mac[24]; char name[80]; bool connected; int battery; char 
 
 static struct {
 	int mode;
-	char pending[512], pending_msg[96], msg[160];
-	bool pending_drawn;
+	char pending_msg[96], msg[160];	/* pending_msg: what the job in the background is doing */
+	UiJob job;
 	int scroll;
 
 	/* wifi */
@@ -80,27 +80,23 @@ have(const char *bin)
 	return system(c) == 0;
 }
 
-static void
-run_later(const char *cmd, const char *msg)
+/* Runs it without freezing the menu; the list is read again when it ends. One at a
+ * time: false = there is another one running. It reports its own failure, so closing
+ * the menu before it ends does not hide it. input goes to its stdin. */
+static bool
+run_job(const char *cmd, const char *msg, const char *input)
 {
-	snprintf(s.pending, sizeof s.pending, "%s", cmd);
+	char full[1024];
+	if (*s.pending_msg) return false;
+	snprintf(full, sizeof full, "out=$({ %s; } 2>&1); rc=$?; vanta-status -r >/dev/null 2>&1; [ $rc = 0 ] && exit 0; "
+		 "out=$(printf '%%s\\n' \"$out\" | head -n 1); [ -n \"$out\" ] || out='No se pudo'; "
+		 "vanta-notify -u critical Vanta \"$out\" >/dev/null 2>&1; printf '%%s\\n' \"$out\"; exit 1", cmd);
+	s.msg[0] = 0;
+	if (!ui_job_start(&s.job, full, input)) { snprintf(s.msg, sizeof s.msg, "No se pudo"); return false; }
 	snprintf(s.pending_msg, sizeof s.pending_msg, "%s", msg);
-	s.pending_drawn = false;
+	return true;
 }
-
-/* single-quote for sh */
-static void
-shq(char *out, size_t cap, const char *in)
-{
-	size_t o = 0;
-	out[o++] = '\'';
-	for (; *in && o + 6 < cap; in++) {
-		if (*in == '\'') { memcpy(out + o, "'\\''", 4); o += 4; }
-		else out[o++] = *in;
-	}
-	out[o++] = '\'';
-	out[o] = 0;
-}
+static bool run_later(const char *cmd, const char *msg) { return run_job(cmd, msg, NULL); }
 
 static int
 read_int(const char *path)
@@ -332,8 +328,9 @@ bt_battery(const char *mac, const char *info)
 	if (pct >= 0) return pct;
 	char buf[2048];
 	if (!info) {
-		char c[96];
-		snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", mac);
+		char c[128], q[80];
+		ui_shq(q, sizeof q, mac);
+		snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", q);
 		ui_run_cmd(c, buf, sizeof buf);
 		info = buf;
 	}
@@ -362,8 +359,9 @@ load_bt(void)
 		char info[2048] = "";
 		if (conn_cmd) d->connected = strstr(conn, d->mac) != NULL;
 		else {
-			char c[96];
-			snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", d->mac);
+			char c[128], q[80];
+			ui_shq(q, sizeof q, d->mac);
+			snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", q);
 			ui_run_cmd(c, info, sizeof info);
 			d->connected = strstr(info, "Connected: yes") != NULL;
 		}
@@ -493,10 +491,8 @@ page_wifi(Ui *ui)
 {
 	bool on = s.wifi_on;
 	header(ui, "\U000f05a9", "Wi-Fi", &on);
-	if (on != s.wifi_on) {
+	if (on != s.wifi_on && run_later(on ? "nmcli radio wifi on" : "nmcli radio wifi off", on ? "Encendiendo…" : "Apagando…"))
 		s.wifi_on = on;
-		run_later(on ? "nmcli radio wifi on" : "nmcli radio wifi off", on ? "Encendiendo…" : "Apagando…");
-	}
 	if (!s.wifi_on) {
 		ui_text(ui, ui->font, PAD, y, "Wi-Fi apagado", ui->th.dim, 0);
 		y += 30;
@@ -511,7 +507,7 @@ page_wifi(Ui *ui)
 		snprintf(right, sizeof right, "%s%s", n->active ? "conectada" : "", !n->active && *n->sec && strcmp(n->sec, "--") ? "\U000f033e" : "");
 		if (list_row(ui, wifi_icon(n->signal), n->name, right, n->active)) {
 			char q[256], cmd[512];
-			shq(q, sizeof q, n->name);
+			ui_shq(q, sizeof q, n->name);
 			if (n->active) {
 				snprintf(cmd, sizeof cmd, "nmcli con down id %s", q);
 				run_later(cmd, "Desconectando…");
@@ -521,23 +517,32 @@ page_wifi(Ui *ui)
 			} else if (!*n->sec || !strcmp(n->sec, "--")) {
 				snprintf(cmd, sizeof cmd, "nmcli dev wifi connect %s", q);
 				run_later(cmd, "Conectando…");
+			} else if (strstr(n->sec, "802.1X")) {	/* de empresa: pide usuario, certificado… */
+				snprintf(cmd, sizeof cmd, "%s -e nmtui", conf_get("TERMINAL", "kitty"));
+				ui_spawn(cmd);
+				ui_quit(ui);
 			} else {
 				s.pw_for = i;
-				s.password[0] = 0;
+				explicit_bzero(s.password, sizeof s.password);
 				ui->focus = 0;
 			}
 		}
 		if (s.pw_for == i) {
 			Rect in = R(PAD, y, ui->w - 2 * PAD - 100, 34);
-			bool enter = ui_input(ui, in, s.password, sizeof s.password, "contraseña") && ui->key == XKB_KEY_Return;
+			bool enter = ui_password(ui, in, s.password, sizeof s.password, "contraseña") && ui->key == XKB_KEY_Return;
 			if (!ui->focus && !enter && !*s.password) ui->focus = ui->next_id;	/* focus it right away */
 			if (ui_button(ui, R(ui->w - PAD - 92, y, 92, 34), "Conectar", true) || enter) {
-				char q[256], pw[256], cmd[700];
-				shq(q, sizeof q, n->name);
-				shq(pw, sizeof pw, s.password);
-				snprintf(cmd, sizeof cmd, "nmcli dev wifi connect %s password %s", q, pw);
-				run_later(cmd, "Conectando…");
-				s.pw_for = -1;
+				/* la contraseña va por stdin: como argumento la vería cualquiera
+				 * en la lista de procesos. La pregunta de nmcli sale por stdout. */
+				char q[256], cmd[400], pw[sizeof s.password + 1];
+				ui_shq(q, sizeof q, n->name);
+				snprintf(cmd, sizeof cmd, "nmcli -w 45 --ask dev wifi connect %s 2>&1 >/dev/null", q);
+				snprintf(pw, sizeof pw, "%s\n", s.password);
+				if (run_job(cmd, "Conectando…", pw)) {
+					explicit_bzero(s.password, sizeof s.password);
+					s.pw_for = -1;
+				}
+				explicit_bzero(pw, sizeof pw);
 			}
 			y += 44;
 		}
@@ -568,7 +573,7 @@ page_volume(Ui *ui)
 	}
 	if (ui_slider(ui, R(PAD + 50, y + 2, ui->w - 2 * PAD - 100, 26), &s.vol, 0, 100)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% && vanta-status -r", s.vol);
-		ui_spawn(c);
+		ui_spawn_last(0, c);
 	}
 	snprintf(c, sizeof c, "%d%%", s.vol);
 	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), c, ui->th.dim, 1);
@@ -581,7 +586,7 @@ page_volume(Ui *ui)
 	}
 	if (ui_slider(ui, R(PAD + 50, y + 2, ui->w - 2 * PAD - 100, 26), &s.mic, 0, 100)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ %d%%", s.mic);
-		ui_spawn(c);
+		ui_spawn_last(1, c);
 	}
 	snprintf(c, sizeof c, "%d%%", s.mic);
 	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), c, ui->th.dim, 1);
@@ -625,12 +630,14 @@ page_battery(Ui *ui)
 				if (!strcmp(s.mons[i].id, "panel")) {
 					char c[96];
 					snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.mons[i].pct);
-					ui_spawn(c);
+					ui_spawn_last(2, c);
 				} else s.mons[i].pending = true;	/* DDC es lento: se manda al soltar */
 			}
 			if (s.mons[i].pending && !ui->mdown) {
 				char c[96];
-				snprintf(c, sizeof c, "vanta-bright set %s %d", s.mons[i].id, s.mons[i].pct);
+				char q[80];
+				ui_shq(q, sizeof q, s.mons[i].id);
+				snprintf(c, sizeof c, "vanta-bright set %s %d", q, s.mons[i].pct);
 				ui_spawn(c);
 				s.mons[i].pending = false;
 			}
@@ -646,7 +653,7 @@ page_battery(Ui *ui)
 		if (ui_slider(ui, R(PAD + 44, y + 2, ui->w - 2 * PAD - 94, 26), &s.bright, 1, 100)) {
 			char c[96];
 			snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.bright);
-			ui_spawn(c);
+			ui_spawn_last(2, c);
 		}
 		char b[16];
 		snprintf(b, sizeof b, "%d%%", s.bright);
@@ -724,9 +731,9 @@ page_power(Ui *ui)
 	static const struct { const char *icon, *label, *cmd; } items[] = {
 		{ "\U000f033e", "Bloquear", "vanta-lock" },
 		{ "\U000f0343", "Cerrar sesión", "pkill -x -u \"$USER\" dwl" },
-		{ "\U000f0904", "Suspender", "vanta-lock; sleep 0.4; loginctl suspend" },
-		{ "\U000f0709", "Reiniciar", "loginctl reboot" },
-		{ "\U000f0425", "Apagar", "loginctl poweroff" },
+		{ "\U000f0904", "Suspender", "vanta-power suspend" },
+		{ "\U000f0709", "Reiniciar", "vanta-power reboot" },
+		{ "\U000f0425", "Apagar", "vanta-power poweroff" },
 	};
 	static int confirm = -1;
 	for (int i = 0; i < 5; i++) {
@@ -745,16 +752,16 @@ page_bt(Ui *ui)
 {
 	bool on = s.bt_on;
 	header(ui, "\U000f00af", "Bluetooth", &on);
-	if (on != s.bt_on) {
+	if (on != s.bt_on && run_later(on ? "bluetoothctl power on" : "bluetoothctl power off", on ? "Encendiendo…" : "Apagando…"))
 		s.bt_on = on;
-		run_later(on ? "bluetoothctl power on" : "bluetoothctl power off", on ? "Encendiendo…" : "Apagando…");
-	}
 	if (!s.ndevs) { ui_text(ui, ui->font, PAD, y, "Sin dispositivos emparejados", ui->th.dim, 0); y += 30; }
 	for (int i = 0; i < s.ndevs && i < 7; i++) {
 		Dev *d = &s.devs[i];
 		if (list_row(ui, d->connected ? "\U000f00b1" : "\U000f00af", d->name, *d->right ? d->right : NULL, d->connected)) {
 			char c[128];
-			snprintf(c, sizeof c, "bluetoothctl %s %s", d->connected ? "disconnect" : "connect", d->mac);
+			char q[80];
+			ui_shq(q, sizeof q, d->mac);
+			snprintf(c, sizeof c, "bluetoothctl %s %s", d->connected ? "disconnect" : "connect", q);
 			run_later(c, d->connected ? "Desconectando…" : "Conectando…");
 		}
 	}
@@ -825,15 +832,14 @@ frame(Ui *ui, void *data)
 	case M_BT: page_bt(ui); break;
 	case M_NOTIF: page_notif(ui); break;
 	}
-	if (*s.pending) {
+	if (*s.pending_msg) {
 		Rect r = R(10, ui->h - 44, ui->w - 20, 34);
 		ui_rect(ui, r, 10, ui->th.fg | 0xff);
 		ui_text_in(ui, ui->font_small, r, s.pending_msg, ui->th.bg | 0xff, 0);
-		s.pending_drawn = true;
 	} else if (*s.msg) {
 		ui_text_in(ui, ui->font_small, R(PAD, ui->h - 30, ui->w - 2 * PAD, 20), s.msg, ui->th.dim, 0);
 	}
-	content_h = y + (*s.msg ? 30 : 0) + (*s.pending ? 44 : 0) + 6;
+	content_h = y + (*s.msg ? 30 : 0) + (*s.pending_msg ? 44 : 0) + 6;
 	if (content_h < 90) content_h = 90;
 }
 
@@ -845,23 +851,13 @@ idle(Ui *ui, void *data)
 	/* fit the height to what was drawn (the start size is only a guess) */
 	if (content_h > ui->h + 2 || content_h < ui->h - 2)
 		ui_resize(ui, ui->w, content_h);
-	if (*s.pending && s.pending_drawn) {
-		char out[512], cmd[600];
-		snprintf(cmd, sizeof cmd, "%s 2>&1", s.pending);
-		int rc = ui_run_cmd(cmd, out, sizeof out);
-		out[strcspn(out, "\n")] = 0;
-		s.msg[0] = 0;
-		if (rc != 0) {
-			snprintf(s.msg, sizeof s.msg, "%s", *out ? out : "No se pudo");
-			char n[700], q[400];
-			shq(q, sizeof q, s.msg);
-			snprintf(n, sizeof n, "vanta-notify -u critical 'Vanta' %s", q);
-			ui_spawn(n);
-		}
-		s.pending[0] = 0;
+	if (*s.pending_msg) {
+		if (!ui_job_done(&s.job)) return 60;
+		s.job.out[strcspn(s.job.out, "\n")] = 0;
+		s.msg[0] = s.pending_msg[0] = 0;
+		if (s.job.rc) snprintf(s.msg, sizeof s.msg, "%s", *s.job.out ? s.job.out : "No se pudo");
 		s.pw_for = -1;		/* la lista cambia de orden: la contraseña iría a otra red */
 		load();
-		ui_spawn("vanta-status -r");
 		ui->dirty = true;
 	}
 	/* the calendar clock ticks once a minute */
@@ -872,7 +868,7 @@ idle(Ui *ui, void *data)
 		last = now;
 		return (int)(60 - now % 60) * 1000;
 	}
-	return *s.pending ? 0 : -1;
+	return -1;
 }
 
 int
@@ -935,6 +931,7 @@ main(int argc, char **argv)
 	if (ui_init_at(&ui, "vanta-popup", w, h, &at) < 0)
 		return 1;
 	ui_run(&ui, frame, idle, NULL);
+	explicit_bzero(s.password, sizeof s.password);	/* cerrado sin conectar */
 	ui_finish(&ui);
 	unlink(path);
 	return 0;

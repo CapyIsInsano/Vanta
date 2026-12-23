@@ -6,7 +6,7 @@
 
 #include "calc.h"
 
-typedef struct { const char *p; bool bad, op, pct, deg, loose; int depth; double ans; } P;
+typedef struct { const char *p; bool bad, math, op, pct, deg, loose; int depth; double ans; } P;
 
 static double sum(P *c);
 
@@ -154,6 +154,15 @@ next_to(P *c)
 		|| (isdigit((unsigned char)*p) && p[-1] == ')');
 }
 
+/* dividir entre cero se marca aquí: 1/(1/0) daría 0, que parece un resultado */
+static double
+divisor(P *c)
+{
+	double v = factor(c);
+	if (v == 0) c->math = true;
+	return v;
+}
+
 static double
 term(P *c)
 {
@@ -163,8 +172,8 @@ term(P *c)
 		ws(c);
 		if (c->p[0] == '*' && c->p[1] == '*') break;
 		if (eat(c, "*") || eat(c, "×") || word(c, "x") || word(c, "de")) v *= factor(c);
-		else if (eat(c, "/") || eat(c, "÷") || eat(c, ":")) v /= factor(c);
-		else if (eat(c, "%") || word(c, "mod")) v = fmod(v, factor(c));
+		else if (eat(c, "/") || eat(c, "÷") || eat(c, ":")) v /= divisor(c);
+		else if (eat(c, "%") || word(c, "mod")) v = fmod(v, divisor(c));
 		else if (c->loose && next_to(c)) v *= factor(c);	/* 2π, 3(4+1), 2sin(30) */
 		else break;
 		c->op = true;
@@ -202,8 +211,11 @@ calc(const char *s, char *out, size_t cap, bool *op, const CalcOpt *o)
 	double v = sum(&c);
 	ws(&c);
 	if (op) *op = c.op;
-	if (c.bad || *c.p) return false;
-	if (isnan(v) || isinf(v)) { snprintf(out, cap, "%s", isnan(v) ? "no existe" : "infinito"); return true; }
+	bool whole = !c.bad && !*c.p;
+	if (!whole || c.math || !isfinite(v)) {
+		snprintf(out, cap, "%s", whole ? "No se puede calcular" : "");
+		return false;
+	}
 	if (v == 0) v = 0;			/* sin el signo de -0 */
 	if (v == floor(v) && fabs(v) < 1e15) snprintf(out, cap, "%.0f", v);
 	else snprintf(out, cap, "%.10g", v);

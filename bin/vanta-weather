@@ -12,21 +12,12 @@ WEATHER_CITY=
 DIR=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/widgets
 GEO=https://geocoding-api.open-meteo.com/v1/search
 API=https://api.open-meteo.com/v1/forecast
-mkdir -p "$DIR" || exit 1
+# guarda dónde estás: solo tú lo lees
+(umask 077; mkdir -p "$DIR") && chmod 700 "$DIR" || exit 1
 
 die() { echo "$*"; exit 1; }
 get() { curl -fsS --connect-timeout 8 -m 20 "$@" 2>/dev/null; }
 command -v curl >/dev/null 2>&1 || die "Falta curl"
-
-setconf() { # KEY VALUE
-	v=$(printf '%s' "$2" | sed "s/'/'\\\\''/g")
-	if grep -q "^$1=" "$CONF" 2>/dev/null; then
-		V="'$v'" awk -v k="$1" 'index($0, k "=") == 1 { print k "=" ENVIRON["V"]; next } { print }' \
-			"$CONF" > "$CONF.tmp" && mv "$CONF.tmp" "$CONF"
-	else
-		mkdir -p "${CONF%/*}" && printf "%s='%s'\n" "$1" "$v" >> "$CONF"
-	fi
-}
 
 str() { sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 num() { sed -n 's/.*"'"$1"'":\(-\{0,1\}[0-9.]*\).*/\1/p'; }
@@ -51,7 +42,8 @@ locate() { # CIUDAD -> archivo lugar
 		mv "$DIR/lugar.$$" "$DIR/lugar"
 }
 
-update() {
+update() ( # subshell: el umask no alcanza a vanta.conf ni a la luz nocturna
+	umask 077
 	[ -n "$WEATHER_CITY" ] || die "Falta tu ciudad (Ajustes > Complementos)"
 	q=
 	[ -r "$DIR/lugar" ] && { read -r q; read -r lat; read -r lon; read -r place; } < "$DIR/lugar"
@@ -77,13 +69,16 @@ update() {
 		}' > "$DIR/clima.$$" && [ -s "$DIR/clima.$$" ] || { rm -f "$DIR/clima.$$"; die "Respuesta rara del servicio del clima"; }
 	mv "$DIR/clima.$$" "$DIR/clima"
 	echo "$place"
-}
+)
 
 case ${1:-update} in
 	set)
 		city=$(printf '%s' "${2:-}" | tr -d '\n\r' | sed 's/^ *//; s/ *$//')
 		rm -f "$DIR/lugar" "$DIR/clima"
-		setconf WEATHER_CITY "$city"; WEATHER_CITY=$city
+		vanta-conf set WEATHER_CITY "$city" || die "No pude guardar la ciudad"
+		WEATHER_CITY=$city
+		# la luz nocturna sigue el sol de esta ciudad; se reinicia cuando ya se sabe dónde está
+		[ "${NIGHT_LIGHT:-0}" = 1 ] && trap 'setsid vanta-night on >/dev/null 2>&1 < /dev/null &' EXIT
 		[ -n "$city" ] || { echo "Clima apagado"; exit 0; }
 		update ;;
 	update) update ;;

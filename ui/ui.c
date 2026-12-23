@@ -10,13 +10,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
 #include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-compose.h>
 
 #include "ui.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
@@ -36,11 +39,23 @@ typedef struct {
 	struct wl_buffer *buf;
 	uint32_t *data;
 	size_t size;
+	int w, h;
 	bool busy, once;
 	Ui *ui;
 } Buffer;
 
+typedef struct {
+	struct wl_output *o;
+	char name[64];
+	struct zxdg_output_v1 *x;
+	Rect r;
+	int scale;
+	Ui *ui;
+} Out;
+
 struct UiPriv {
+	int scale;		/* buffer pixels per window pixel, in the last frame */
+	int cursor_scale;
 	bool plain;		/* no panel background (fullscreen selector) */
 	double scroll_acc;	/* touchpad scroll not yet turned into a step */
 	const char *cur_output;	/* output the surface is on (wl_surface.enter) */
@@ -57,6 +72,8 @@ struct UiPriv {
 	struct xkb_context *xkb;
 	struct xkb_keymap *keymap;
 	struct xkb_state *xstate;
+	struct xkb_compose_state *compose;	/* dead keys; loaded with the first one */
+	bool compose_tried;
 	struct wl_cursor_theme *cursor_theme;
 	struct wl_surface *cursor_surf;
 	Buffer bufs[2];
@@ -70,7 +87,7 @@ struct UiPriv {
 	struct { uint32_t sym, mods; char text[16]; } kq[32];	/* keys typed faster than frames */
 	int kq_head, kq_len;
 
-	struct { struct wl_output *o; char name[64]; struct zxdg_output_v1 *x; Rect r; } outs[8];
+	Out outs[8];
 	struct zxdg_output_manager_v1 *xdg_out;
 	int nouts;
 	struct wp_viewporter *viewporter;
@@ -113,6 +130,86 @@ struct UiPriv {
 
 /* ------------------------------------------------------------------ */
 /* drawing                                                             */
+
+/* Everything outside this file is measured in window pixels. On a HiDPI output each
+ * of them is S x S pixels of the buffer: the drawing calls multiply here, and text
+ * is drawn with the same font loaded S times bigger. */
+static int S = 1;
+
+int ui_px(int v) { return v * S; }
+
+static Rect scaled(Rect r) { return R(r.x * S, r.y * S, r.w * S, r.h * S); }
+
+/* what was asked for in ui_load_font, to load it again at 2x, 3x, 4x */
+typedef struct { struct fcft_font *f, *big[3]; char *spec; } FontRec;
+static FontRec *recs;
+static int nrecs, caprecs;
+
+static struct fcft_font *
+font_open(const char *spec, int k)
+{
+	char *copy = strdup(spec), *save = NULL, scaled_name[6][300], attr[16];
+	const char *names[6];
+	size_t n = 0;
+	for (char *t = copy ? strtok_r(copy, ",", &save) : NULL; t && n < 6; t = strtok_r(NULL, ",", &save)) {
+		while (*t == ' ') t++;
+		if (!*t) continue;
+		/* dpi scales "size", but not "pixelsize" */
+		char *px = k > 1 ? strstr(t, ":pixelsize=") : NULL, *end;
+		if (px) {
+			double v = strtod(px + 11, &end);
+			snprintf(scaled_name[n], sizeof scaled_name[n], "%.*s:pixelsize=%d%s", (int)(px - t), t, (int)(v * k + 0.5), end);
+			names[n] = scaled_name[n];
+		} else names[n] = t;
+		n++;
+	}
+	snprintf(attr, sizeof attr, "dpi=%d", 96 * k);
+	struct fcft_font *f = n ? fcft_from_name(n, names, attr) : NULL;
+	free(copy);
+	return f;
+}
+
+struct fcft_font *
+ui_load_font(const char *spec)
+{
+	struct fcft_font *f = font_open(spec, 1);
+	if (!f) return NULL;
+	if (nrecs == caprecs) {
+		FontRec *more = realloc(recs, (size_t)(caprecs + 32) * sizeof *recs);
+		if (!more) return f;	/* only its HiDPI version is lost */
+		recs = more;
+		caprecs += 32;
+	}
+	recs[nrecs++] = (FontRec){ .f = f, .spec = strdup(spec) };
+	return f;
+}
+
+void
+ui_free_font(struct fcft_font *f)
+{
+	for (int i = 0; f && i < nrecs; i++) {
+		if (recs[i].f != f) continue;
+		for (int k = 0; k < 3; k++) if (recs[i].big[k]) fcft_destroy(recs[i].big[k]);
+		free(recs[i].spec);
+		recs[i] = recs[--nrecs];
+		break;
+	}
+	if (f) fcft_destroy(f);
+}
+
+/* the one that is really drawn */
+static struct fcft_font *
+font_now(struct fcft_font *f)
+{
+	if (S == 1) return f;
+	for (int i = 0; i < nrecs; i++) {
+		if (recs[i].f != f) continue;
+		struct fcft_font **b = &recs[i].big[S - 2];
+		if (!*b && recs[i].spec) *b = font_open(recs[i].spec, S);
+		return *b ? *b : f;
+	}
+	return f;
+}
 
 static inline float
 rr_cov(float px, float py, float x, float y, float w, float h, float r)
@@ -161,19 +258,19 @@ span(uint32_t *row, int x0, int x1, uint32_t src)
 	}
 }
 
-/* visible part of a box: x0 y0 x1 y1 */
+/* visible part of a box, in buffer pixels: x0 y0 x1 y1 */
 static void
 visible(Ui *ui, int *x0, int *y0, int *x1, int *y1)
 {
 	struct UiPriv *p = ui->priv;
-	*x0 = MAX(*x0, 0); *y0 = MAX(*y0, 0); *x1 = MIN(*x1, ui->w); *y1 = MIN(*y1, ui->h);
+	*x0 = MAX(*x0, 0); *y0 = MAX(*y0, 0); *x1 = MIN(*x1, ui->w * S); *y1 = MIN(*y1, ui->h * S);
 	if (p->has_clip) {
 		*x0 = MAX(*x0, p->clip.x); *y0 = MAX(*y0, p->clip.y);
 		*x1 = MIN(*x1, p->clip.x + p->clip.w); *y1 = MIN(*y1, p->clip.y + p->clip.h);
 	}
 }
 
-/* rounded box, or only its outline (thick > 0). Just the corners need the
+/* rounded box in buffer pixels, or only its outline (thick > 0). Just the corners need the
  * antialiased math; everything else goes through span(). */
 static void
 blend(Ui *ui, Rect r, int radius, uint32_t rgba, int thick)
@@ -189,7 +286,7 @@ blend(Ui *ui, Rect r, int radius, uint32_t rgba, int thick)
 	visible(ui, &x0, &y0, &x1, &y1);
 	int c = MIN(MAX(radius, 0), (MIN(r.w, r.h) + 1) / 2);	/* side of the corner boxes */
 	for (int py = y0; py < y1; py++) {
-		uint32_t *row = p->data + (size_t)py * ui->w;
+		uint32_t *row = p->data + (size_t)py * ui->w * S;
 		int dy = MIN(py - r.y, r.y + r.h - 1 - py);
 		int side = dy < c ? c : 0;
 		if (side) {
@@ -217,13 +314,14 @@ blend(Ui *ui, Rect r, int radius, uint32_t rgba, int thick)
 void
 ui_line(Ui *ui, float ax, float ay, float bx, float by, float width, uint32_t rgba)
 {
+	ax *= S; ay *= S; bx *= S; by *= S; width *= S;
 	float ca = (rgba & 0xff) / 255.0f, hw = width / 2, dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
 	float cr = ((rgba >> 24) & 0xff) * ca, cg = ((rgba >> 16) & 0xff) * ca, cb = ((rgba >> 8) & 0xff) * ca;
 	int x0 = (int)floorf(MIN(ax, bx) - hw - 1), x1 = (int)ceilf(MAX(ax, bx) + hw + 1);
 	int y0 = (int)floorf(MIN(ay, by) - hw - 1), y1 = (int)ceilf(MAX(ay, by) + hw + 1);
 	visible(ui, &x0, &y0, &x1, &y1);
 	for (int py = y0; py < y1; py++) {
-		uint32_t *row = ui->priv->data + (size_t)py * ui->w;
+		uint32_t *row = ui->priv->data + (size_t)py * ui->w * S;
 		for (int px = x0; px < x1; px++) {
 			float vx = px + 0.5f - ax, vy = py + 0.5f - ay;
 			float t = l2 > 0 ? (vx * dx + vy * dy) / l2 : 0;
@@ -235,18 +333,18 @@ ui_line(Ui *ui, float ax, float ay, float bx, float by, float width, uint32_t rg
 	}
 }
 
-void ui_rect(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, r, radius, rgba, 0); }
-void ui_border(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, r, radius, rgba, 1); }
+void ui_rect(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, scaled(r), radius * S, rgba, 0); }
+void ui_border(Ui *ui, Rect r, int radius, uint32_t rgba) { blend(ui, scaled(r), radius * S, rgba, S); }
 
 void
 ui_clip(Ui *ui, Rect *r)
 {
 	struct UiPriv *p = ui->priv;
 	if (r) {
-		p->clip = *r;
+		Rect b = p->clip = scaled(*r);
 		p->has_clip = true;
 		pixman_region32_t reg;
-		pixman_region32_init_rect(&reg, r->x, r->y, MAX(r->w, 0), MAX(r->h, 0));
+		pixman_region32_init_rect(&reg, b.x, b.y, MAX(b.w, 0), MAX(b.h, 0));
 		pixman_image_set_clip_region32(ui->img, &reg);
 		pixman_region32_fini(&reg);
 	} else {
@@ -264,8 +362,9 @@ ui_draw_to(Ui *ui, pixman_image_t *img, UiFrameFn draw, void *data)
 	uint32_t *px = p->data;
 	Rect clip = p->clip;
 	bool has = p->has_clip;
-	int w = pixman_image_get_width(img);
+	int w = pixman_image_get_width(img), scale = S;
 	if (pixman_image_get_stride(img) != w * 4) return false;
+	S = 1;
 	ui->img = img;
 	ui->w = w;
 	ui->h = pixman_image_get_height(img);
@@ -275,6 +374,7 @@ ui_draw_to(Ui *ui, pixman_image_t *img, UiFrameFn draw, void *data)
 	p->has_clip = false;
 	draw(ui, data);
 	*ui = was;
+	S = scale;
 	p->data = px;
 	p->clip = clip;
 	p->has_clip = has;
@@ -320,8 +420,8 @@ ui_poly(Ui *ui, const float *xy, int n, uint32_t rgba)
 		int v[3] = { 0, i + 1, i + 2 };
 		pixman_point_fixed_t *q[3] = { &t[i].p1, &t[i].p2, &t[i].p3 };
 		for (int k = 0; k < 3; k++) {
-			q[k]->x = pixman_double_to_fixed(xy[v[k] * 2]);
-			q[k]->y = pixman_double_to_fixed(xy[v[k] * 2 + 1]);
+			q[k]->x = pixman_double_to_fixed(xy[v[k] * 2] * S);
+			q[k]->y = pixman_double_to_fixed(xy[v[k] * 2 + 1] * S);
 		}
 	}
 	pixman_color_t c = pcolor(rgba);
@@ -330,7 +430,8 @@ ui_poly(Ui *ui, const float *xy, int n, uint32_t rgba)
 	pixman_image_unref(fill);
 }
 
-/* draw (or measure when ui == NULL) text; y is the top of the line box */
+/* draw (or measure when ui == NULL) text; y is the top of the line box. Inside it
+ * counts buffer pixels, so a word measures the same as what is then drawn. */
 static int
 text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgba, int maxw)
 {
@@ -346,7 +447,10 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 			shade = pixman_image_create_solid_fill(&c);
 		}
 	}
-	int base = y + f->ascent;
+	int base = (y + f->ascent) * S;
+	x *= S;
+	maxw *= S;
+	f = font_now(f);
 	uint32_t prev = 0;
 	const char *e = NULL;
 	int ew = 0;
@@ -375,7 +479,7 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 							 x + pen + g->x, base - g->y, g->width, g->height);
 			else {
 				if (shade) pixman_image_composite32(PIXMAN_OP_OVER, shade, g->pix, ui->img, 0, 0, 0, 0,
-							 x + pen + g->x + 1, base - g->y + 1, g->width, g->height);
+							 x + pen + g->x + S, base - g->y + S, g->width, g->height);
 				pixman_image_composite32(PIXMAN_OP_OVER, fill, g->pix, ui->img, 0, 0, 0, 0,
 							 x + pen + g->x, base - g->y, g->width, g->height);
 			}
@@ -393,7 +497,7 @@ text_impl(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgb
 		pixman_image_unref(fill);
 	if (shade)
 		pixman_image_unref(shade);
-	return pen;
+	return (pen + S - 1) / S;
 }
 
 int ui_text(Ui *ui, struct fcft_font *f, int x, int y, const char *s, uint32_t rgba, int maxw)
@@ -435,6 +539,7 @@ ui_image(Ui *ui, pixman_image_t *src, Rect r)
 {
 	if (!src)
 		return;
+	r = scaled(r);
 	int sw = pixman_image_get_width(src), sh = pixman_image_get_height(src);
 	if (sw != r.w || sh != r.h) {
 		pixman_transform_t t;
@@ -469,6 +574,7 @@ void
 ui_mask(Ui *ui, pixman_image_t *m, Rect r, uint32_t rgba)
 {
 	if (!m || r.w <= 0 || r.h <= 0) return;
+	r = scaled(r);
 	pixman_transform_t t;
 	pixman_transform_init_scale(&t, pixman_double_to_fixed((double)pixman_image_get_width(m) / r.w),
 				    pixman_double_to_fixed((double)pixman_image_get_height(m) / r.h));
@@ -553,8 +659,8 @@ ui_choice(Ui *ui, Rect r, const char **opts, int n, int *sel)
 	return *sel != old;
 }
 
-bool
-ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
+static bool
+input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder, bool secret)
 {
 	int id = ++ui->next_id;
 	bool h = ui_hover(ui, r), changed = false;
@@ -590,6 +696,13 @@ ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
 	if (*buf) {
 		/* show the tail when it does not fit */
 		const char *s = buf;
+		char dots[400];
+		if (secret) {	/* one dot per character */
+			size_t o = 0;
+			while (*s && o + 4 < sizeof dots) { utf8_next(&s); memcpy(dots + o, "\u2022", 3); o += 3; }
+			dots[o] = 0;
+			s = dots;
+		}
 		while (ui_text_width(ui->font, s) > in.w - 4 && *s)
 			utf8_next(&s);
 		tw = ui_text(ui, ui->font, in.x, in.y + (in.h - ui->font->height) / 2, s, ui->th.fg, 0);
@@ -600,6 +713,11 @@ ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
 		ui_rect(ui, R(in.x + tw + 1, r.y + 8, 2, r.h - 16), 1, ui->th.accent);
 	return changed;
 }
+
+bool ui_input(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
+{ return input(ui, r, buf, cap, placeholder, false); }
+bool ui_password(Ui *ui, Rect r, char *buf, size_t cap, const char *placeholder)
+{ return input(ui, r, buf, cap, placeholder, true); }
 
 bool
 ui_slider(Ui *ui, Rect r, int *v, int min, int max)
@@ -820,6 +938,99 @@ ui_spawn(const char *cmd)
 	return 0;
 }
 
+/* A slider asks for a new value on every pixel. Per slot there is one process at a
+ * time, at most one every LAST_MS, and the newest value always arrives. */
+#define LAST_MS 50
+static struct { pid_t pid; struct timespec at; char next[256]; } last[4];
+
+/* returns in how many ms it wants to be called again, -1 = nothing waiting */
+static int
+last_pump(void)
+{
+	int wait = -1;
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	for (size_t i = 0; i < sizeof last / sizeof *last; i++) {
+		if (last[i].pid > 0 && waitpid(last[i].pid, NULL, WNOHANG)) last[i].pid = 0;
+		if (!*last[i].next) continue;
+		long ms = (now.tv_sec - last[i].at.tv_sec) * 1000 + (now.tv_nsec - last[i].at.tv_nsec) / 1000000;
+		if (last[i].pid > 0 || ms < LAST_MS) { wait = 10; continue; }
+		last[i].at = now;
+		pid_t pid = fork();
+		if (pid == 0) {
+			sigset_t none;
+			sigemptyset(&none);
+			sigprocmask(SIG_SETMASK, &none, NULL);
+			setsid();
+			execl("/bin/sh", "sh", "-c", last[i].next, (char *)NULL);
+			_exit(127);
+		}
+		last[i].pid = pid;
+		*last[i].next = 0;
+	}
+	return wait;
+}
+
+void
+ui_spawn_last(int slot, const char *cmd)
+{
+	snprintf(last[slot].next, sizeof last[slot].next, "%s", cmd);
+	last_pump();
+}
+
+bool
+ui_job_start(UiJob *j, const char *cmd, const char *input)
+{
+	int in[2], out[2];
+	*j = (UiJob){ .fd = -1 };
+	if (pipe2(in, O_CLOEXEC)) return false;
+	if (pipe2(out, O_CLOEXEC | O_NONBLOCK)) { close(in[0]); close(in[1]); return false; }
+	pid_t pid = fork();
+	if (pid == 0) {
+		sigset_t none;
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		setsid();
+		dup2(in[0], 0);
+		dup2(out[1], 1);
+		dup2(out[1], 2);
+		fcntl(1, F_SETFL, fcntl(1, F_GETFL) & ~O_NONBLOCK);
+		execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+		_exit(127);
+	}
+	/* our copy of in[0] is still open, so this cannot raise SIGPIPE */
+	size_t l = pid > 0 && input ? strlen(input) : 0;
+	if (l && write(in[1], input, l) != (ssize_t)l) {}
+	close(in[0]);
+	close(in[1]);
+	close(out[1]);
+	if (pid < 0) { close(out[0]); return false; }
+	j->pid = pid;
+	j->fd = out[0];
+	return true;
+}
+
+bool
+ui_job_done(UiJob *j)
+{
+	int st;
+	pid_t p = j->pid > 0 ? waitpid(j->pid, &st, WNOHANG) : -1;
+	char sink[256];
+	for (ssize_t n; j->fd >= 0; ) {
+		size_t room = sizeof j->out - 1 - j->len;
+		n = read(j->fd, room ? j->out + j->len : sink, room ? room : sizeof sink);
+		if (n <= 0) break;
+		if (room) j->len += (size_t)n;
+	}
+	j->out[j->len] = 0;
+	if (!p) return false;
+	j->rc = p > 0 && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	if (j->fd >= 0) close(j->fd);
+	j->fd = -1;
+	j->pid = 0;
+	return true;
+}
+
 int
 ui_run_cmd(const char *cmd, char *out, size_t cap)
 {
@@ -833,7 +1044,7 @@ ui_run_cmd(const char *cmd, char *out, size_t cap)
 /* ------------------------------------------------------------------ */
 /* config                                                              */
 
-typedef struct { char key[48]; char val[256]; } ConfEntry;
+typedef struct { char key[48]; char val[1024]; } ConfEntry;
 static ConfEntry conf[256];
 static int nconf;
 static char confpath[512];
@@ -863,14 +1074,19 @@ parse_line(const char *l, char *key, size_t kcap, char *val, size_t vcap)
 	size_t v = 0;
 	if (*l == '\'' || *l == '"') {
 		char q = *l++;
-		while (*l && v + 1 < vcap) {
-			if (q == '\'' && !strncmp(l, "'\\''", 4)) { val[v++] = '\''; l += 4; continue; }	/* it'\''s */
-			if (*l == q) break;
-			val[v++] = *l++;
+		/* val may fill up: keep scanning, conf_set needs the real end of the value */
+		while (*l) {
+			char c = *l;
+			int n = 1;
+			if (q == '\'' && !strncmp(l, "'\\''", 4)) n = 4;	/* it'\''s */
+			else if (c == q) break;
+			if (v + 1 < vcap) val[v++] = c;
+			l += n;
 		}
 		if (*l == q) l++;
 	} else {
-		while (*l && *l != ' ' && *l != '\t' && *l != '#' && *l != '\n' && v + 1 < vcap) val[v++] = *l++;
+		for (; *l && *l != ' ' && *l != '\t' && *l != '#' && *l != '\n'; l++)
+			if (v + 1 < vcap) val[v++] = *l;
 	}
 	val[v] = 0;
 	return l;
@@ -882,16 +1098,26 @@ conf_load(void)
 	nconf = 0;
 	FILE *f = fopen(conf_path(), "r");
 	if (!f) return;
-	char line[512];
-	while (fgets(line, sizeof line, f) && nconf < (int)(sizeof conf / sizeof *conf)) {
+	char *line = NULL;
+	size_t cap = 0;
+	while (getline(&line, &cap, f) >= 0 && nconf < (int)(sizeof conf / sizeof *conf)) {
 		ConfEntry e;
-		if (!parse_line(line, e.key, sizeof e.key, e.val, sizeof e.val))
+		char v[sizeof e.val + 1];	/* one byte more, to tell that it did not fit */
+		if (!parse_line(line, e.key, sizeof e.key, v, sizeof v))
 			continue;
 		int i;
 		for (i = 0; i < nconf && strcmp(conf[i].key, e.key); i++);
+		/* too long: never hand out half a value. Forget the key, even an earlier
+		 * line of it, so that conf_get gives the default */
+		if (strlen(v) >= sizeof e.val) {
+			if (i < nconf) conf[i] = conf[--nconf];
+			continue;
+		}
+		strcpy(e.val, v);
 		conf[i] = e;
 		if (i == nconf) nconf++;
 	}
+	free(line);
 	fclose(f);
 }
 
@@ -911,41 +1137,67 @@ conf_get_int(const char *key, int def)
 	return v && *v ? atoi(v) : def;
 }
 
+/* Same lock as bin/vanta-conf: the config directory itself. Two writers at once
+ * would lose one of the changes. */
+static int
+conf_lock(void)
+{
+	char dir[512];
+	snprintf(dir, sizeof dir, "%s", conf_path());
+	char *s = strrchr(dir, '/');
+	if (s) *s = 0;
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {	/* config dir missing: create it */
+		char q[1100], c[1200];
+		ui_shq(q, sizeof q, dir);
+		snprintf(c, sizeof c, "mkdir -p %s", q);
+		if (system(c)) return -1;
+		fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	}
+	while (fd >= 0 && flock(fd, LOCK_EX) && errno == EINTR);
+	return fd;
+}
+
 void
 conf_set(const char *key, const char *val)
 {
-	char quoted[600];
+	/* worst case every byte is a quote: '\'' */
+	char *quoted = malloc(4 * strlen(val) + 3);
+	if (!quoted) return;
 	bool plain = *val != 0;
 	for (const char *c = val; *c; c++)
 		if (!strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.,:/%+-@", *c))
 			plain = false;
-	if (plain) snprintf(quoted, sizeof quoted, "%s", val);
+	if (plain) strcpy(quoted, val);
 	else {
 		size_t o = 0;
 		quoted[o++] = '\'';
-		for (const char *c = val; *c && o < sizeof quoted - 6; c++) {
+		for (const char *c = val; *c; c++) {
 			if (*c == '\'') { memcpy(quoted + o, "'\\''", 4); o += 4; }
-			else quoted[o++] = *c;
+			else if (*c == '\r' || *c == '\n') {	/* a run of them is one space, like vanta-conf */
+				quoted[o++] = ' ';
+				c += strspn(c, "\r\n") - 1;
+			} else quoted[o++] = *c;
 		}
 		quoted[o++] = '\'';
 		quoted[o] = 0;
 	}
 
 	/* if it is a symlink (dotfiles), write to the real file and keep the link */
-	char real[PATH_MAX], tmp[PATH_MAX + 8];
+	char real[PATH_MAX], tmp[PATH_MAX + 32];
+	int lock = conf_lock();
 	if (!realpath(conf_path(), real)) snprintf(real, sizeof real, "%s", conf_path());
-	snprintf(tmp, sizeof tmp, "%s.tmp", real);
+	snprintf(tmp, sizeof tmp, "%s.tmp.%d", real, (int)getpid());
 	FILE *in = fopen(real, "r");
 	FILE *out = fopen(tmp, "w");
 	if (!out) {
-		/* config dir missing: create it */
-		char dir[512];
-		snprintf(dir, sizeof dir, "%s", conf_path());
-		char *s = strrchr(dir, '/');
-		if (s) { *s = 0; char c[600]; snprintf(c, sizeof c, "mkdir -p '%s'", dir); if (system(c)) {} }
-		out = fopen(tmp, "w");
-		if (!out) { if (in) fclose(in); return; }
+		if (in) fclose(in);
+		if (lock >= 0) close(lock);
+		free(quoted);
+		return;
 	}
+	struct stat st;
+	if (in && !fstat(fileno(in), &st)) fchmod(fileno(out), st.st_mode & 07777);
 	bool done = false;
 	char *line = NULL;
 	size_t cap = 0;
@@ -968,13 +1220,17 @@ conf_set(const char *key, const char *val)
 			continue;
 		}
 		fputs(line, out);
+		size_t l = strlen(line);
+		if (l && line[l - 1] != '\n') fputc('\n', out);	/* the last line may come without one */
 	}
 	if (!done)
 		fprintf(out, "%s=%s\n", key, quoted);
 	free(line);
+	free(quoted);
 	if (in) fclose(in);
 	bool ok = !ferror(out);
 	if (fclose(out) || !ok || rename(tmp, real)) unlink(tmp);	/* disk full: keep the old one */
+	if (lock >= 0) close(lock);
 	conf_load();
 }
 
@@ -999,12 +1255,13 @@ static Buffer *
 get_buffer(Ui *ui)
 {
 	struct UiPriv *p = ui->priv;
-	size_t size = (size_t)ui->w * ui->h * 4;
+	int w = ui->w * S, h = ui->h * S;
+	size_t size = (size_t)w * h * 4;
 	for (int i = 0; i < 2; i++) {
 		Buffer *b = &p->bufs[i];
 		if (b->busy)
 			continue;
-		if (b->buf && b->size == size)
+		if (b->buf && b->w == w && b->h == h)
 			return b;
 		if (b->buf) {
 			wl_buffer_destroy(b->buf);
@@ -1016,11 +1273,13 @@ get_buffer(Ui *ui)
 		b->data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (b->data == MAP_FAILED) { close(fd); return NULL; }
 		struct wl_shm_pool *pool = wl_shm_create_pool(p->shm, fd, size);
-		b->buf = wl_shm_pool_create_buffer(pool, 0, ui->w, ui->h, ui->w * 4, WL_SHM_FORMAT_ARGB8888);
+		b->buf = wl_shm_pool_create_buffer(pool, 0, w, h, w * 4, WL_SHM_FORMAT_ARGB8888);
 		wl_buffer_add_listener(b->buf, &buf_listener, b);
 		wl_shm_pool_destroy(pool);
 		close(fd);
 		b->size = size;
+		b->w = w;
+		b->h = h;
 		b->ui = ui;
 		b->once = p->desktop;
 		return b;
@@ -1071,25 +1330,66 @@ static void kb_enter(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surfa
 static void kb_leave(void *d, struct wl_keyboard *k, uint32_t s, struct wl_surface *f)
 { (void)k; (void)s; (void)f; ((Ui *)d)->priv->rep_code = 0; }
 
-static void
+/* Dead keys and Compose: ´ + a = á. false = the key was swallowed, waiting for the
+ * rest. The table takes a few ms to read, so only whoever uses it pays for it. */
+static bool
+compose(struct UiPriv *p, xkb_keysym_t *sym, char *text, size_t cap)
+{
+	bool starts = (*sym >= XKB_KEY_dead_grave && *sym <= XKB_KEY_dead_greek) || *sym == XKB_KEY_Multi_key;
+	if (!p->compose && starts && !p->compose_tried) {
+		p->compose_tried = true;
+		const char *l = getenv("LC_ALL");
+		if (!l || !*l) l = getenv("LC_CTYPE");
+		if (!l || !*l) l = getenv("LANG");
+		if (!l || !*l || !strcmp(l, "C") || !strcmp(l, "POSIX")) l = "en_US.UTF-8";
+		struct xkb_compose_table *t = xkb_compose_table_new_from_locale(p->xkb, l, XKB_COMPOSE_COMPILE_NO_FLAGS);
+		if (!t) t = xkb_compose_table_new_from_locale(p->xkb, "en_US.UTF-8", XKB_COMPOSE_COMPILE_NO_FLAGS);
+		if (t) {
+			p->compose = xkb_compose_state_new(t, XKB_COMPOSE_STATE_NO_FLAGS);
+			xkb_compose_table_unref(t);
+		}
+	}
+	if (!p->compose || xkb_compose_state_feed(p->compose, *sym) == XKB_COMPOSE_FEED_IGNORED) return true;
+	switch (xkb_compose_state_get_status(p->compose)) {
+	case XKB_COMPOSE_COMPOSING:
+		return false;
+	case XKB_COMPOSE_COMPOSED: {
+		int n = xkb_compose_state_get_utf8(p->compose, text, cap);
+		if (n <= 0 || (size_t)n >= cap) *text = 0;
+		*sym = xkb_compose_state_get_one_sym(p->compose);
+	}	/* fall through */
+	case XKB_COMPOSE_CANCELLED:	/* no such pair: the accent is dropped, the key stays */
+		xkb_compose_state_reset(p->compose);
+		break;
+	case XKB_COMPOSE_NOTHING:
+		break;
+	}
+	return true;
+}
+
+/* false = part of an accent that is not finished yet */
+static bool
 handle_key(Ui *ui, uint32_t code)
 {
 	struct UiPriv *p = ui->priv;
-	if (!p->xstate || p->kq_len == (int)(sizeof p->kq / sizeof *p->kq)) return;
-	int slot = (p->kq_head + p->kq_len++) % (int)(sizeof p->kq / sizeof *p->kq);
-	p->kq[slot].sym = xkb_state_key_get_one_sym(p->xstate, code + 8);
+	if (!p->xstate || p->kq_len == (int)(sizeof p->kq / sizeof *p->kq)) return true;
+	xkb_keysym_t sym = xkb_state_key_get_one_sym(p->xstate, code + 8);
+	char t[16];
+	int n = xkb_state_key_get_utf8(p->xstate, code + 8, t, sizeof t);
+	if (n <= 0 || n >= (int)sizeof t) *t = 0;
 	uint32_t m = 0;
 	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_SHIFT;
 	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_CTRL;
 	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_ALT;
 	if (xkb_state_mod_name_is_active(p->xstate, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE) > 0) m |= UI_MOD_SUPER;
+	if (!(m & ~(uint32_t)UI_MOD_SHIFT) && !compose(p, &sym, t, sizeof t)) return false;
+	int slot = (p->kq_head + p->kq_len++) % (int)(sizeof p->kq / sizeof *p->kq);
+	p->kq[slot].sym = sym;
 	p->kq[slot].mods = m;
-	char t[16];
-	int n = xkb_state_key_get_utf8(p->xstate, code + 8, t, sizeof t);
 	p->kq[slot].text[0] = 0;
-	if (n > 0 && n < 16 && (unsigned char)t[0] >= 0x20 && t[0] != 0x7f)
-		memcpy(p->kq[slot].text, t, (size_t)n + 1);
+	if ((unsigned char)t[0] >= 0x20 && t[0] != 0x7f) memcpy(p->kq[slot].text, t, strlen(t) + 1);
 	ui->dirty = true;
+	return true;
 }
 
 /* move one queued key into the frame's input */
@@ -1113,8 +1413,8 @@ kb_key(void *data, struct wl_keyboard *k, uint32_t serial, uint32_t time, uint32
 	Ui *ui = data;
 	struct UiPriv *p = ui->priv;
 	if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-		handle_key(ui, key);
-		if (p->rep_rate > 0 && p->keymap && xkb_keymap_key_repeats(p->keymap, key + 8)) {
+		p->rep_code = 0;
+		if (handle_key(ui, key) && p->rep_rate > 0 && p->keymap && xkb_keymap_key_repeats(p->keymap, key + 8)) {
 			p->rep_code = key;
 			clock_gettime(CLOCK_MONOTONIC, &p->rep_next);
 			p->rep_next.tv_nsec += (long)p->rep_delay * 1000000L;
@@ -1339,12 +1639,21 @@ pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface 
 	if (p->movable && s == p->surf) keys_on(ui);
 	ui->mx = s == p->surf ? wl_fixed_to_int(x) : -1;
 	ui->my = s == p->surf ? wl_fixed_to_int(y) : -1;
+	if (p->cursor_scale != p->scale) {
+		const char *cs = getenv("XCURSOR_SIZE");
+		if (p->cursor_theme) wl_cursor_theme_destroy(p->cursor_theme);
+		p->cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), (cs && atoi(cs) > 0 ? atoi(cs) : 24) * p->scale, p->shm);
+		p->cursor_scale = p->scale;
+	}
 	if (p->cursor_theme) {
 		struct wl_cursor *c = wl_cursor_theme_get_cursor(p->cursor_theme, "default");
 		if (!c) c = wl_cursor_theme_get_cursor(p->cursor_theme, "left_ptr");
 		if (c && c->image_count) {
 			struct wl_cursor_image *im = c->images[0];
-			wl_pointer_set_cursor(ptr, serial, p->cursor_surf, im->hotspot_x, im->hotspot_y);
+			/* a theme without that size gives a smaller one: 1:1 then */
+			int k = im->width % (uint32_t)p->scale || im->height % (uint32_t)p->scale ? 1 : p->scale;
+			wl_pointer_set_cursor(ptr, serial, p->cursor_surf, (int)im->hotspot_x / k, (int)im->hotspot_y / k);
+			wl_surface_set_buffer_scale(p->cursor_surf, k);
 			wl_surface_attach(p->cursor_surf, wl_cursor_image_get_buffer(im), 0, 0);
 			wl_surface_damage_buffer(p->cursor_surf, 0, 0, im->width, im->height);
 			wl_surface_commit(p->cursor_surf);
@@ -1446,13 +1755,22 @@ static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y, int
 static void out_mode(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r)
 { (void)d; (void)o; (void)f; (void)w; (void)h; (void)r; }
 static void out_done(void *d, struct wl_output *o) { (void)d; (void)o; }
-static void out_scale(void *d, struct wl_output *o, int32_t f) { (void)d; (void)o; (void)f; }
+static void
+out_scale(void *d, struct wl_output *o, int32_t f)
+{
+	(void)o;
+	Out *out = d;
+	if (out->scale == f) return;
+	out->scale = f;
+	out->ui->priv->full = true;
+	out->ui->dirty = true;
+}
 static void
 out_name(void *d, struct wl_output *o, const char *name)
 {
 	(void)o;
-	char *dst = (char *)d + sizeof(struct wl_output *);
-	snprintf(dst, 64, "%s", name);
+	Out *out = d;
+	snprintf(out->name, sizeof out->name, "%s", name);
 }
 static void out_desc(void *d, struct wl_output *o, const char *s) { (void)d; (void)o; (void)s; }
 static const struct wl_output_listener out_listener = {
@@ -1481,6 +1799,7 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 	else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name))
 		p->layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, MIN(ver, 4));
 	else if (!strcmp(iface, wl_output_interface.name) && p->nouts < 8 && ver >= 4) {
+		p->outs[p->nouts].ui = ui;
 		p->outs[p->nouts].o = wl_registry_bind(r, name, &wl_output_interface, 4);
 		wl_output_add_listener(p->outs[p->nouts].o, &out_listener, &p->outs[p->nouts]);
 		p->nouts++;
@@ -1496,19 +1815,21 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener reg_listener = { .global = reg_global, .global_remove = reg_remove };
 
-struct fcft_font *
-ui_load_font(const char *spec)
+/* Integer scale of the output the window is on. With a fractional one (1.5) the
+ * compositor asks for the next integer and shrinks it. Before the window is shown
+ * nobody knows where it will be: the biggest, which at worst is shrunk one frame. */
+static int
+pick_scale(struct UiPriv *p)
 {
-	char *copy = strdup(spec), *save = NULL;
-	const char *names[6];
-	size_t n = 0;
-	for (char *t = strtok_r(copy, ",", &save); t && n < 6; t = strtok_r(NULL, ",", &save)) {
-		while (*t == ' ') t++;
-		if (*t) names[n++] = t;
+	int k = 1;
+	for (int i = 0; i < p->nouts; i++) {
+		if (p->cur_output ? p->cur_output == p->outs[i].name : p->out == p->outs[i].o) {
+			k = p->outs[i].scale;
+			break;
+		}
+		if (!p->cur_output && !p->out) k = MAX(k, p->outs[i].scale);
 	}
-	struct fcft_font *f = n ? fcft_from_name(n, names, "dpi=96") : NULL;
-	free(copy);
-	return f;
+	return MAX(1, MIN(k, 4));
 }
 
 static const struct zwlr_layer_surface_v1_listener catch_listener;
@@ -1536,7 +1857,7 @@ static int nfonts_px;
 static void
 drop_fonts_px(void)
 {
-	for (int i = 0; i < nfonts_px; i++) if (fonts_px[i].f) fcft_destroy(fonts_px[i].f);
+	for (int i = 0; i < nfonts_px; i++) ui_free_font(fonts_px[i].f);
 	nfonts_px = 0;
 }
 
@@ -1614,9 +1935,6 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	if (!ui->font_icon) ui->font_icon = ui->font;
 	if (!ui->font || !ui->font_big || !ui->font_small) { fprintf(stderr, "%s: cannot load fonts\n", name); return -1; }
 
-	const char *ct = getenv("XCURSOR_THEME");
-	const char *cs = getenv("XCURSOR_SIZE");
-	p->cursor_theme = wl_cursor_theme_load(ct, cs ? atoi(cs) : 24, p->shm);
 	p->cursor_surf = wl_compositor_create_surface(p->comp);
 
 	struct wl_output *out = NULL;
@@ -1624,6 +1942,8 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		for (int i = 0; i < p->nouts; i++)
 			if (!strcmp(p->outs[i].name, at->output))
 				out = p->outs[i].o;
+	p->out = out;
+	S = p->scale = pick_scale(p);
 
 	if (at && at->close_outside && p->viewporter) {
 		p->catch_surf = wl_compositor_create_surface(p->comp);
@@ -1678,7 +1998,6 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	}
 	if (at && at->movable) {
 		p->movable = true;
-		p->out = out;
 		zwlr_layer_surface_v1_set_exclusive_zone(p->lsurf, -1);
 		keys_on(ui);
 	}
@@ -1725,6 +2044,7 @@ surf_enter(void *data, struct wl_surface *s, struct wl_output *o)
 	struct UiPriv *p = ((Ui *)data)->priv;
 	for (int i = 0; i < p->nouts; i++)
 		if (p->outs[i].o == o) p->cur_output = p->outs[i].name;
+	if (pick_scale(p) != p->scale) { p->full = true; ((Ui *)data)->dirty = true; }
 }
 static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
 static const struct wl_surface_listener surf_listener = { .enter = surf_enter, .leave = surf_leave };
@@ -1863,11 +2183,12 @@ static void
 render(Ui *ui, UiFrameFn frame, void *data)
 {
 	struct UiPriv *p = ui->priv;
+	S = p->scale = pick_scale(p);
 	Buffer *b = get_buffer(ui);
 	if (!b) { p->no_buf = true; return; }
 	memset(b->data, 0, b->size);
 	p->data = b->data;
-	ui->img = pixman_image_create_bits(PIXMAN_a8r8g8b8, ui->w, ui->h, b->data, ui->w * 4);
+	ui->img = pixman_image_create_bits(PIXMAN_a8r8g8b8, b->w, b->h, b->data, b->w * 4);
 	p->has_clip = false;
 	ui->dirty = false;
 	ui->next_id = 0;
@@ -1879,12 +2200,15 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	frame(ui, data);
 	pixman_image_unref(ui->img);
 	ui->img = NULL;
+	wl_surface_set_buffer_scale(p->surf, S);
 	wl_surface_attach(p->surf, b->buf, 0, 0);
 	if (p->ndmg && !p->full)
-		for (int i = 0; i < p->ndmg; i++)
-			wl_surface_damage_buffer(p->surf, p->dmg[i].x, p->dmg[i].y, p->dmg[i].w, p->dmg[i].h);
+		for (int i = 0; i < p->ndmg; i++) {
+			Rect d = scaled(p->dmg[i]);
+			wl_surface_damage_buffer(p->surf, d.x, d.y, d.w, d.h);
+		}
 	else
-		wl_surface_damage_buffer(p->surf, 0, 0, ui->w, ui->h);
+		wl_surface_damage_buffer(p->surf, 0, 0, b->w, b->h);
 	p->ndmg = 0;
 	p->full = false;
 	/* at most one redraw per screen refresh, however fast the mouse reports */
@@ -1930,7 +2254,8 @@ ui_run_many(Ui **uis, int n, UiFrameFn frame, UiIdleFn idle, void *data)
 		}
 		for (int i = 0; i < n; i++) if (!uis[i]->running) return;
 
-		int timeout = idle_to;
+		int timeout = idle_to, more = last_pump();
+		if (more >= 0) timeout = timeout < 0 ? more : MIN(timeout, more);
 		for (int i = 0; i < n; i++) {
 			struct UiPriv *p = uis[i]->priv;
 			while (wl_display_prepare_read(p->dpy) != 0)
@@ -1979,6 +2304,8 @@ void
 ui_finish(Ui *ui)
 {
 	struct UiPriv *p = ui->priv;
+	for (size_t i = 0; i < sizeof last / sizeof *last; i++)
+		if (*last[i].next) { ui_spawn(last[i].next); *last[i].next = 0; }
 	if (p->lsurf) zwlr_layer_surface_v1_destroy(p->lsurf);
 	if (p->surf) wl_surface_destroy(p->surf);
 	wl_display_flush(p->dpy);

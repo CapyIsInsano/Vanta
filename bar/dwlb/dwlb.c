@@ -117,7 +117,7 @@
 	"	-urgent-bg-color [COLOR]	specify background color of urgent tags\n" \
 	"	-middle-bg-color [COLOR]	specify background color of the color in the middle of the bar\n" \
 	"	-middle-bg-color-selected [COLOR]	specify background color of the color in the middle of the bar, when selected\n" \
-	"	-scale [BUFFER_SCALE]		specify buffer scale value for integer scaling\n" \
+	"	-scale [BUFFER_SCALE]		fix the integer buffer scale (default 0: the biggest output scale)\n" \
 	"Commands\n"							\
 	"	-target-socket [SOCKET-NAME]	set the socket to send command to. Sockets can be found in `$XDG_RUNTIME_DIR/dwlb/`\n"\
 	"	-status	[OUTPUT] [TEXT]		set status text\n"	\
@@ -152,6 +152,7 @@ typedef struct {
 	uint32_t x1;
 	uint32_t x2;
 	uint32_t l1, l2;		/* text lines it covers (vertical bar) */
+	uint32_t p1, p2;		/* byte range in the text; x1, x2 are measured from it */
 	char command[128];
 } Button;
 
@@ -174,6 +175,7 @@ typedef struct {
 	struct zdwl_ipc_output_v2 *dwl_wm_output;
 
 	uint32_t registry_name;
+	uint32_t scale;			/* integer scale of the output */
 	char *xdg_output_name;
 
 	bool configured;
@@ -221,6 +223,7 @@ static struct zwlr_layer_shell_v1 *layer_shell;
 static struct zxdg_output_manager_v1 *output_manager;
 
 static struct zdwl_ipc_manager_v2 *dwl_wm;
+static struct wl_cursor_theme *cursor_theme;
 static struct wl_cursor_image *cursor_image;
 static struct wl_surface *cursor_surface;
 
@@ -233,6 +236,8 @@ static uint32_t layouts_l, layouts_c;
 
 static struct fcft_font *font, *cfont, *sfont;	/* sfont: vertical bar, what does not fit across */
 static uint32_t height, textpadding, buffer_scale;
+/* -scale N pins buffer_scale; without it, it follows the outputs */
+static bool scale_fixed, scale_dirty;
 
 static bool run_display;
 
@@ -466,12 +471,10 @@ typedef struct {
 } Layout;
 
 /* ---- -app-title: "icon  Name" from the app_id, resolved once per app ---- */
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_PNG
-#define STBI_NO_HDR
-#define STBI_NO_LINEAR
-#define STBI_FAILURE_USERMSG
-#include "stb_image.h"
+/* the launcher's icon search (ui/apps.c, ui/image.c): PNG and SVG, with the parents
+ * of the theme. It asks for the theme through conf_get. */
+pixman_image_t *icon_load(const char *name, int px);
+const char *conf_get(const char *key, const char *def);
 
 typedef struct AppInfo {
 	char id[128];
@@ -563,57 +566,10 @@ find_desktop(const char *id, char *name, char *icon)
 	return false;
 }
 
-/* PNG from the icon theme (or hicolor / pixmaps), scaled to `size` px */
-static pixman_image_t *
-load_app_icon(const char *icon, int size)
+const char *
+conf_get(const char *key, const char *def)
 {
-	if (!icon || !*icon) return NULL;
-	char path[700] = "";
-	struct stat st;
-	if (*icon == '/') {
-		if (ends_with_ci(icon, ".png")) snprintf(path, sizeof path, "%s", icon);
-	} else {
-		static const char *sizes[] = { "48x48", "64x64", "32x32", "128x128", "256x256", "24x24", "512x512" };
-		const char *home = getenv("HOME");
-		char bases[3][256];
-		snprintf(bases[0], 256, "%s/.local/share/icons", home ? home : "");
-		snprintf(bases[1], 256, "%s/.icons", home ? home : "");
-		snprintf(bases[2], 256, "/usr/share/icons");
-		const char *themes[2] = { icon_theme && *icon_theme ? icon_theme : "hicolor", "hicolor" };
-		for (int t = 0; t < 2 && !*path; t++)
-			for (int b = 0; b < 3 && !*path; b++)
-				for (size_t z = 0; z < LENGTH(sizes) && !*path; z++) {
-					snprintf(path, sizeof path, "%s/%s/%s/apps/%s.png", bases[b], themes[t], sizes[z], icon);
-					if (stat(path, &st)) *path = 0;
-				}
-		if (!*path) {
-			snprintf(path, sizeof path, "/usr/share/pixmaps/%s.png", icon);
-			if (stat(path, &st)) *path = 0;
-		}
-	}
-	if (!*path) return NULL;
-	int w, h, c;
-	unsigned char *px = stbi_load(path, &w, &h, &c, 4);
-	if (!px) return NULL;
-	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8r8g8b8, size, size, NULL, size * 4);
-	uint32_t *out = img ? pixman_image_get_data(img) : NULL;
-	/* box downscale + premultiply */
-	for (int y = 0; out && y < size; y++)
-		for (int x = 0; x < size; x++) {
-			int x0 = x * w / size, x1 = MAX((x + 1) * w / size, x0 + 1);
-			int y0 = y * h / size, y1 = MAX((y + 1) * h / size, y0 + 1);
-			unsigned long r = 0, g = 0, bl = 0, a = 0, n = 0;
-			for (int yy = y0; yy < y1 && yy < h; yy++)
-				for (int xx = x0; xx < x1 && xx < w; xx++) {
-					unsigned char *q = px + 4 * ((size_t)yy * w + xx);
-					r += q[0] * q[3]; g += q[1] * q[3]; bl += q[2] * q[3]; a += q[3]; n++;
-				}
-			if (!n) n = 1;
-			uint32_t A = a / n, R = r / n / 255, G = g / n / 255, B = bl / n / 255;
-			out[y * size + x] = A << 24 | R << 16 | G << 8 | B;
-		}
-	stbi_image_free(px);
-	return img;
+	return !strcmp(key, "ICON_THEME") && icon_theme ? icon_theme : def;
 }
 
 static const char *
@@ -638,23 +594,10 @@ app_glyph(const char *id, const char *icon)
 	return "\U000f05af";	/* generic window */
 }
 
-static AppInfo *
-app_lookup(const char *id)
+/* Resolve name, glyph and icon (at the current font height) into a cache slot */
+static void
+app_fill(AppInfo *a, const char *id)
 {
-	if (!id || !*id) return NULL;
-	for (size_t i = 0; i < LENGTH(app_cache); i++)
-		if (!strcmp(app_cache[i].id, id)) return &app_cache[i];
-	/* reuse a slot that no bar is showing right now */
-	AppInfo *a = NULL;
-	for (size_t tries = 0; tries < LENGTH(app_cache) && !a; tries++) {
-		AppInfo *c = &app_cache[app_next++ % LENGTH(app_cache)];
-		bool shown = false;
-		Bar *b;
-		wl_list_for_each(b, &bar_list, link)
-			if (b->app == c) shown = true;
-		if (!shown) a = c;
-	}
-	if (!a) return NULL;
 	if (a->icon) pixman_image_unref(a->icon);
 	memset(a, 0, sizeof *a);
 	snprintf(a->id, sizeof a->id, "%s", id);
@@ -672,9 +615,37 @@ app_lookup(const char *id)
 		}
 		snprintf(icon, sizeof icon, "%s", id);
 	}
-	a->icon = load_app_icon(icon, font->height);
+	/* The icon theme ranks its folders for the first size asked, once. Ask for
+	 * the 2x size so that an icon stays sharp if the scale goes up later. */
+	static bool probed;
+	if (!probed && !scale_fixed) {
+		pixman_image_t *img = icon_load("dwlb-theme-probe", 2 * font->height / buffer_scale);
+		if (img) pixman_image_unref(img);
+		probed = true;
+	}
+	a->icon = icon_load(icon, font->height);
 	if (a->icon) snprintf(a->text, sizeof a->text, "%s", name);
 	else snprintf(a->text, sizeof a->text, "%s  %s", app_glyph(id, icon), name);
+}
+
+static AppInfo *
+app_lookup(const char *id)
+{
+	if (!id || !*id) return NULL;
+	for (size_t i = 0; i < LENGTH(app_cache); i++)
+		if (!strcmp(app_cache[i].id, id)) return &app_cache[i];
+	/* reuse a slot that no bar is showing right now */
+	AppInfo *a = NULL;
+	for (size_t tries = 0; tries < LENGTH(app_cache) && !a; tries++) {
+		AppInfo *c = &app_cache[app_next++ % LENGTH(app_cache)];
+		bool shown = false;
+		Bar *b;
+		wl_list_for_each(b, &bar_list, link)
+			if (b->app == c) shown = true;
+		if (!shown) a = c;
+	}
+	if (!a) return NULL;
+	app_fill(a, id);
 	return a;
 }
 
@@ -683,6 +654,27 @@ set_appid(Bar *bar, const char *id)
 {
 	AppInfo *a = app_lookup(id);
 	if (a != bar->app) { bar->app = a; bar->redraw = true; }
+}
+
+/* The font changed size: reload what bars show, forget the rest */
+static void
+reload_apps(void)
+{
+	for (size_t i = 0; i < LENGTH(app_cache); i++) {
+		AppInfo *a = &app_cache[i];
+		bool shown = false;
+		Bar *b;
+		wl_list_for_each(b, &bar_list, link)
+			if (b->app == a) shown = true;
+		if (shown) {
+			char id[sizeof a->id];
+			memcpy(id, a->id, sizeof id);
+			app_fill(a, id);
+		} else {
+			if (a->icon) pixman_image_unref(a->icon);
+			memset(a, 0, sizeof *a);
+		}
+	}
 }
 
 static char *
@@ -1165,16 +1157,32 @@ pointer_enter(void *data, struct wl_pointer *pointer,
 		int size = size_str ? atoi(size_str) : 0;
 		if (size == 0)
 			size = 24;
-		struct wl_cursor_theme *cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), size * buffer_scale, shm);
-		cursor_image = wl_cursor_theme_get_cursor(cursor_theme, "left_ptr")->images[0];
-		cursor_surface = wl_compositor_create_surface(compositor);
+		cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), size * buffer_scale, shm);
+		struct wl_cursor *cursor = cursor_theme ? wl_cursor_theme_get_cursor(cursor_theme, "left_ptr") : NULL;
+		if (!cursor)
+			return;
+		cursor_image = cursor->images[0];
+		if (!cursor_surface)
+			cursor_surface = wl_compositor_create_surface(compositor);
 		wl_surface_set_buffer_scale(cursor_surface, buffer_scale);
 		wl_surface_attach(cursor_surface, wl_cursor_image_get_buffer(cursor_image), 0, 0);
+		wl_surface_damage_buffer(cursor_surface, 0, 0, cursor_image->width, cursor_image->height);
 		wl_surface_commit(cursor_surface);
 	}
+	/* the hotspot is in surface coordinates */
 	wl_pointer_set_cursor(pointer, serial, cursor_surface,
-			      cursor_image->hotspot_x,
-			      cursor_image->hotspot_y);
+			      cursor_image->hotspot_x / buffer_scale,
+			      cursor_image->hotspot_y / buffer_scale);
+}
+
+/* Loaded again, at the new size, on the next pointer enter */
+static void
+drop_cursor(void)
+{
+	if (cursor_theme)
+		wl_cursor_theme_destroy(cursor_theme);
+	cursor_theme = NULL;
+	cursor_image = NULL;
 }
 
 static void
@@ -1629,6 +1637,39 @@ setup_bar(Bar *bar)
 }
 
 static void
+wl_output_geometry(void *data, struct wl_output *wl_output, int32_t x, int32_t y,
+		   int32_t physical_width, int32_t physical_height, int32_t subpixel,
+		   const char *make, const char *model, int32_t transform)
+{
+}
+
+static void
+wl_output_mode(void *data, struct wl_output *wl_output, uint32_t flags,
+	       int32_t width, int32_t height, int32_t refresh)
+{
+}
+
+static void
+wl_output_done(void *data, struct wl_output *wl_output)
+{
+	scale_dirty = true;
+}
+
+static void
+wl_output_scale(void *data, struct wl_output *wl_output, int32_t factor)
+{
+	Bar *bar = (Bar *)data;
+	bar->scale = MAX(1, MIN(factor, 8));
+}
+
+static const struct wl_output_listener wl_output_listener = {
+	.geometry = wl_output_geometry,
+	.mode = wl_output_mode,
+	.done = wl_output_done,
+	.scale = wl_output_scale,
+};
+
+static void
 handle_global(void *data, struct wl_registry *registry,
 	      uint32_t name, const char *interface, uint32_t version)
 {
@@ -1650,7 +1691,8 @@ handle_global(void *data, struct wl_registry *registry,
 		if (!bar)
 			EDIE("calloc");
 		bar->registry_name = name;
-		bar->wl_output = wl_registry_bind(registry, name, &wl_output_interface, 1);
+		bar->wl_output = wl_registry_bind(registry, name, &wl_output_interface, MIN(version, 2));
+		wl_output_add_listener(bar->wl_output, &wl_output_listener, bar);
 		if (run_display)
 			setup_bar(bar);
 		wl_list_insert(&bar_list, &bar->link);
@@ -1668,6 +1710,10 @@ handle_global(void *data, struct wl_registry *registry,
 static void
 teardown_bar(Bar *bar)
 {
+	Seat *seat;
+	wl_list_for_each(seat, &seat_list, link)
+		if (seat->bar == bar)
+			seat->bar = NULL;
 	if (bar->status.colors)
 		free(bar->status.colors);
 	if (bar->status.buttons)
@@ -1716,6 +1762,7 @@ handle_global_remove(void *data, struct wl_registry *registry, uint32_t name)
 		if (bar->registry_name == name) {
 			wl_list_remove(&bar->link);
 			teardown_bar(bar);
+			scale_dirty = true;
 			return;
 		}
 	}
@@ -1903,6 +1950,45 @@ parse_color(const char *str, pixman_color_t *clr)
 	return 0;
 }
 
+/* Horizontal extent of each clickable region, with the current font */
+static void
+measure_buttons(CustomText *ct)
+{
+	uint32_t codepoint, state = UTF8_ACCEPT, last_cp = 0, x = 0;
+
+	if (!ct->buttons_l)
+		return;
+	for (uint32_t pos = 0;; pos++) {
+		for (uint32_t i = 0; i < ct->buttons_l; i++) {
+			if (ct->buttons[i].p1 == pos)
+				ct->buttons[i].x1 = x;
+			if (ct->buttons[i].p2 == pos)
+				ct->buttons[i].x2 = x;
+		}
+		char c = ct->text[pos];
+		if (!c)
+			break;
+		if (c == '\n') {
+			x = last_cp = 0;
+			continue;
+		}
+
+		if (utf8decode(&state, &codepoint, c))
+			continue;
+
+		const struct fcft_glyph *glyph = fcft_rasterize_char_utf32(font, codepoint, FCFT_SUBPIXEL_NONE);
+		if (!glyph)
+			continue;
+
+		long kern = 0;
+		if (last_cp)
+			fcft_kerning(font, last_cp, codepoint, &kern, NULL);
+		last_cp = codepoint;
+
+		x += kern + glyph->advance.x;
+	}
+}
+
 static void
 parse_into_customtext(CustomText *ct, char *text)
 {
@@ -1913,7 +1999,7 @@ parse_into_customtext(CustomText *ct, char *text)
 		return;
 	}
 
-	uint32_t codepoint, state = UTF8_ACCEPT, last_cp = 0, x = 0, line = 0;
+	uint32_t codepoint, state = UTF8_ACCEPT, line = 0;
 	size_t str_pos = 0;
 	/* open regions: index into ct->buttons, -1 = none (the array may move) */
 	static const struct { const char *name; uint32_t btn; } kinds[] = {
@@ -1948,13 +2034,13 @@ parse_into_customtext(CustomText *ct, char *text)
 					if (strcmp(p, kinds[i].name))
 						continue;
 					if (open[i] >= 0) {
-						ct->buttons[open[i]].x2 = x;
+						ct->buttons[open[i]].p2 = str_pos;
 						ct->buttons[open[i]].l2 = line;
 						open[i] = -1;
 					} else if (*arg) {
 						Button *b;
 						ARRAY_APPEND(ct->buttons, ct->buttons_l, ct->buttons_c, b);
-						*b = (Button){ .btn = kinds[i].btn, .x1 = x, .l1 = line };
+						*b = (Button){ .btn = kinds[i].btn, .p1 = str_pos, .l1 = line };
 						snprintf(b->command, sizeof b->command, "%s", arg);
 						open[i] = ct->buttons_l - 1;
 					}
@@ -1971,31 +2057,20 @@ parse_into_customtext(CustomText *ct, char *text)
 		ct->text[str_pos++] = *p;
 		if (*p == '\n') {
 			line++;
-			x = last_cp = 0;
 			continue;
 		}
 
-		if (utf8decode(&state, &codepoint, *p))
-			continue;
-
-		const struct fcft_glyph *glyph = fcft_rasterize_char_utf32(font, codepoint, FCFT_SUBPIXEL_NONE);
-		if (!glyph)
-			continue;
-
-		long kern = 0;
-		if (last_cp)
-			fcft_kerning(font, last_cp, codepoint, &kern, NULL);
-		last_cp = codepoint;
-
-		x += kern + glyph->advance.x;
+		/* only to know when we are between characters */
+		utf8decode(&state, &codepoint, *p);
 	}
 
 	for (size_t i = 0; i < LENGTH(kinds); i++)
 		if (open[i] >= 0) {
-			ct->buttons[open[i]].x2 = x;
+			ct->buttons[open[i]].p2 = str_pos;
 			ct->buttons[open[i]].l2 = line;
 		}
 	ct->text[str_pos] = '\0';
+	measure_buttons(ct);
 }
 
 static void
@@ -2177,6 +2252,8 @@ read_socket(void)
 	}
 }
 
+static void apply_scale(void);
+
 static void
 event_loop(void)
 {
@@ -2190,6 +2267,7 @@ event_loop(void)
 		if (!ipc)
 			FD_SET(STDIN_FILENO, &rfds);
 
+		apply_scale();
 		wl_display_flush(display);
 
 		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, NULL) == -1) {
@@ -2295,6 +2373,78 @@ load_small(const char *spec, const char *attrs)
 	}
 	out[o] = '\0';
 	return load_font(out, attrs);
+}
+
+/* (Re)load every font for a scale and derive the sizes that depend on them.
+ * On failure the current fonts and scale stay. */
+static bool
+load_fonts(uint32_t scale)
+{
+	char attrs[16];
+	snprintf(attrs, sizeof attrs, "dpi=%u", 96 * scale);
+	struct fcft_font *f = load_font(fontstr, attrs), *cf = NULL;
+	if (!f)
+		return false;
+	if (center_fontstr && *center_fontstr
+	    && !(cf = load_font(center_fontstr, attrs)))
+		fprintf(stderr, "Could not load center font, center text disabled\n");
+	fcft_destroy(font);
+	fcft_destroy(cfont);
+	fcft_destroy(sfont);
+	font = f;
+	cfont = cf;
+	sfont = load_small(fontstr, attrs);
+	buffer_scale = scale;
+	textpadding = font->height / 2;
+	height = MAX(font->height, cfont ? cfont->height : 0) / buffer_scale + vertical_padding * 2;
+	return true;
+}
+
+static uint32_t
+max_scale(void)
+{
+	uint32_t s = 1;
+	Bar *bar;
+	wl_list_for_each(bar, &bar_list, link)
+		s = MAX(s, bar->scale);
+	return s;
+}
+
+/* An output appeared, left or changed: move every bar to the new biggest scale */
+static void
+apply_scale(void)
+{
+	if (!scale_dirty)
+		return;
+	scale_dirty = false;
+
+	const uint32_t old = buffer_scale, s = max_scale();
+	if (scale_fixed || s == old || !load_fonts(s))
+		return;
+	drop_cursor();
+	reload_apps();
+
+	Bar *bar;
+	wl_list_for_each(bar, &bar_list, link) {
+		bar->textpadding = textpadding;
+		measure_buttons(&bar->status);
+		measure_buttons(&bar->title);
+		measure_buttons(&bar->center);
+		if (bar->configured) {
+			/* same logical size until the compositor says otherwise */
+			bar->width = bar->width / old * s;
+			bar->height = bar->height / old * s;
+			bar->stride = bar->width * 4;
+			bar->bufsize = bar->stride * bar->height;
+		}
+		if (bar->hidden)
+			continue;
+		/* the thickness may differ by a pixel or so */
+		place_bar(bar);
+		if (!bar->configured || draw_frame(bar) == -1)
+			wl_surface_commit(bar->wl_surface);
+		bar->redraw = false;
+	}
 }
 
 void
@@ -2583,7 +2733,7 @@ main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "-scale")) {
 			if (++i >= argc)
 				DIE("Option -scale requires an argument");
-			buffer_scale = strtoul(argv[i], &argv[i] + strlen(argv[i]), 10);
+			buffer_scale = MIN(strtoul(argv[i], NULL, 10), 8);
 		} else if (!strcmp(argv[i], "-v")) {
 			fprintf(stderr, PROGRAM " " VERSION "\n");
 			return 0;
@@ -2609,21 +2759,19 @@ main(int argc, char **argv)
 	if (!compositor || !shm || !layer_shell || !output_manager || (ipc && !dwl_wm))
 		DIE("Compositor does not support all needed protocols");
 
+	/* the outputs tell their scale only after being bound */
+	scale_fixed = buffer_scale > 0;
+	if (!scale_fixed) {
+		wl_display_roundtrip(display);
+		scale_dirty = false;
+	}
+
 	/* Load selected font */
 	fcft_init(FCFT_LOG_COLORIZE_AUTO, 0, FCFT_LOG_CLASS_ERROR);
 	fcft_set_scaling_filter(FCFT_SCALING_FILTER_LANCZOS3);
 
-	unsigned int dpi = 96 * buffer_scale;
-	char buf[10];
-	snprintf(buf, sizeof buf, "dpi=%u", dpi);
-	if (!(font = load_font(fontstr, buf)))
+	if (!load_fonts(scale_fixed ? buffer_scale : max_scale()))
 		DIE("Could not load font");
-	if (center_fontstr && *center_fontstr
-	    && !(cfont = load_font(center_fontstr, buf)))
-		fprintf(stderr, "Could not load center font, center text disabled\n");
-	sfont = load_small(fontstr, buf);
-	textpadding = font->height / 2;
-	height = MAX(font->height, cfont ? cfont->height : 0) / buffer_scale + vertical_padding * 2;
 
 	/* Configure tag names */
 	if (!ipc && !tags) {
@@ -2707,6 +2855,9 @@ main(int argc, char **argv)
 	wl_list_for_each_safe(seat, seat2, &seat_list, link)
 		teardown_seat(seat);
 	
+	drop_cursor();
+	if (cursor_surface)
+		wl_surface_destroy(cursor_surface);
 	zwlr_layer_shell_v1_destroy(layer_shell);
 	zxdg_output_manager_v1_destroy(output_manager);
 	if (ipc)

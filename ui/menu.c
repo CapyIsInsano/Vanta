@@ -412,7 +412,7 @@ idle(Ui *ui, void *data)
 		if (i->tried) continue;
 		if (done++ == 4) return 0;
 		i->tried = true;
-		i->img = icon_load(i->app->icon, ICON);
+		i->img = icon_load(i->app->icon, ui_px(ICON));
 		ui->dirty = true;
 	}
 	return -1;
