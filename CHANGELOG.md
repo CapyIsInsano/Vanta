@@ -2,10 +2,11 @@
 
 Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
-## Nueva · Sin publicar
+## 0.8.2 · Blindaje (2026-12-23)
 
 - **Perfiles de monitores:** cada conjunto de monitores recuerda su acomodo y se aplica solo al conectar o desconectar.
 - **Barra nítida** en pantallas con escala.
+- **Ajustes:** la barra de desplazamiento ya se puede agarrar y arrastrar.
 - **Otras distros:** con `DWL_SRC`, `vanta-dwl apply` compila tu propio dwl.
 - **Instalar en tu carpeta** ya no pide `sudo`.
 - La calculadora avisa cuando una cuenta no se puede hacer (1/0).

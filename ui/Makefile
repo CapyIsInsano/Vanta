@@ -35,19 +35,25 @@ wlr-output-management-unstable-v1-protocol.c:
 	$(WAYLAND_SCANNER) private-code wlr-output-management-unstable-v1.xml $@
 
 PROTO_O = xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o
-ui.o: ui.c ui.h stb_image.h wlr-layer-shell-unstable-v1-protocol.h xdg-shell-protocol.h viewporter-protocol.h xdg-output-unstable-v1-protocol.h
+# la biblioteca de las ventanas (ui.h); ui_priv.h es solo para estos cinco
+UI_O = ui.o draw.o controls.o conf.o util.o
+ui.o draw.o controls.o util.o: ui_priv.h ui.h wlr-layer-shell-unstable-v1-protocol.h viewporter-protocol.h xdg-output-unstable-v1-protocol.h
+ui.o: xdg-shell-protocol.h
+conf.o: ui.h
+util.o: stb_image.h
 wall.o: wall.c ui.h
-settings.o: settings.c ui.h
+SET_O = settings.o set_screens.o set_keys.o set_look.o set_deps.o set_credits.o
+$(SET_O): set.h ui.h
 
-vanta-wall: wall.o ui.o $(PROTO_O)
+vanta-wall: wall.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-settings: settings.o ui.o $(PROTO_O)
+vanta-settings: $(SET_O) $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o sysmenu.o distromap.o png.o sysinfo.o image.o ui.o $(PROTO_O)
+vanta-popup: popup.o sysmenu.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 popup.o: popup.c ui.h sysmenu.h
 sysmenu.o: sysmenu.c sysmenu.h distromap.h sysinfo.h ui.h
-vanta-distros: distros.o distromap.o png.o sysinfo.o image.o ui.o $(PROTO_O)
+vanta-distros: distros.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 distros.o: distros.c distromap.h sysinfo.h ui.h
 distromap.o: distromap.c distromap.h image.h png.h sysinfo.h ui.h
@@ -56,31 +62,31 @@ png.o: png.c png.h
 distros.txt: $(wildcard ../distros/info/*.txt)
 	cat ../distros/info/*.txt > $@
 sysinfo.o: sysinfo.c sysinfo.h ui.h gpu_ids.h
-vanta-osd: osd.o ui.o $(PROTO_O)
+vanta-osd: osd.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 osd.o: osd.c ui.h
-vanta-snip: snip.o ui.o $(PROTO_O)
+vanta-snip: snip.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 snip.o: snip.c ui.h
 
-vanta-widgets: widgets.o desk.o ui.o $(PROTO_O)
+vanta-widgets: widgets.o desk.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 widgets.o: widgets.c desk.h ui.h
-vanta-modules: modules.o desk.o ui.o $(PROTO_O)
+vanta-modules: modules.o desk.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 modules.o: modules.c desk.h ui.h
-vanta-clipboard: clip.o desk.o ui.o $(PROTO_O)
+vanta-clipboard: clip.o desk.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 clip.o: clip.c desk.h ui.h
-vanta-calc: calculator.o calc.o ui.o $(PROTO_O)
+vanta-calc: calculator.o calc.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 calculator.o: calculator.c calc.h ui.h
 desk.o: desk.c desk.h ui.h
 
-vanta-overview: overview.o apps.o image.o ui.o $(PROTO_O)
+vanta-overview: overview.o apps.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 overview.o: overview.c apps.h ui.h
-vanta-menu: menu.o apps.o image.o calc.o ui.o $(PROTO_O)
+vanta-menu: menu.o apps.o image.o calc.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 menu.o: menu.c apps.h calc.h ui.h
 apps.o: apps.c apps.h image.h ui.h

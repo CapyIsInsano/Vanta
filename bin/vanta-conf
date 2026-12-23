@@ -2,7 +2,7 @@
 # vanta-conf: el único que escribe vanta.conf desde los scripts.
 #   vanta-conf set CLAVE VALOR [CLAVE VALOR...]
 # Todo va en una sola escritura, con candado (el mismo que usan las ventanas, ver
-# conf_set en ui/ui.c): dos cambios a la vez no se pisan ni dejan el archivo a medias.
+# conf_set en ui/conf.c): dos cambios a la vez no se pisan ni dejan el archivo a medias.
 # Respeta los comentarios, los permisos y el enlace si tu vanta.conf vive en tus dotfiles.
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 usage() { sed -n '2,3p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
@@ -41,7 +41,7 @@ LC_ALL=C awk -v n="$n" -v sq="'" '
 		for (i = 2; i <= m; i++) o = o sq "\\" sq sq p[i]
 		return sq o sq
 	}
-	# lo que sigue al valor; mismas reglas que parse_line en ui.c
+	# lo que sigue al valor; mismas reglas que parse_line en conf.c
 	function after(s,   q) {
 		q = substr(s, 1, 1)
 		if (q != sq && q != "\"") { sub(/^[^ \t#]*/, "", s); return s }

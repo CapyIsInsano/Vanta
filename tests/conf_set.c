@@ -1,4 +1,4 @@
-/* Llama a ui.c desde las pruebas:
+/* Llama a conf.c desde las pruebas:
  *   conf_set CLAVE VALOR [CLAVE VALOR...]   escribe con conf_set()
  *   conf_set -g CLAVE                       lee con conf_get() */
 #include <stdio.h>

@@ -4,7 +4,7 @@
 
 **Escritorio ultraligero para dwl. Todo en C y sh, sin GTK ni Qt.**
 
-Versión 0.8.1 · *Ramas* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
+Versión 0.8.2 · *Blindaje* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
 
 ![escritorio](docs/escritorio.png)
 
@@ -199,7 +199,7 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 <summary><b>Cómo está hecho</b></summary>
 
 - `bar/dwlb`: [dwlb](https://github.com/kolunmi/dwlb) con los cambios de Vanta (`bar/dwlb-vanta.patch`, sobre el commit `48dbe00`); los iconos los lee con el mismo código que el lanzador, el de `ui/`. Por eso el parche no basta en un dwlb suelto: también necesita la carpeta `ui/` de este repo. El estado se lo pasa `vanta-status`, un script de sh que solo redibuja si algo cambió.
-- `ui/`: las ventanas. Comparten una biblioteca pequeña (`ui.c`) sobre wlr-layer-shell, pixman, fcft y xkbcommon. Solo se redibuja cuando mueves el mouse, tecleas o cambia un dato.
+- `ui/`: las ventanas. Comparten una biblioteca pequeña (`ui.h`) sobre wlr-layer-shell, pixman, fcft y xkbcommon. Solo se redibuja cuando mueves el mouse, tecleas o cambia un dato.
 - `bin/`: scripts de sh POSIX.
 - `tests/run.sh`: pruebas rápidas en una carpeta temporal. No tocan tu config ni tu sesión.
 - Los menús, el lanzador y los ajustes no dejan procesos al cerrarse. Siempre abiertos quedan la barra, su script y, si los usas, los widgets.

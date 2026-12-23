@@ -8,7 +8,7 @@
 #   vanta-launcher fz ...   una lista cualquiera por stdin (para otros scripts)
 # Las entradas "Emojis", "Portapapeles", "Calculadora", "Fondos" y
 # "Ajustes" aparecen dentro del lanzador como apps (solo en dwl).
-# lo instalado va junto a los programas (bin/../share/vanta), como en ui/ui.c
+# lo instalado va junto a los programas (bin/../share/vanta), como en ui/util.c
 SHARE=${VANTA_SHARE:-}
 if [ -z "$SHARE" ]; then
 	me=$(readlink -f -- "$0" 2>/dev/null) || me=$0

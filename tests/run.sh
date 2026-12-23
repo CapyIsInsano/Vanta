@@ -148,7 +148,7 @@ else
 	omitida "vanta-conf: dos escritores a la vez" "no hay flock, así que no hay candado"
 fi
 
-# --- c) conf_set (ui.c) frente a vanta-conf --------------------------------
+# --- c) conf_set (conf.c) frente a vanta-conf --------------------------------
 PKGS='wayland-client wayland-cursor xkbcommon fcft pixman-1'
 CSET=$T/conf_set
 cconf() { "$CSET" "$@"; }
@@ -161,9 +161,10 @@ else
 	cp -R "$ROOT/ui" "$T/ui"
 	rm -f "$T"/ui/*.o "$T"/ui/*-protocol.[ch]
 	protos='xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o'
-	if ! { CFLAGS=-O0 make -s -C "$T/ui" ui.o $protos &&
+	lib='ui.o draw.o controls.o conf.o util.o'
+	if ! { CFLAGS=-O0 make -s -C "$T/ui" $lib $protos &&
 		(cd "$T/ui" && cc -std=c11 -D_GNU_SOURCE -I. $(pkg-config --cflags $PKGS) -o "$CSET" \
-			"$ROOT/tests/conf_set.c" ui.o $protos $(pkg-config --libs $PKGS) -lm); } > "$T/err" 2>&1; then
+			"$ROOT/tests/conf_set.c" $lib $protos $(pkg-config --libs $PKGS) -lm); } > "$T/err" 2>&1; then
 		falla "conf_set de C: compilar" "$(grep -m3 -i 'error' "$T/err" | tr '\n' ' ')"
 	else
 		# mismo archivo de partida para los dos; COMENTADA = valor sobre línea con comentario
