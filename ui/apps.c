@@ -241,13 +241,13 @@ load_uses(void)
 void
 apps_used(const App *a)
 {
-	char dir[1024], p[1100], t[1110];
+	char dir[1024], p[1100], t[1128];
 	cache_path(dir, sizeof dir, "");
 	mkdir(dir, 0700);
 	cache_path(dir, sizeof dir, "vanta");
 	mkdir(dir, 0755);
 	snprintf(p, sizeof p, "%s/launcher", dir);
-	snprintf(t, sizeof t, "%s.new", p);
+	snprintf(t, sizeof t, "%s.new.%ld", p, (long)getpid());	/* dos a la vez no comparten temporal */
 	FILE *f = fopen(t, "w");
 	if (!f) return;
 	for (int i = 0; i < napps; i++) {

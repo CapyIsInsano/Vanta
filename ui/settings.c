@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <xkbcommon/xkbcommon.h>
@@ -38,7 +39,7 @@ static const char *tab_name[] = { "Usuario", "General", "Apps por defecto", "Ata
 
 /* ---- keybinds ---------------------------------------------------- */
 #define MAX_KEYS 128
-typedef struct { char combo[64]; char action[192]; } Key;
+typedef struct { char combo[64]; char action[2048]; } Key;	/* los spawn pueden ser largos */
 
 /* ---- outputs (wlr-randr) ----------------------------------------- */
 #define MAX_OUT 4
@@ -76,11 +77,13 @@ typedef struct {
 	int nkeys;
 	char keys_mark[64];	/* "# vanta-extras vN": sin ella vanta-dwl repone los atajos que borraste */
 	int capture;		/* index of key row capturing a combo, -1 none */
-	bool keys_dirty;
+	char *keys_raw;		/* líneas que no caben arriba: se guardan tal cual */
+	bool keys_dirty, keys_failed;
 
 	/* screens */
 	Output out[MAX_OUT];
 	int nout;
+	bool has_profile;	/* estos monitores ya tienen perfil (vanta-monitors) */
 	/* aplicado y sin confirmar: cómo guardarlo, cómo deshacerlo y hasta cuándo (0 = nada) */
 	char scr_keep[2048], scr_back[2048];
 	long scr_until;
@@ -100,9 +103,14 @@ typedef struct {
 	char bt_mac[FIELD];
 	char city[FIELD], city_found[160];	/* clima: lo escrito y lo que encontró el servicio */
 	bool has[16];
+	UiJob city_job, deps_job;	/* igual que "Buscar": cada uno el suyo, pueden coincidir */
+	bool city_busy, deps_busy;
+	char city_q[FIELD];	/* la ciudad que se está buscando */
 
 	/* credits */
 	char update_info[160];
+	UiJob update_job;	/* "Buscar": la red no congela la ventana */
+	bool updating;
 } S;
 
 static S s;
@@ -119,7 +127,46 @@ static void
 toast(const char *fmt, const char *arg)
 {
 	snprintf(s.msg, sizeof s.msg, fmt, arg ? arg : "");
+	ui_utf8_copy(s.msg, sizeof s.msg, s.msg, false);
 	s.msg_t = time(NULL);
+}
+
+/* Guardar sin dejar a medias: temporal junto al destino y rename. Si el destino
+ * es un enlace (dotfiles) se escribe el archivo al que apunta, sin romperlo.
+ * mode 0 = el que ya tenía */
+typedef struct { char real[PATH_MAX], tmp[PATH_MAX + 16]; } Save;
+
+static FILE *
+save_open(Save *sv, const char *path, mode_t mode)
+{
+	if (!realpath(path, sv->real)) {
+		/* aún no existe, o es un enlace a algo que no existe */
+		char to[PATH_MAX];
+		ssize_t l = readlink(path, to, sizeof to - 1);
+		if (l < 0) snprintf(sv->real, sizeof sv->real, "%s", path);
+		else {
+			to[l] = 0;
+			const char *sl = strrchr(path, '/');
+			snprintf(sv->real, sizeof sv->real, "%.*s%s", *to == '/' || !sl ? 0 : (int)(sl - path + 1), path, to);
+		}
+	}
+	struct stat st;
+	if (!mode) mode = stat(sv->real, &st) ? 0644 : st.st_mode & 07777;
+	snprintf(sv->tmp, sizeof sv->tmp, "%s.tmp.%d", sv->real, (int)getpid());
+	FILE *f = fopen(sv->tmp, "w");
+	if (f && fchmod(fileno(f), mode)) { fclose(f); unlink(sv->tmp); f = NULL; }
+	return f;
+}
+
+/* true solo si quedó escrito entero */
+static bool
+save_close(Save *sv, FILE *f)
+{
+	bool ok = !fflush(f) && !ferror(f);
+	ok = !fclose(f) && ok;
+	if (ok && !rename(sv->tmp, sv->real)) return true;
+	unlink(sv->tmp);
+	return false;
 }
 
 static bool
@@ -141,9 +188,10 @@ trim(char *b)
 static void
 in_terminal(const char *cmd)
 {
-	char c[1024];
-	snprintf(c, sizeof c, "%s -e sh -c '%s; printf \"\\n[Enter para cerrar] \"; read -r _'",
-		 conf_get("TERMINAL", "kitty"), cmd);
+	char in[1024], q[2048], c[3072];
+	snprintf(in, sizeof in, "%s; printf \"\\n[Enter para cerrar] \"; read -r _", cmd);
+	ui_shq(q, sizeof q, in);
+	snprintf(c, sizeof c, "%s -e sh -c %s", conf_get("TERMINAL", "kitty"), q);
 	ui_spawn(c);
 }
 
@@ -274,32 +322,51 @@ keys_path(void)
 	return p;
 }
 
+/* lo que no cabe (o sobra) no se recorta: la línea se guarda como estaba */
+static void
+keep_line(const char *line)
+{
+	size_t a = s.keys_raw ? strlen(s.keys_raw) : 0, b = strlen(line);
+	char *p = realloc(s.keys_raw, a + b + 2);
+	if (!p) return;
+	memcpy(p + a, line, b);
+	strcpy(p + a + b, "\n");
+	s.keys_raw = p;
+}
+
 static void
 load_keys(void)
 {
 	s.nkeys = 0;
 	*s.keys_mark = 0;
+	free(s.keys_raw);
+	s.keys_raw = NULL;
 	FILE *f = fopen(keys_path(), "r");
 	if (!f) {
 		/* first run: let vanta-dwl create it from dwl's config.h or defaults */
 		if (system("vanta-dwl init >/dev/null 2>&1")) {}
 		f = fopen(keys_path(), "r");
 	}
-	char line[300];
-	while (f && fgets(line, sizeof line, f) && s.nkeys < MAX_KEYS) {
+	char *line = NULL;
+	size_t cap = 0;
+	while (f && getline(&line, &cap, f) >= 0) {
+		line[strcspn(line, "\n")] = 0;
 		char *p = line;
 		while (isspace((unsigned char)*p)) p++;
-		if (!strncmp(p, "# vanta-extras", 14)) snprintf(s.keys_mark, sizeof s.keys_mark, "%.*s", (int)strcspn(p, "\n"), p);
+		if (!strncmp(p, "# vanta-extras", 14)) snprintf(s.keys_mark, sizeof s.keys_mark, "%s", p);
 		if (!*p || *p == '#') continue;
-		p[strcspn(p, "\n")] = 0;
-		Key *k = &s.keys[s.nkeys];
 		char *sp = p + strcspn(p, " \t");
 		size_t cl = (size_t)(sp - p);
-		snprintf(k->combo, sizeof k->combo, "%.*s", (int)cl, p);
 		while (isspace((unsigned char)*sp)) sp++;
-		snprintf(k->action, sizeof k->action, "%s", sp);
-		s.nkeys++;
+		if (s.nkeys >= MAX_KEYS || cl >= sizeof s.keys[0].combo || !*sp || strlen(sp) >= sizeof s.keys[0].action) {
+			keep_line(line);
+			continue;
+		}
+		Key *k = &s.keys[s.nkeys++];
+		snprintf(k->combo, sizeof k->combo, "%.*s", (int)cl, p);
+		strcpy(k->action, sp);
 	}
+	free(line);
 	if (f) fclose(f);
 	s.keys_dirty = false;
 }
@@ -307,9 +374,8 @@ load_keys(void)
 static bool
 save_keys(void)
 {
-	char tmp[600];
-	snprintf(tmp, sizeof tmp, "%s.tmp", keys_path());
-	FILE *f = fopen(tmp, "w");
+	Save sv;
+	FILE *f = save_open(&sv, keys_path(), 0);
 	if (!f) return false;
 	fprintf(f, "# Vanta keybinds: COMBO ACCION [ARGS]\n"
 		   "# COMBO: MOD+SHIFT+CTRL+ALT+SUPER+Tecla (MOD = el MODKEY de dwl)\n"
@@ -321,8 +387,8 @@ save_keys(void)
 	for (int i = 0; i < s.nkeys; i++)
 		if (*s.keys[i].combo && *s.keys[i].action)
 			fprintf(f, "%-24s %s\n", s.keys[i].combo, s.keys[i].action);
-	if (fclose(f)) return false;	/* disco lleno: se queda el archivo de antes */
-	rename(tmp, keys_path());
+	if (s.keys_raw) fputs(s.keys_raw, f);
+	if (!save_close(&sv, f)) return false;	/* disco lleno: se queda el archivo de antes */
 	s.keys_dirty = false;
 	return true;
 }
@@ -352,7 +418,11 @@ load_outputs(void)
 			strcpy(o->x, "0"); strcpy(o->y, "0");
 			strcpy(o->name, name);
 			char *q = strchr(line, '"');
-			if (q) { snprintf(o->desc, sizeof o->desc, "%s", q + 1); o->desc[strcspn(o->desc, "\"")] = 0; }
+			if (q) {
+				snprintf(o->desc, sizeof o->desc, "%s", q + 1);
+				o->desc[strcspn(o->desc, "\"")] = 0;
+				ui_utf8_copy(o->desc, sizeof o->desc, o->desc, false);
+			}
 			continue;
 		}
 		if (!o) continue;
@@ -377,6 +447,12 @@ load_outputs(void)
 		}
 	}
 	free(buf);
+}
+
+static void
+load_profile(void)
+{
+	s.has_profile = system("vanta-monitors status >/dev/null 2>&1") == 0;
 }
 
 static void
@@ -547,6 +623,7 @@ load_all(void)
 	load_place();
 	load_keys();
 	load_outputs();
+	load_profile();
 	load_icon_themes();
 	load_themes();
 	load_cursors();
@@ -670,9 +747,10 @@ page_user(Ui *ui)
 	ui_text_in(ui, ui->font_small, R(CX, cy, CW - 180, 34),
 		   "Foto de perfil: pon una imagen (png o jpg) en ~/.config/vanta/face", ui->th.dim, -1);
 	if (ui_button(ui, R(CX + CW - 170, cy, 170, 34), "Abrir carpeta", false)) {
-		char dir[512], cmd[600];
+		char dir[512], q[2100], cmd[2200];
 		face_dir(dir, sizeof dir);
-		snprintf(cmd, sizeof cmd, "vanta-open files '%s'", dir);
+		ui_shq(q, sizeof q, dir);
+		snprintf(cmd, sizeof cmd, "vanta-open files %s", q);
 		ui_spawn(cmd);
 	}
 	cy += 44;
@@ -896,13 +974,14 @@ page_keys(Ui *ui)
 		toast("Atajos restaurados%s", "");
 	}
 	if (ui_button(ui, R(CX + CW - 300, cy, 140, 34), "Guardar", false)) {
-		save_keys();
-		toast("Guardado en %s", keys_path());
+		if (save_keys()) toast("Guardado en %s", keys_path());
+		else toast("No pude guardar %s", keys_path());
 	}
 	if (ui_button(ui, R(CX + CW - 150, cy, 150, 34), "Aplicar", true)) {
-		save_keys();
-		in_terminal("vanta-dwl apply");
-		toast("Recompilando dwl en la terminal; los atajos nuevos valen al reiniciar la sesión%s", "");
+		if (save_keys()) {
+			in_terminal("vanta-dwl apply");
+			toast("Recompilando dwl en la terminal; los atajos nuevos valen al reiniciar la sesión%s", "");
+		} else toast("No pude guardar los atajos: no aplico%s", "");
 	}
 	cy += 50;
 }
@@ -926,8 +1005,9 @@ page_look(Ui *ui)
 			const int dots[4] = { 3, 1, 2, 5 };
 			for (int k = 0; k < 4; k++, dx += 20) ui_rect(ui, R(dx, r.y + 38, 14, 14), 7, c[dots[k]]);
 			if (ui_hover(ui, r) && ui->clicked && !sel) {
-				char cmd[96];
-				snprintf(cmd, sizeof cmd, "vanta-theme set %s >/dev/null 2>&1", s.themes[i].name);
+				char q[128], cmd[180];
+				ui_shq(q, sizeof q, s.themes[i].name);
+				snprintf(cmd, sizeof cmd, "vanta-theme set %s >/dev/null 2>&1", q);
 				if (system(cmd) == 0) {
 					conf_load();
 					ui_theme_reload(ui);
@@ -1092,10 +1172,11 @@ apply_outputs(Ui *ui)
 	outputs_cmd(s.scr_keep, sizeof s.scr_keep);
 	memcpy(want, s.out, sizeof want);
 	load_outputs();		/* cómo está ahora de verdad */
-	if (!s.nout) { toast("wlr-randr falló%s", ""); return; }
-	outputs_cmd(s.scr_back, sizeof s.scr_back);
-	memcpy(s.out, want, sizeof want);
+	bool ok = s.nout > 0;
+	if (ok) outputs_cmd(s.scr_back, sizeof s.scr_back);
+	memcpy(s.out, want, sizeof want);	/* lo que pediste sigue en la página */
 	s.nout = n;
+	if (!ok) { toast("wlr-randr falló%s", ""); return; }
 	if (system(s.scr_keep) != 0) {
 		if (system(s.scr_back)) {}
 		toast("wlr-randr falló%s", "");
@@ -1117,12 +1198,21 @@ keep_outputs(void)
 	snprintf(path, sizeof path, "%s", conf_path());
 	char *sl = strrchr(path, '/');
 	if (sl) strcpy(sl + 1, "monitors.sh");
-	FILE *f = fopen(path, "w");
-	if (!f) { toast("No pude guardar monitors.sh%s", ""); return; }
-	fprintf(f, "#!/bin/sh\n# generado por vanta-settings; lo ejecuta autostart.sh\n%s\n", s.scr_keep);
-	fclose(f);
-	chmod(path, 0755);
-	toast("Pantallas guardadas en monitors.sh%s", "");
+	Save sv;
+	FILE *f = save_open(&sv, path, 0755);
+	bool sh = false;
+	if (f) {
+		fprintf(f, "#!/bin/sh\n# generado por vanta-settings; lo ejecuta autostart.sh\n%s\n", s.scr_keep);
+		sh = save_close(&sv, f);
+	}
+	/* y como perfil de estos monitores */
+	bool want = conf_get_int("MONITOR_PROFILES", 1) != 0;
+	bool prof = want && system("vanta-monitors save >/dev/null 2>&1") == 0;
+	load_profile();
+	toast(sh && prof ? "Guardado para estos monitores%s" :
+	      prof ? "Guardé el perfil, pero no monitors.sh%s" :
+	      sh && want ? "Guardé monitors.sh, pero no el perfil%s" :
+	      sh ? "Pantallas guardadas en monitors.sh%s" : "No pude guardar las pantallas%s", "");
 }
 
 static void
@@ -1345,28 +1435,60 @@ page_screens(Ui *ui)
 	}
 	cy += 12;
 	if (ui_button(ui, R(CX + CW - 150, cy, 150, 34), "Aplicar", true)) apply_outputs(ui);
-	if (ui_button(ui, R(CX + CW - 300, cy, 140, 34), "Recargar", false)) load_outputs();
+	if (ui_button(ui, R(CX + CW - 300, cy, 140, 34), "Recargar", false)) { load_outputs(); load_profile(); }
 	cy += 50;
-	ui_text(ui, ui->font_small, CX, cy, "En autostart.sh cambia tu línea de wlr-randr por: ~/.config/vanta/monitors.sh", ui->th.dim, 0);
+	section(ui, "PERFILES");
+	conf_toggle(ui, "Recordar por monitores", "Se aplica al conectar o desconectar", "MONITOR_PROFILES", 1);
+	{
+		Rect c = row(ui, "Estos monitores", s.has_profile ? "Tienen un perfil guardado" : "Sin perfil: Aplicar y Conservar");
+		if (s.has_profile && ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Olvidar", false)) {
+			if (system("vanta-monitors forget >/dev/null 2>&1")) toast("No pude olvidarlo%s", "");
+			load_profile();
+			ui->dirty = true;
+		}
+	}
+	cy += 12;
+	ui_text(ui, ui->font_small, CX, cy, "Si tu autostart.sh llama a wlr-randr, quítalo: vanta-autostart ya acomoda las pantallas.", ui->th.dim, CW);
 	cy += 24;
 }
 
 /* wifi / bluetooth encendidos: se pregunta una vez cada 5 s como mucho, no en
- * cada redibujo (son procesos: nmcli y bluetoothctl) */
-static struct { const char *cmd; time_t at; bool ok; } probes[4];
+ * cada redibujo (son procesos: nmcli y bluetoothctl), y sin esperarlos: la
+ * respuesta llega en idle() */
+typedef struct { const char *cmd; time_t at; bool ok, known, running, stale; UiJob job; } Probe;
+static Probe probes[4];
 
-static bool *
+static Probe *
 cmd_ok(const char *cmd)
 {
 	int i = 0;
 	while (i < 3 && probes[i].cmd && probes[i].cmd != cmd) i++;
-	time_t now = time(NULL);
-	if (probes[i].cmd != cmd || now - probes[i].at >= 5) {
-		probes[i].cmd = cmd;
-		probes[i].ok = system(cmd) == 0;
-		probes[i].at = now;
+	Probe *p = &probes[i];
+	if (!p->running && (p->cmd != cmd || time(NULL) - p->at >= 5)) {
+		p->cmd = cmd;
+		p->at = time(NULL);
+		p->stale = false;
+		p->running = ui_job_start(&p->job, cmd, NULL);
 	}
-	return &probes[i].ok;
+	return p;
+}
+
+/* true mientras quede alguna pregunta en el aire */
+static bool
+probes_poll(Ui *ui)
+{
+	bool busy = false;
+	for (int i = 0; i < 4; i++) {
+		Probe *p = &probes[i];
+		if (!p->running) continue;
+		if (!ui_job_done(&p->job)) { busy = true; continue; }
+		p->running = false;
+		if (p->stale) continue;	/* lo cambiaste mientras tanto */
+		p->ok = p->job.rc == 0;
+		p->known = true;
+		ui->dirty = true;
+	}
+	return busy;
 }
 
 static void
@@ -1375,33 +1497,40 @@ sys_row(Ui *ui, const char *label, const char *desc, bool available, const char 
 {
 	Rect c = row(ui, label, available ? desc : "No instalado");
 	if (!available) return;
-	bool *live = conf_key ? NULL : cmd_ok(probe);
-	bool v = live ? *live : conf_get_int(conf_key, def) != 0;
+	Probe *live = conf_key ? NULL : cmd_ok(probe);
+	if (live && !live->known) return;	/* aún no contesta */
+	bool v = live ? live->ok : conf_get_int(conf_key, def) != 0;
 	if (ui_toggle(ui, c, &v)) {
-		if (live) *live = v;
+		if (live) { live->ok = v; live->at = time(NULL); live->stale = live->running; }
 		if (conf_key) conf_set(conf_key, v ? "1" : "0");	/* antes: lo que arranca lee la config */
 		ui_spawn(v ? on : off);
 	}
 }
 
-/* guarda la ciudad y la busca (un par de segundos, solo al pulsar) */
+/* guarda la ciudad y la busca: usa la red, así que en segundo plano (idle
+ * recoge la respuesta). Los widgets se reinician desde la misma orden, aunque
+ * cierres Ajustes antes */
 static void
 apply_city(void)
 {
-	char q[4 * FIELD], cmd[4 * FIELD + 40], out[200];
-	size_t o = 0;
+	char q[4 * FIELD], cmd[4 * FIELD + 128];
+	if (s.city_busy) return;
 	trim(s.city);
-	for (const char *c = s.city; *c && o < sizeof q - 5; c++) {
-		if (*c == '\'') { memcpy(q + o, "'\\''", 4); o += 4; } else q[o++] = *c;
-	}
-	q[o] = 0;
-	snprintf(cmd, sizeof cmd, "vanta-weather set '%s' 2>&1", q);
-	int rc = ui_run_cmd(cmd, out, sizeof out);
+	ui_shq(q, sizeof q, s.city);
+	snprintf(cmd, sizeof cmd, "vanta-weather set %s 2>&1; r=$?; vanta-widgets </dev/null >/dev/null 2>&1 & exit $r", q);
+	snprintf(s.city_q, sizeof s.city_q, "%s", s.city);
+	s.city_busy = ui_job_start(&s.city_job, cmd, NULL);
+	if (!s.city_busy) toast("No se pudo%s", "");
+}
+
+static void
+city_done(void)
+{
 	conf_load();
 	load_place();
-	trim(out);
-	toast(rc ? "%s" : *s.city ? "Clima de %s" : "Clima apagado%s", rc || *s.city ? out : "");
-	ui_spawn("exec vanta-widgets");
+	trim(s.city_job.out);
+	int rc = s.city_job.rc;
+	toast(rc ? "%s" : *s.city_q ? "Clima de %s" : "Clima apagado%s", rc ? s.city_job.out : s.city_q);
 }
 
 static void
@@ -1472,7 +1601,7 @@ page_widgets(Ui *ui)
 			     && (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter);
 		if (enter) ui->key = 0;
 		/* Intro sin cambios no busca ni guarda; el botón sí, para reintentar */
-		if (ui_button(ui, R(c.x + c.w - 90, c.y + 2, 90, 32), "Buscar", false)
+		if (ui_button(ui, R(c.x + c.w - 90, c.y + 2, 90, 32), s.city_busy ? "Buscando…" : "Buscar", false)
 		    || (enter && strcmp(s.city, saved("WEATHER_CITY")))) {
 			ui->key = 0;
 			apply_city();
@@ -1486,13 +1615,13 @@ page_system(Ui *ui)
 	page_widgets(ui);
 	section(ui, "CONEXIONES");
 	sys_row(ui, "Wi-Fi", "nmcli radio wifi", s.has[H_NMCLI],
-		"nmcli radio wifi | grep -q enabled", "nmcli radio wifi on", "nmcli radio wifi off", NULL, 0);
+		"timeout 3 nmcli radio wifi | grep -q enabled", "nmcli radio wifi on", "nmcli radio wifi off", NULL, 0);
 	{
 		Rect c = row(ui, "Redes", "Elegir red en nmtui");
 		if (ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Abrir", false)) in_terminal("nmtui");
 	}
 	sys_row(ui, "Bluetooth", "bluetoothctl power", s.has[H_BT],
-		"bluetoothctl show | grep -q 'Powered: yes'", "bluetoothctl power on", "bluetoothctl power off", NULL, 0);
+		"timeout 3 bluetoothctl show | grep -q 'Powered: yes'", "bluetoothctl power on", "bluetoothctl power off", NULL, 0);
 	if (s.has[H_BT]) {
 		Rect c = row(ui, "Audífonos", "MAC para conectar con un clic");
 		if (ui_input(ui, R(c.x, c.y, c.w - 130, 36), s.bt_mac, sizeof s.bt_mac, "AA:BB:CC:DD:EE:FF") && !ui->focus
@@ -1605,11 +1734,12 @@ any_file(const char *list)
 static void
 load_deps(void)
 {
-	char sh[1024] = "", out[1024] = "";
+	char sh[1024] = "";
 	size_t o = 0;
+	if (s.deps_busy) return;
 	for (int i = 0; i < NDEPS; i++) {
 		const char *c = deps[i].check;
-		dep_ok[i] = 0;
+		dep_ok[i] = !strncmp(c, "pc:", 3) || !strcmp(c, "font") ? -1 : 0;	/* -1 = revisando */
 		if (!strncmp(c, "bin:", 4)) {
 			char b[128];
 			snprintf(b, sizeof b, "%s", c + 4);
@@ -1627,20 +1757,27 @@ load_deps(void)
 			o += (size_t)snprintf(sh + o, sizeof sh - o, "pkg-config --exists %s 2>/dev/null && echo 'pc:%s';", c + 3, c + 3);
 	}
 	snprintf(sh + o, sizeof sh - o, "fc-list 2>/dev/null | grep -q 'Symbols Nerd Font' && echo font; :");
-	ui_run_cmd(sh, out, sizeof out);
-	for (int i = 0; i < NDEPS; i++) {
-		const char *c = deps[i].check;
-		if (!strncmp(c, "pc:", 3) || !strcmp(c, "font")) {
-			char line[64];
-			snprintf(line, sizeof line, "%s\n", c);
-			dep_ok[i] = strstr(out, line) != NULL;
-		}
-	}
+	/* pkg-config y fc-list tardan: en segundo plano */
+	s.deps_busy = ui_job_start(&s.deps_job, sh, NULL);
+	for (int i = 0; !s.deps_busy && i < NDEPS; i++) if (dep_ok[i] < 0) dep_ok[i] = 0;
 	char osr[2048] = "";
 	FILE *f = fopen("/etc/os-release", "r");
 	if (f) { size_t n = fread(osr, 1, sizeof osr - 1, f); osr[n] = 0; fclose(f); }
 	is_gentoo = strstr(osr, "\nID=gentoo") || !strncmp(osr, "ID=gentoo", 9) || strstr(osr, "ID_LIKE=gentoo") || strstr(osr, "ID=funtoo");
 	deps_loaded = true;
+}
+
+static void
+deps_done(void)
+{
+	for (int i = 0; i < NDEPS; i++) {
+		const char *c = deps[i].check;
+		if (!strncmp(c, "pc:", 3) || !strcmp(c, "font")) {
+			char line[64];
+			snprintf(line, sizeof line, "%s\n", c);
+			dep_ok[i] = strstr(s.deps_job.out, line) != NULL;
+		}
+	}
 }
 
 static void
@@ -1650,14 +1787,16 @@ page_deps(Ui *ui)
 	int miss[3] = { 0 };
 	for (int i = 0; i < NDEPS; i++) if (!dep_ok[i]) miss[deps[i].kind]++;
 	char sum[160];
-	if (!miss[D_BUILD] && !miss[D_NEED])
+	if (s.deps_busy)
+		snprintf(sum, sizeof sum, "Revisando…");
+	else if (!miss[D_BUILD] && !miss[D_NEED])
 		snprintf(sum, sizeof sum, "Tienes todo lo obligatorio. Opcionales que faltan: %d (solo se apaga lo suyo).", miss[D_OPT]);
 	else
 		snprintf(sum, sizeof sum, "Faltan %d obligatoria%s y %d opcional%s.", miss[D_BUILD] + miss[D_NEED],
 			 miss[D_BUILD] + miss[D_NEED] == 1 ? "" : "s", miss[D_OPT], miss[D_OPT] == 1 ? "" : "es");
 	ui_text(ui, ui->font, CX, cy, sum, miss[D_BUILD] + miss[D_NEED] ? ui->th.warn : ui->th.fg, CW - 330);
 	if (ui_button(ui, R(CX + CW - 150, cy - 6, 150, 32), "Revisar de nuevo", false)) load_deps();
-	if (miss[0] + miss[1] + miss[2] &&
+	if (!s.deps_busy && miss[0] + miss[1] + miss[2] &&
 	    ui_button(ui, R(CX + CW - 320, cy - 6, 160, 32), is_gentoo ? "Copiar emerge" : "Copiar lista", true)) {
 		/* lo que falta, para pegarlo en la terminal */
 		char cmd[2048];
@@ -1683,15 +1822,15 @@ page_deps(Ui *ui)
 		section(ui, titles[k]);
 		for (int i = 0; i < NDEPS; i++) {
 			if (deps[i].kind != k) continue;
-			bool ok = dep_ok[i];
-			uint32_t col = ok ? ui->th.accent : k == D_OPT ? ui->th.dim : ui->th.warn;
-			ui_text_in(ui, ui->font_icon, R(CX + 4, cy, 24, 40), ok ? "\U000f012c" : "\U000f0156", col, 0);
+			bool wait = dep_ok[i] < 0, ok = dep_ok[i] > 0;
+			uint32_t col = ok ? ui->th.accent : k == D_OPT || wait ? ui->th.dim : ui->th.warn;
+			ui_text_in(ui, ui->font_icon, R(CX + 4, cy, 24, 40), wait ? "…" : ok ? "\U000f012c" : "\U000f0156", col, 0);
 			ui_text(ui, ui->font, CX + 36, cy + 2, deps[i].name, ok ? ui->th.fg : col, 260);
 			ui_text(ui, ui->font_small, CX + 36, cy + 22, deps[i].what, ui->th.dim, 300);
-			const char *st = ok ? "instalada" : k == D_OPT ? "no instalada" : "falta";
+			const char *st = wait ? "revisando…" : ok ? "instalada" : k == D_OPT ? "no instalada" : "falta";
 			int sw = ui_text_width(ui->font_small, st);
 			ui_text(ui, ui->font_small, CX + CW - sw - 8, cy + 4, st, ok ? ui->th.dim : col, 0);
-			if (!ok && is_gentoo) {
+			if (!ok && !wait && is_gentoo) {
 				const char *pk = deps[i].gentoo;
 				int pw = ui_text_width(ui->font_small, pk);
 				ui_text(ui, ui->font_small, CX + CW - pw - 8, cy + 22, pk, ui->th.dim, 0);
@@ -1720,9 +1859,13 @@ paragraph(Ui *ui, struct fcft_font *f, int x, int y, int w, const char *txt, uin
 			if (fit && ui_text_width(f, l) > w) break;
 			n = fit = e;
 		}
-		if (!fit) fit = MIN(strlen(txt), sizeof l - 1);
-		memcpy(l, txt, fit);
-		l[fit] = 0;
+		if (!fit) {	/* una palabra enorme: se parte sin romper un carácter */
+			ui_utf8_copy(l, sizeof l, txt, false);
+			if (!(fit = strlen(l))) break;
+		} else {
+			memcpy(l, txt, fit);
+			l[fit] = 0;
+		}
 		ui_text(ui, f, x, y, l, c, 0);
 		y += f->height + 3;
 		txt += fit;
@@ -1756,6 +1899,7 @@ changelog(Ui *ui)
 	for (const char *l = txt; *l; l += strcspn(l, "\n"), l += *l == '\n') {
 		char b[1024];
 		snprintf(b, sizeof b, "%.*s", (int)strcspn(l, "\n"), l);
+		ui_utf8_copy(b, sizeof b, b, false);
 		if (!strncmp(b, "## ", 3)) {
 			if (++v == MAX_VER) break;
 			char *date = strrchr(b, '('), *name = strstr(b, " · ");
@@ -1789,11 +1933,10 @@ page_credits(Ui *ui)
 	section(ui, "ACTUALIZACIONES");
 	{
 		Rect c = row(ui, "Repositorio", *s.update_info ? s.update_info : conf_get("VANTA_DIR", "~/.local/share/vanta"));
-		if (ui_button(ui, R(c.x + c.w - 300, c.y + 2, 140, 32), "Buscar", false)) {
-			char out[160];
-			ui_run_cmd("vanta-update check 2>&1 | tail -n 1", out, sizeof out);
-			trim(out);
-			snprintf(s.update_info, sizeof s.update_info, "%s", *out ? out : "Sin respuesta");
+		if (ui_button(ui, R(c.x + c.w - 300, c.y + 2, 140, 32), s.updating ? "Buscando…" : "Buscar", false) && !s.updating) {
+			s.updating = ui_job_start(&s.update_job, "vanta-update check 2>&1 | tail -n 1", NULL);
+			snprintf(s.update_info, sizeof s.update_info, "%s", s.updating ? "Buscando…" : "No se pudo");
+			ui->dirty = true;
 		}
 		if (ui_button(ui, R(c.x + c.w - 150, c.y + 2, 150, 32), "Actualizar", true))
 			in_terminal("vanta-update");
@@ -1935,9 +2078,12 @@ frame(Ui *ui, void *data)
 		ui_rect(ui, r, 16, t->fg | 0xff);
 		ui_text_in(ui, ui->font_small, r, s.msg, t->bg | 0xff, 0);
 	}
-	if (s.keys_dirty && s.tab != T_KEYS) {
-		save_keys();
-		toast("Atajos guardados (usa Aplicar para recompilar dwl)%s", "");
+	/* al salir de la pestaña se guardan; si falla, no se reintenta en cada dibujo */
+	if (s.tab == T_KEYS) s.keys_failed = false;
+	else if (s.keys_dirty && !s.keys_failed) {
+		s.keys_failed = !save_keys();
+		toast(s.keys_failed ? "No pude guardar los atajos%s" : "Atajos guardados (usa Aplicar para recompilar dwl)%s", "");
+		ui->dirty = true;
 	}
 }
 
@@ -1948,10 +2094,32 @@ idle(Ui *ui, void *data)
 	(void)data;
 	if (got_term) { ui_quit(ui); return 0; }
 	if (s.scr_until) { ui->dirty = true; if (mono() >= s.scr_until) undo_outputs(); return 500; }
-	if (!*s.msg) return -1;
-	long left = 5 - (long)(time(NULL) - s.msg_t);
-	if (left <= 0) { s.msg[0] = 0; ui->dirty = true; return -1; }
-	return (int)(left * 1000);
+	bool busy = probes_poll(ui);
+	if (s.updating) {
+		if (!ui_job_done(&s.update_job)) busy = true;
+		else {
+			s.updating = false;
+			trim(s.update_job.out);
+			ui_utf8_copy(s.update_info, sizeof s.update_info,
+				     *s.update_job.out ? s.update_job.out : "Sin respuesta", false);
+			ui->dirty = true;
+		}
+	}
+	if (s.city_busy) {
+		if (!ui_job_done(&s.city_job)) busy = true;
+		else { s.city_busy = false; city_done(); ui->dirty = true; }
+	}
+	if (s.deps_busy) {
+		if (!ui_job_done(&s.deps_job)) busy = true;
+		else { s.deps_busy = false; deps_done(); ui->dirty = true; }
+	}
+	int wait = -1;
+	if (*s.msg) {
+		long left = 5 - (long)(time(NULL) - s.msg_t);
+		if (left <= 0) { s.msg[0] = 0; ui->dirty = true; }
+		else wait = (int)(left * 1000);
+	}
+	return busy && (wait < 0 || wait > 60) ? 60 : wait;
 }
 
 int

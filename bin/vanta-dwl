@@ -60,7 +60,6 @@ function quoted(s,   out, n, a, i) {
 	}
 	return out
 }
-BEGIN { gsub(/[+]/, "\\+", taken) }
 FNR == 1 { file++ }
 # pass 1: collect static const char *name[] = { ... };
 file == 1 {
@@ -85,7 +84,7 @@ inkeys && /^};/ { inkeys = 0 }
 		i = index(l, ","); fn = trim(substr(l, 1, i - 1)); arg = trim(substr(l, i + 1))
 		ok = key ~ /^XKB_KEY_/
 		sub(/^XKB_KEY_/, "", key)
-		combo = ""
+		combo = ""; badmod = 0
 		n = split(mods, m, "|")
 		for (j = 1; j <= n; j++) {
 			t = trim(m[j])
@@ -95,7 +94,7 @@ inkeys && /^};/ { inkeys = 0 }
 			else if (t == "WLR_MODIFIER_ALT") t = "ALT"
 			else if (t == "WLR_MODIFIER_LOGO") t = "SUPER"
 			else if (t == "0") continue
-			else ok = 0
+			else { ok = 0; badmod = 1 }
 			combo = combo t "+"
 		}
 		if (combo ~ /SHIFT/ && key ~ /^[A-Z]$/) key = tolower(key)
@@ -115,7 +114,7 @@ inkeys && /^};/ { inkeys = 0 }
 		else if (v ~ /^[-+]?[0-9.]+f?$/) { sub(/f$/, "", v); act = fn " " v }
 		else ok = 0
 		if (ok) conv = sprintf("%-24s %s", combo, act)
-		else if (key != "" && (" " taken " ") ~ (" " combo " ")) conv = "taken"
+		else if (key != "" && !badmod && index(" " taken " ", " " combo " ")) conv = "taken"
 	}
 	if (mode == "conf") { if (conv != "" && conv != "taken") print conv }
 	else if (conv != "") print "// VANTA (ahora en keys.conf): " $0
@@ -555,13 +554,37 @@ cmd_header() {
 	gen_look
 }
 
+# si apply falla antes de compilar, todo vuelve a como estaba (tu keys.conf de
+# ~/.config no se toca)
+restore() {
+	undo=
+	bad=0
+	for f in keys.h look.h keys.conf; do
+		if [ -e "$tmp/prev/$f" ]; then
+			cmp -s "$tmp/prev/$f" "$SYS_DIR/$f" || $SUDO install -m 0644 "$tmp/prev/$f" "$SYS_DIR/$f" || bad=1
+		elif [ -e "$SYS_DIR/$f" ]; then
+			$SUDO rm -f "$SYS_DIR/$f" || bad=1
+		fi
+	done
+	[ -n "$had_dir" ] || [ ! -d "$SYS_DIR" ] || $SUDO rmdir "$SYS_DIR" 2>/dev/null || true
+	if [ -n "$created" ]; then
+		rm -f "$SAVED" || bad=1
+	else
+		# si era un enlace (dotfiles), vuelve a serlo
+		[ -z "$saved_link" ] || [ -L "$SAVED" ] || $as ln -sfn "$saved_link" "$SAVED" || bad=1
+		cmp -s "$tmp/prev/config.h" "$SAVED" || $as cp "$tmp/prev/config.h" "$SAVED" || bad=1
+	fi
+	return $bad
+}
+
 # compila como tu usuario e instala solo si compiló. clean: make no mira los .h de /etc/vanta
+# Devuelve 2 si compiló pero no se pudo instalar.
 build_src() {
 	[ -n "$DWL_SRC" ] || { $SUDO emerge -1 gui-wm/dwl; return; }
 	make -C "$DWL_SRC" clean >/dev/null && make -C "$DWL_SRC" || return 1
 	# primero sin privilegios (PREFIX tuyo); si no se puede, con sudo o doas
 	make -C "$DWL_SRC" install >/dev/null 2>&1 && return 0
-	[ -n "$SUDO" ] && $SUDO make -C "$DWL_SRC" install
+	[ -n "$SUDO" ] && $SUDO make -C "$DWL_SRC" install || return 2
 }
 
 cmd_apply() {
@@ -576,8 +599,10 @@ cmd_apply() {
 	[ "$(id -u)" = 0 ] || [ -n "$SUDO" ] || { echo "No encuentro sudo ni doas; los necesito para escribir en $SYS_DIR."; exit 1; }
 	cmd_init
 	# después de init: un config.h recién copiado no tiene atajos tuyos que importar
+	created=
 	if [ -n "$DWL_SRC" ] && [ ! -e "$DWL_SRC/config.h" ]; then
 		cp "$DWL_SRC/config.def.h" "$DWL_SRC/config.h" || exit 1
+		created=1
 		echo "Creé $DWL_SRC/config.h desde config.def.h"
 	fi
 	if ! find_saved; then
@@ -590,14 +615,13 @@ cmd_apply() {
 		exit 1
 	fi
 	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT
+	undo=
+	trap 'rc=$?; [ -z "$undo" ] || restore || echo "No pude restaurar todo lo de antes." >&2; rm -rf "$tmp"; exit $rc' EXIT
+	trap 'exit 1' HUP INT TERM
 	awk "$GEN_AWK" "$KEYS" > "$tmp/keys.h"
 	gen_look > "$tmp/look.h"
-	patch_config "$SAVED" > "$tmp/config.h" || exit 1
+	patch_config "$SAVED" > "$tmp/config.h" || { [ -z "$created" ] || rm -f "$SAVED"; exit 1; }
 
-	$SUDO install -D -m 0644 "$tmp/keys.h" "$SYS_DIR/keys.h"
-	$SUDO install -m 0644 "$tmp/look.h" "$SYS_DIR/look.h"
-	$SUDO install -m 0644 "$KEYS" "$SYS_DIR/keys.conf"
 	# tu carpeta (o sin emerge, un archivo tuyo) se escribe sin privilegios
 	as=$SUDO
 	if [ -n "$DWL_SRC" ]; then
@@ -605,26 +629,52 @@ cmd_apply() {
 	elif [ -w "$SAVED" ] && ! command -v emerge >/dev/null 2>&1; then
 		as=
 	fi
+	# copia de lo que hay ahora, para volver si algo falla
+	mkdir "$tmp/prev"
+	had_dir=; [ ! -d "$SYS_DIR" ] || had_dir=1
+	for f in keys.h look.h keys.conf; do
+		[ ! -e "$SYS_DIR/$f" ] || cp "$SYS_DIR/$f" "$tmp/prev/$f"
+	done
+	saved_link=; [ ! -L "$SAVED" ] || saved_link=$(readlink "$SAVED")
+	cp "$SAVED" "$tmp/prev/config.h"
+	undo=1
+
+	$SUDO install -D -m 0644 "$tmp/keys.h" "$SYS_DIR/keys.h"
+	$SUDO install -m 0644 "$tmp/look.h" "$SYS_DIR/look.h"
+	$SUDO install -m 0644 "$KEYS" "$SYS_DIR/keys.conf"
 	if ! cmp -s "$tmp/config.h" "$SAVED"; then
 		[ -e "$SAVED.vanta-bak" ] || $as cp "$SAVED" "$SAVED.vanta-bak"
 		echo "Enganchando $SAVED (copia original en $SAVED.vanta-bak)"
 		$as install -m 0644 "$tmp/config.h" "$SAVED"
 	fi
 	if [ -z "$DWL_SRC" ] && ! command -v emerge >/dev/null 2>&1; then
+		undo=	# aquí compilas tú: el config.h queda enganchado
 		vanta-notify "Vanta" "config.h listo. Falta compilar dwl." || true
 		echo "Aquí no hay emerge: compila e instala dwl con ese config.h,"
 		echo "o pon DWL_SRC en $CONF y Vanta lo hace solo."
 		return 0
 	fi
 	echo "Recompilando dwl…"
-	if build_src; then
+	rc=0; build_src || rc=$?
+	if [ $rc = 0 ]; then
+		undo=
 		vanta-notify "Vanta" "dwl recompilado. Vuelve a entrar a la sesión para ver los cambios." || true
 		echo "Listo. Cierra sesión y vuelve a entrar a dwl."
+	elif [ $rc = 2 ]; then
+		undo=	# compiló: la configuración nueva se queda
+		vanta-notify -u critical "Vanta" "dwl compiló, pero no se pudo instalar." || true
+		echo "dwl compiló, pero falló la instalación. Repite: ${SUDO:+$SUDO }make -C \"$DWL_SRC\" install"
+		exit 1
 	else
-		vanta-notify -u critical "Vanta" "Falló la compilación de dwl. Tu dwl actual sigue igual." || true
-		echo "Falló la compilación. Tu dwl instalado no cambió."
-		q=; [ -z "$DWL_SRC" ] || q='"'
-		echo "Para volver al config original: ${as:+$as }cp $q$SAVED.vanta-bak$q $q$SAVED$q"
+		if restore; then
+			echo "Falló la compilación. Dejé la configuración como estaba; tu dwl instalado no cambió."
+			vanta-notify -u critical "Vanta" "Falló la compilación de dwl. Todo sigue como antes." || true
+		else
+			echo "Falló la compilación y no pude restaurar todo. Tu dwl instalado no cambió."
+			q=; [ -z "$DWL_SRC" ] || q='"'
+			echo "Para volver al config original: ${as:+$as }cp $q$SAVED.vanta-bak$q $q$SAVED$q"
+			vanta-notify -u critical "Vanta" "Falló la compilación de dwl. Tu dwl actual sigue igual." || true
+		fi
 		exit 1
 	fi
 }

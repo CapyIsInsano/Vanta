@@ -304,8 +304,9 @@ main(int argc, char **argv)
 	const char *xc = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
 	if (xc && *xc) snprintf(a.cache, sizeof a.cache, "%s/vanta/thumbs", xc);
 	else snprintf(a.cache, sizeof a.cache, "%s/.cache/vanta/thumbs", home ? home : "/tmp");
-	char mk[600];
-	snprintf(mk, sizeof mk, "mkdir -p '%s'", a.cache);
+	char mk[2100], q[2048];
+	ui_shq(q, sizeof q, a.cache);
+	snprintf(mk, sizeof mk, "mkdir -p %s", q);
 	if (system(mk)) {}
 	scan(&a);
 	ui_run(&ui, frame, idle, &a);

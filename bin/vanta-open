@@ -5,7 +5,15 @@ TERMINAL=kitty BROWSER=firefox FILES=pcmanfm EDITOR_APP='vanta-open terminal -e 
 [ -r "$CONF" ] && . "$CONF"
 what=$1; [ $# -gt 0 ] && shift
 case $what in
-	terminal) exec sh -c "$TERMINAL \"\$@\"" sh "$@" ;;
+	terminal)
+		# el programa es la primera palabra que no sea VAR=valor
+		bin=$(eval "set -- $TERMINAL"
+			while [ $# -gt 0 ]; do case $1 in *=*) shift ;; *) break ;; esac; done
+			printf '%s' "${1:-}")
+		command -v "$bin" >/dev/null 2>&1 || {
+			vanta-notify -u critical "Terminal" "No encuentro '${bin:-$TERMINAL}'. Elige otra en Ajustes > Apps."
+			exit 127; }
+		exec sh -c "$TERMINAL \"\$@\"" sh "$@" ;;
 	browser)  exec sh -c "$BROWSER \"\$@\"" sh "$@" ;;
 	files)    exec sh -c "$FILES \"\$@\"" sh "$@" ;;
 	editor)   exec sh -c "$EDITOR_APP \"\$@\"" sh "$@" ;;

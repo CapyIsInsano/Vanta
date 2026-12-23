@@ -3,6 +3,10 @@
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 LOCK_MINUTES=10
 [ -r "$CONF" ] && . "$CONF"
+# minutos: entero mayor que 0 (sin ceros delante, que $(( )) los lee en octal)
+case $LOCK_MINUTES in *[!0-9]*|??????*) LOCK_MINUTES=10 ;; esac
+while :; do case $LOCK_MINUTES in 0*) LOCK_MINUTES=${LOCK_MINUTES#0} ;; *) break ;; esac; done
+LOCK_MINUTES=${LOCK_MINUTES:-10}
 pkill -x -u "$(id -u)" swayidle
 t=$((LOCK_MINUTES * 60))
 exec swayidle -w \

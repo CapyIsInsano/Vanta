@@ -35,35 +35,54 @@ panel_output() { # nombre de la salida interna (eDP-1…), si wlr-randr está
 }
 
 detect() {
-	: > "$DDC.tmp"
+	t=$DDC.tmp.$$
+	: > "$t"
 	if has ddcutil; then
 		ddcutil detect --brief 2>/dev/null | awk '
 			/^Display [0-9]+/ { if (n != "") print n "\t" out "\t" model; n = $2; out = ""; model = "" }
 			/DRM connector:/ { out = $3; sub(/^card[0-9]+-/, "", out) }
 			/Monitor:/ { split($2, m, ":"); model = m[2]; if (model == "") model = $2 }
-			END { if (n != "") print n "\t" out "\t" model }' > "$DDC.tmp"
+			END { if (n != "") print n "\t" out "\t" model }' > "$t"
 	fi
-	mv "$DDC.tmp" "$DDC"
+	mv "$t" "$DDC"
 }
 
 ddc_get() { # N -> "porcentaje máximo" (leído del monitor y guardado)
 	r=$(ddcutil --display "$1" getvcp 10 --brief 2>/dev/null) || return 1
 	set -- "$1" $r                      # N VCP 10 C actual máximo
-	[ "$5" -gt 0 ] 2>/dev/null || return 1
-	save "$1" $(( $5 * 100 / $6 )) "$6"
-	echo "$(( $5 * 100 / $6 )) $6"
+	# 0 es un brillo válido; el máximo tiene que ser mayor que 0
+	case ${5:-} in ''|*[!0-9]*) return 1 ;; esac
+	case ${6:-} in ''|*[!0-9]*) return 1 ;; esac
+	[ "$6" -gt 0 ] || return 1
+	# si mientras se leía una tecla ya guardó un valor, ese es el más nuevo
+	lock
+	v=$(lookup "$1")
+	[ -n "$v" ] || { v="$(( $5 * 100 / $6 )) $6"; write "$1" "${v% *}" "$6"; }
+	unlock
+	echo "$v"
+}
+
+# candado solo para leer-sumar-guardar, nunca mientras habla ddcutil. El núcleo
+# lo suelta si el proceso muere. Sin flock se sigue sin candado.
+lock() { has flock || return 0; exec 8> "$RUN/vanta-bright.vals.lock"; flock 8; }
+unlock() { exec 8>&-; }
+
+lookup() { # N -> "porcentaje máximo" guardado, o nada
+	awk -v n="$1" -F '\t' '$1 == n { print $2 " " $3; exit }' "$VALS" 2>/dev/null
 }
 
 cached() { # N -> "porcentaje máximo" sin tocar el monitor si ya se conoce
-	v=$(awk -v n="$1" -F '\t' '$1 == n { print $2 " " $3 }' "$VALS" 2>/dev/null)
+	v=$(lookup "$1")
 	[ -n "$v" ] && { echo "$v"; return 0; }
 	ddc_get "$1"
 }
 
-save() { # N porcentaje máximo
-	{ awk -v n="$1" -F '\t' '$1 != n' "$VALS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } > "$VALS.tmp"
-	mv "$VALS.tmp" "$VALS"
+write() { # N porcentaje máximo (con el candado puesto)
+	{ awk -v n="$1" -F '\t' '$1 != n' "$VALS" 2>/dev/null; printf '%s\t%s\t%s\n' "$1" "$2" "$3"; } > "$VALS.tmp.$$"
+	mv "$VALS.tmp.$$" "$VALS"
 }
+
+save() { lock; write "$@"; unlock; } # N porcentaje máximo
 
 # aplica el último valor guardado; si llegan muchas teclas seguidas, solo una
 # instancia habla con el monitor y siempre termina en el valor más nuevo
@@ -85,6 +104,10 @@ ddc_apply() { # N  (corre como proceso propio: "vanta-bright apply N")
 		done_v=$2
 	done
 	rm -rf "$l"
+	trap - EXIT INT TERM
+	# una tecla pudo guardar otro valor justo antes de soltar el candado
+	set -- "$1" $(lookup "$1")
+	[ -z "${2:-}" ] || [ "$2" = "$done_v" ] || ddc_apply "$1"
 }
 
 clamp() { v=$1; [ "$v" -lt 1 ] && v=1; [ "$v" -gt 100 ] && v=100; echo "$v"; }
@@ -135,9 +158,17 @@ case $1 in
 				pct=$(panel_pct) ;;
 			ddc:*)
 				n=${id#ddc:}
-				v=$(cached "$n"); cur=${v%% *}; max=${v##* }
-				if [ "$1" = up ]; then pct=$(clamp $(( ${cur:-50} + STEP ))); else pct=$(clamp $(( ${cur:-50} - STEP ))); fi
-				save "$n" "$pct" "${max:-100}"     # ya, para que la siguiente tecla parta de aquí
+				# sin saber el brillo actual no se cambia a ciegas
+				v=$(cached "$n") || {
+					echo "vanta-bright: no pude leer el brillo del monitor $n" >&2
+					vanta-notify "Brillo" "No pude leer el brillo del monitor $n." 2>/dev/null
+					exit 1; }
+				lock
+				w=$(lookup "$n"); v=${w:-$v}	# otra tecla pudo cambiarlo
+				cur=${v%% *}; max=${v##* }
+				if [ "$1" = up ]; then pct=$(clamp $(( cur + STEP ))); else pct=$(clamp $(( cur - STEP ))); fi
+				write "$n" "$pct" "$max"     # ya, para que la siguiente tecla parta de aquí
+				unlock
 				"$0" apply "$n" >/dev/null 2>&1 & ;;
 		esac
 		[ "$OSD" = 1 ] && [ "$MODULE_VOLUME" != 0 ] && has vanta-osd && { vanta-osd brightness ${pct:+"$pct"} >/dev/null 2>&1 & }

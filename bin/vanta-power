@@ -23,12 +23,25 @@ if [ -z "$act" ]; then
 		*Apagar) act=poweroff ;;
 		*) exit 0 ;;
 	esac
+	# desde el menú, lo que cierra la sesión se confirma ("Cancelar" primero).
+	# Las órdenes directas no preguntan: popup.c ya confirmó.
+	case $act in
+		logout|reboot|poweroff)
+			q='cerrar sesión'; [ "$act" = reboot ] && q=reiniciar; [ "$act" = poweroff ] && q=apagar
+			sure=$(printf '%s\n' '󰜺  Cancelar' "${choice%% *}  Sí, $q" |
+				vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder "¿Seguro?") || exit 0
+			case $sure in *"Sí, $q") ;; *) exit 0 ;; esac ;;
+	esac
 fi
 
 case $act in
 	lock) exec vanta-lock ;;
 	logout) pkill -x -u "$(id -u)" dwl; exit ;;
-	suspend) vanta-lock; sleep 0.4 ;;   # vanta-lock vuelve cuando ya bloqueó
+	suspend)	# vanta-lock vuelve cuando ya bloqueó; sin bloqueo no se suspende
+		vanta-lock || {
+			vanta-notify -u critical "No se pudo suspender" "No se pudo bloquear la pantalla."
+			exit 1; }
+		sleep 0.4 ;;
 	reboot|poweroff) ;;
 	*) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

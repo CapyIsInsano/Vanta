@@ -45,7 +45,8 @@ typedef struct {
 } Buffer;
 
 typedef struct {
-	struct wl_output *o;
+	struct wl_output *o;	/* NULL = free slot (unplugged) */
+	uint32_t id;		/* its registry name */
 	char name[64];
 	struct zxdg_output_v1 *x;
 	Rect r;
@@ -916,6 +917,26 @@ ui_load_image(const char *path, int tw, int th)
 	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8r8g8b8, tw, th, out, tw * 4);
 	pixman_image_set_destroy_function(img, free_bits, out);
 	return img;
+}
+
+void
+ui_utf8_copy(char *out, size_t cap, const char *in, bool dots)
+{
+	if (!cap) return;
+	size_t n = strlen(in);
+	bool cut = n >= cap;
+	if (cut) {
+		dots = dots && cap > 3;
+		n = cap - 1 - (dots ? 3 : 0);
+	}
+	/* the last character, whole or not at all (also for text cut by someone else) */
+	size_t i = n;
+	while (i && n - i < 3 && (in[i - 1] & 0xc0) == 0x80) i--;
+	unsigned char c = i ? (unsigned char)in[i - 1] : 0;
+	if (c >= 0xc0 && n - (i - 1) < (size_t)(c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2)) n = i - 1;
+	memmove(out, in, n);
+	if (cut && dots) { memcpy(out + n, "\u2026", 3); n += 3; }
+	out[n] = 0;
 }
 
 int
@@ -1798,11 +1819,18 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 		p->shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
 	else if (!strcmp(iface, zwlr_layer_shell_v1_interface.name))
 		p->layer_shell = wl_registry_bind(r, name, &zwlr_layer_shell_v1_interface, MIN(ver, 4));
-	else if (!strcmp(iface, wl_output_interface.name) && p->nouts < 8 && ver >= 4) {
-		p->outs[p->nouts].ui = ui;
-		p->outs[p->nouts].o = wl_registry_bind(r, name, &wl_output_interface, 4);
-		wl_output_add_listener(p->outs[p->nouts].o, &out_listener, &p->outs[p->nouts]);
-		p->nouts++;
+	else if (!strcmp(iface, wl_output_interface.name) && ver >= 4) {
+		int k = 0;	/* the slot of an unplugged one first */
+		while (k < p->nouts && p->outs[k].o) k++;
+		if (k == (int)(sizeof p->outs / sizeof *p->outs)) return;
+		if (k == p->nouts) p->nouts++;
+		Out *out = &p->outs[k];
+		*out = (Out){ .ui = ui, .id = name, .o = wl_registry_bind(r, name, &wl_output_interface, 4) };
+		wl_output_add_listener(out->o, &out_listener, out);
+		if (p->surf && p->xdg_out) {	/* plugged in later (at start ui_init_at does it) */
+			out->x = zxdg_output_manager_v1_get_xdg_output(p->xdg_out, out->o);
+			zxdg_output_v1_add_listener(out->x, &xo_listener, &out->r);
+		}
 	} else if (!strcmp(iface, zxdg_output_manager_v1_interface.name))
 		p->xdg_out = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, MIN(ver, 3));
 	else if (!strcmp(iface, wp_viewporter_interface.name))
@@ -1812,7 +1840,26 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 		wl_seat_add_listener(p->seat, &seat_listener, ui);
 	}
 }
-static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
+/* An unplugged output leaves its slot empty: the others must not move, their
+ * listeners point at them. */
+static void
+reg_remove(void *data, struct wl_registry *r, uint32_t name)
+{
+	(void)r;
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	for (int i = 0; i < p->nouts; i++) {
+		Out *out = &p->outs[i];
+		if (!out->o || out->id != name) continue;
+		if (p->cur_output == out->name) p->cur_output = NULL;
+		if (p->out == out->o) p->out = NULL;
+		if (out->x) zxdg_output_v1_destroy(out->x);
+		wl_output_release(out->o);
+		*out = (Out){ 0 };
+		p->full = true;
+		ui->dirty = true;
+	}
+}
 static const struct wl_registry_listener reg_listener = { .global = reg_global, .global_remove = reg_remove };
 
 /* Integer scale of the output the window is on. With a fractional one (1.5) the
@@ -1823,6 +1870,7 @@ pick_scale(struct UiPriv *p)
 {
 	int k = 1;
 	for (int i = 0; i < p->nouts; i++) {
+		if (!p->outs[i].o) continue;
 		if (p->cur_output ? p->cur_output == p->outs[i].name : p->out == p->outs[i].o) {
 			k = p->outs[i].scale;
 			break;
@@ -1851,8 +1899,11 @@ place_popup(Ui *ui, int w, int h)
 	zwlr_layer_surface_v1_set_margin(p->lsurf, side ? pos : off, off, off, side ? off : pos);
 }
 
-static struct { int px; char kind; struct fcft_font *f; } fonts_px[32];
-static int nfonts_px;
+/* Who draws keeps these pointers during the whole frame: the table grows, and it
+ * is only emptied between frames (render), when zooming has filled it too much. */
+#define FONTS_PX_MAX 64
+static struct FontPx { int px; char kind; struct fcft_font *f; } *fonts_px;
+static int nfonts_px, capfonts_px;
 
 static void
 drop_fonts_px(void)
@@ -1866,12 +1917,17 @@ ui_font(int px, char kind)
 {
 	for (int i = 0; i < nfonts_px; i++)
 		if (fonts_px[i].px == px && fonts_px[i].kind == kind) return fonts_px[i].f;
-	if (nfonts_px == (int)(sizeof fonts_px / sizeof *fonts_px)) drop_fonts_px();	/* zooming asks for many */
 	char spec[300];
 	const char *fam = conf_get("UI_FONT", "sans");
 	if (kind == 'i') snprintf(spec, sizeof spec, "Symbols Nerd Font:pixelsize=%d", px);
 	else snprintf(spec, sizeof spec, "%s:pixelsize=%d%s,Symbols Nerd Font:pixelsize=%d", *fam ? fam : "sans", px,
 		      kind == 'b' ? ":weight=bold" : kind == 'l' ? ":weight=light" : "", px);
+	if (nfonts_px == capfonts_px) {
+		struct FontPx *more = realloc(fonts_px, (size_t)(capfonts_px + 32) * sizeof *fonts_px);
+		if (!more) return ui_load_font(spec);	/* without caching it */
+		fonts_px = more;
+		capfonts_px += 32;
+	}
 	fonts_px[nfonts_px].px = px;
 	fonts_px[nfonts_px].kind = kind;
 	fonts_px[nfonts_px].f = ui_load_font(spec);
@@ -1917,6 +1973,7 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 		return -1;
 	}
 	for (int i = 0; p->xdg_out && i < p->nouts; i++) {
+		if (!p->outs[i].o || p->outs[i].x) continue;
 		p->outs[i].x = zxdg_output_manager_v1_get_xdg_output(p->xdg_out, p->outs[i].o);
 		zxdg_output_v1_add_listener(p->outs[i].x, &xo_listener, &p->outs[i].r);
 	}
@@ -1940,7 +1997,7 @@ ui_init_at(Ui *ui, const char *name, int w, int h, const UiAnchor *at)
 	struct wl_output *out = NULL;
 	if (at && at->output)
 		for (int i = 0; i < p->nouts; i++)
-			if (!strcmp(p->outs[i].name, at->output))
+			if (p->outs[i].o && !strcmp(p->outs[i].name, at->output))
 				out = p->outs[i].o;
 	p->out = out;
 	S = p->scale = pick_scale(p);
@@ -2043,7 +2100,7 @@ surf_enter(void *data, struct wl_surface *s, struct wl_output *o)
 	(void)s;
 	struct UiPriv *p = ((Ui *)data)->priv;
 	for (int i = 0; i < p->nouts; i++)
-		if (p->outs[i].o == o) p->cur_output = p->outs[i].name;
+		if (o && p->outs[i].o == o) p->cur_output = p->outs[i].name;
 	if (pick_scale(p) != p->scale) { p->full = true; ((Ui *)data)->dirty = true; }
 }
 static void surf_leave(void *d, struct wl_surface *s, struct wl_output *o) { (void)d; (void)s; (void)o; }
@@ -2055,13 +2112,28 @@ ui_output(Ui *ui)
 	return ui->priv->cur_output;
 }
 
+/* the i-th one that is plugged in: empty slots do not count */
+static Out *
+nth_out(struct UiPriv *p, int i)
+{
+	for (int k = 0; i >= 0 && k < p->nouts; k++)
+		if (p->outs[k].o && !i--) return &p->outs[k];
+	return NULL;
+}
+
 const char *
 ui_output_name(Ui *ui, int i)
 {
-	return i >= 0 && i < ui->priv->nouts ? ui->priv->outs[i].name : NULL;
+	Out *o = nth_out(ui->priv, i);
+	return o ? o->name : NULL;
 }
 
-Rect ui_output_rect(Ui *ui, int i) { return ui->priv->outs[i].r; }
+Rect
+ui_output_rect(Ui *ui, int i)
+{
+	Out *o = nth_out(ui->priv, i);
+	return o ? o->r : (Rect){ 0 };
+}
 
 int
 ui_list_outputs(char names[][64], int max)
@@ -2076,7 +2148,8 @@ ui_list_outputs(char names[][64], int max)
 		wl_registry_add_listener(p->reg, &reg_listener, &u);
 		wl_display_roundtrip(p->dpy);
 		wl_display_roundtrip(p->dpy);
-		for (n = 0; n < p->nouts && n < max; n++) snprintf(names[n], 64, "%s", p->outs[n].name);
+		Out *o;
+		for (n = 0; n < max && (o = nth_out(p, n)); n++) snprintf(names[n], 64, "%s", o->name);
 		wl_display_disconnect(p->dpy);
 	}
 	free(p);
@@ -2193,6 +2266,7 @@ render(Ui *ui, UiFrameFn frame, void *data)
 	ui->dirty = false;
 	ui->next_id = 0;
 	pop_key(ui);
+	if (nfonts_px > FONTS_PX_MAX) drop_fonts_px();	/* nobody holds one here */
 	if (!p->plain) {
 		ui_rect(ui, R(0, 0, ui->w, ui->h), 16, ui->th.bg);
 		ui_border(ui, R(0, 0, ui->w, ui->h), 16, 0xffffff14);

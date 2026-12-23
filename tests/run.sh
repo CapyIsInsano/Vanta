@@ -310,6 +310,12 @@ FIN
 	upd; espera 0 'la repito' '1 2 3 ' 'reintento'
 	upd; espera 0 'ya está al día' '1 2 3 ' 'después'
 	res "vanta-update: la siguiente vez reintenta la instalación" "$m"
+
+	m=; git -C "$D" branch -q --unset-upstream
+	upd; espera 1 'No puedo saber' '1 2 3 ' 'sin upstream'
+	grep -q 'al día' "$T/out" && m="$m [dice que está al día]"
+	upd check; espera 1 'No puedo saber' '1 2 3 ' 'check sin upstream'
+	res "vanta-update: sin upstream lo dice y sale con error" "$m"
 fi
 
 # --- f) fichas de distros --------------------------------------------------
@@ -357,6 +363,288 @@ while IFS= read -r l; do
 done < "$T/enlaces"
 [ -s "$T/enlaces" ] || m="no encontré ningún enlace"
 res "README.md: los archivos enlazados existen" "${m:+no existen:$m}"
+
+# --- h) scripts con órdenes falsas ----------------------------------------
+# Todo lo que podría tocar la sesión (bloquear, suspender, sudo, brillo…) es de mentira.
+F=$T/falsos
+REG=$T/registro
+mkdir -p "$F"
+falso() { # NOMBRE CUERPO
+	printf '#!/bin/sh\n%s\n' "$2" > "$F/$1"; chmod +x "$F/$1"
+}
+for x in systemctl loginctl pkill swayidle brightnessctl wtype wl-copy vanta-notify vanta-popup vanta-osd vanta-wallpaper; do
+	falso "$x" "echo \"$x \$*\" >> '$REG'"
+done
+falso wlr-randr ':'
+falso emerge 'exit 1'
+falso sudo 'exec "$@"'
+falso doas 'exec "$@"'
+con() { PATH="$F:$PATH" "$@"; }
+dicho() { grep -q -- "$1" "$REG" 2>/dev/null; }
+limpio() { : > "$REG"; }
+nueva
+
+# vanta-power
+falso vanta-lock 'exit 1'
+limpio; con sh "$ROOT/bin/vanta-power" suspend > /dev/null 2>&1; rc=$?
+m=
+[ $rc = 1 ] || m="código $rc"
+dicho 'ctl suspend' && m="$m; suspendió sin bloquear"
+dicho 'vanta-notify -u critical' || m="$m; no avisó"
+res "vanta-power: si no puede bloquear, no suspende" "$m"
+falso vanta-lock ':'
+limpio; con sh "$ROOT/bin/vanta-power" suspend > /dev/null 2>&1
+m=; dicho 'ctl suspend' || m="no suspendió"
+res "vanta-power: con la pantalla bloqueada, suspende" "$m"
+
+# el menú falso contesta, por turno, la línea que contenga cada patrón de $T/resp
+falso vanta-menu "cat > '$T/menu'; echo menu >> '$REG'
+p=\$(head -n 1 '$T/resp'); sed -i 1d '$T/resp'
+[ -n \"\$p\" ] && grep -m1 -- \"\$p\" '$T/menu'"
+menu_power() { limpio; printf '%s\n' "$@" > "$T/resp"; con sh "$ROOT/bin/vanta-power" > /dev/null 2>&1; }
+m=
+menu_power Apagar Cancelar; dicho 'ctl poweroff' && m="apagó tras Cancelar"
+[ "$(head -n 1 "$T/menu" | grep -c Cancelar)" = 1 ] || m="$m; Cancelar no va primero"
+menu_power Reiniciar ''; dicho 'ctl reboot' && m="$m; reinició al cerrar el menú"
+menu_power Cerrar Cancelar; dicho 'pkill' && m="$m; cerró sesión tras Cancelar"
+menu_power Apagar 'Sí'; dicho 'ctl poweroff' || m="$m; no apagó al confirmar"
+limpio; con sh "$ROOT/bin/vanta-power" poweroff > /dev/null 2>&1
+{ dicho 'ctl poweroff' && ! dicho '^menu'; } || m="$m; la orden directa preguntó o no apagó"
+res "vanta-power: el menú confirma cerrar sesión, reiniciar y apagar" "$m"
+
+# vanta-idle
+m=
+for par in ':600' '0:600' 'abc:600' '-3:600' '5:300' '08:480'; do
+	nueva; echo "LOCK_MINUTES=${par%:*}" >> "$C"
+	limpio; con sh "$ROOT/bin/vanta-idle" > /dev/null 2>&1
+	dicho "timeout ${par#*:} " || m="$m [LOCK_MINUTES='${par%:*}']"
+done
+res "vanta-idle: un LOCK_MINUTES inválido usa 10 minutos" "$m"
+
+# vanta-bright, con un monitor DDC de mentira
+falso ddcutil "case \"\$*\" in
+	*getvcp*) [ -e '$T/sin_ddc' ] && exit 1; echo \"VCP 10 C \$(cat '$T/cur') \$(cat '$T/max')\" ;;
+	*setvcp*) echo \"ddcutil \$*\" >> '$REG' ;;
+esac"
+brillo() { con sh "$ROOT/bin/vanta-bright" "$@"; }
+monitor() { # ACTUAL MAXIMO
+	echo "$1" > "$T/cur"; echo "$2" > "$T/max"
+	rm -rf "$XDG_RUNTIME_DIR"/vanta-ddc* "$XDG_RUNTIME_DIR"/vanta-bright*
+	printf '1\tDP-1\tFalso\n' > "$XDG_RUNTIME_DIR/vanta-ddc"
+	limpio; rm -f "$T/sin_ddc"
+}
+guardado() { awk -F '\t' '$1 == 1 { print $2 }' "$XDG_RUNTIME_DIR/vanta-ddc-values" 2>/dev/null; }
+nueva; echo OSD=0 >> "$C"
+monitor 0 100
+m=; brillo list 2>/dev/null | grep -q "^ddc:1	Falso	0	DP-1$" || m="el monitor no sale en list"
+res "vanta-bright: un brillo de 0 sigue en la lista" "$m"
+m=
+for par in '5 0' 'x 100' '5 x'; do
+	monitor ${par% *} ${par#* }
+	brillo list > "$T/out" 2> "$T/err"
+	grep -q '^ddc:' "$T/out" && m="$m [aceptó '$par']"
+	[ -s "$T/err" ] && m="$m [$par: $(una "$T/err")]"
+done
+res "vanta-bright: descarta lecturas sin números o con máximo 0" "$m"
+monitor 70 100; : > "$T/sin_ddc"
+brillo up ddc:1 > /dev/null 2>&1
+sleep 0.3
+m=; [ -z "$(guardado)" ] || m="guardó $(guardado)"
+dicho setvcp && m="$m; cambió el monitor"
+res "vanta-bright: sin poder leer el brillo, up no inventa uno" "$m"
+if hay flock; then
+	m=
+	for vuelta in 1 2 3; do
+		monitor 0 100; brillo list > /dev/null 2>&1
+		for n in 1 2 3 4 5 6 7 8 9 10 11 12; do brillo up ddc:1 > /dev/null 2>&1 & done
+		wait
+		sleep 0.5
+		[ "$(guardado)" = 60 ] || m="$m [vuelta $vuelta: quedó en $(guardado) y no en 60]"
+		[ "$(grep setvcp "$REG" | tail -n 1 | awk '{ print $NF }')" = 60 ] || m="$m [vuelta $vuelta: el monitor no terminó en 60]"
+	done
+	res "vanta-bright: teclas a la vez no pierden pasos" "$m"
+else
+	omitida "vanta-bright: teclas a la vez" "no hay flock"
+fi
+
+# vanta-launcher
+P="$T/pre fijo"
+mkdir -p "$P/bin" "$P/share/vanta" "$T/enlace"
+cp "$ROOT/bin/vanta-launcher" "$P/bin/"; chmod +x "$P/bin/vanta-launcher"
+echo 'x prueba' > "$P/share/vanta/emoji.txt"
+ln -s "$P/bin/vanta-launcher" "$T/enlace/vanta-launcher"
+falso vanta-menu "cat > '$T/menu'; exit 1"
+m=
+for l in "$P/bin/vanta-launcher" "$T/enlace/vanta-launcher"; do
+	rm -f "$T/menu"; con "$l" emoji > /dev/null 2>&1
+	grep -q prueba "$T/menu" 2>/dev/null || m="$m [$l no encontró la lista]"
+done
+mkdir -p "$T/otra"; echo 'y otra' > "$T/otra/emoji.txt"
+VANTA_SHARE="$T/otra" con "$P/bin/vanta-launcher" emoji > /dev/null 2>&1
+grep -q otra "$T/menu" 2>/dev/null || m="$m [no respeta VANTA_SHARE]"
+res "vanta-launcher: busca los emojis junto al programa (enlace y espacios)" "$m"
+limpio; VANTA_SHARE="$T/nada" con "$P/bin/vanta-launcher" emoji > /dev/null 2>&1
+m=; dicho 'vanta-notify' || m="no avisó"
+res "vanta-launcher: avisa si no hay lista de emojis" "$m"
+
+# vanta-dwl: /etc/vanta se cambia por una carpeta temporal en una copia del script
+SYS="$T/etc/vanta" DW="$T/dwl"
+sed "s|^SYS_DIR=/etc/vanta\$|SYS_DIR=$SYS|" "$ROOT/bin/vanta-dwl" > "$T/vanta-dwl"
+dwl_nuevo() {
+	nueva; echo "DWL_SRC=$DW" >> "$C"
+	rm -rf "$SYS" "$DW" "$T/romper" "$T/sin_install"; mkdir -p "$DW" "$T/etc"
+	cat > "$DW/config.def.h" <<'FIN'
+static const unsigned int borderpx = 1;
+#define MODKEY WLR_MODIFIER_ALT
+static const Key keys[] = {
+	{ MODKEY, XKB_KEY_j, mifuncion, {.v = &algo} },
+	{ MODKEY|MIMOD, XKB_KEY_k, mifuncion, {.v = &algo} },
+	{ MODKEY, XKB_KEY_F12, mifuncion, {.v = &algo} },
+};
+FIN
+	printf 'all:\n\t@test ! -e %s\nclean:\ninstall:\n\t@test ! -e %s\n' "$T/romper" "$T/sin_install" > "$DW/Makefile"
+}
+dwlv() { con sh "$T/vanta-dwl" "$@" > "$T/out" 2>&1; rc=$?; }
+if ! grep -q "^SYS_DIR=$SYS\$" "$T/vanta-dwl" || ! hay make; then
+	omitida "vanta-dwl" "no hay make o cambió la línea SYS_DIR"
+elif [ "$(id -u)" = 0 ]; then
+	omitida "vanta-dwl" "no se prueba como root"
+else
+	dwl_nuevo; : > "$T/romper"
+	dwlv apply
+	m=; [ $rc = 1 ] || m="código $rc: $(una "$T/out")"
+	[ -e "$SYS" ] && m="$m; quedó $(ls "$SYS" | tr '\n' ' ')en SYS_DIR"
+	[ -e "$DW/config.h" ] && m="$m; quedó config.h"
+	[ -s "$XDG_CONFIG_HOME/vanta/keys.conf" ] || m="$m; se perdió tu keys.conf"
+	res "vanta-dwl: si no compila y no había nada, lo quita" "$m"
+
+	dwl_nuevo; : > "$T/romper"
+	mkdir -p "$SYS"; for x in keys.h look.h keys.conf; do echo "# viejo $x" > "$SYS/$x"; done
+	cp "$DW/config.def.h" "$DW/config.h"; echo '/* mio */' >> "$DW/config.h"; cp "$DW/config.h" "$T/want"
+	dwlv apply
+	m=; [ $rc = 1 ] || m="código $rc"
+	for x in keys.h look.h keys.conf; do [ "$(cat "$SYS/$x")" = "# viejo $x" ] || m="$m; $x no volvió"; done
+	cmp -s "$DW/config.h" "$T/want" || m="$m; config.h no volvió"
+	res "vanta-dwl: si no compila, vuelve a lo de antes" "$m"
+
+	rm -f "$T/romper"; dwlv apply
+	m=; [ $rc = 0 ] || m="código $rc: $(una "$T/out")"
+	grep -q /etc/vanta/keys.h "$DW/config.h" || m="$m; no enganchó config.h"
+	[ "$(cat "$SYS/keys.h")" != '# viejo keys.h' ] || m="$m; no instaló keys.h"
+	res "vanta-dwl: si compila, deja la configuración nueva" "$m"
+
+	: > "$T/sin_install"; echo "viejo" > "$SYS/keys.h"; dwlv apply
+	m=; [ $rc = 1 ] || m="código $rc"
+	[ "$(cat "$SYS/keys.h")" != viejo ] || m="$m; restauró después de compilar bien"
+	res "vanta-dwl: si compila pero no instala, no restaura" "$m"
+
+	dwl_nuevo
+	mkdir -p "$SYS"; echo viejo > "$SYS/keys.h"
+	real=$(command -v install)
+	falso install "case \"\$*\" in *look.h*) exit 1 ;; esac; exec '$real' \"\$@\""
+	dwlv apply
+	rm -f "$F/install"
+	m=; [ $rc != 0 ] || m="no falló"
+	[ "$(cat "$SYS/keys.h")" = viejo ] || m="$m; keys.h no volvió"
+	[ -e "$SYS/look.h" ] && m="$m; quedó look.h"
+	[ -e "$DW/config.h" ] && m="$m; quedó config.h"
+	res "vanta-dwl: si falla un install intermedio, vuelve a lo de antes" "$m"
+
+	dwl_nuevo; cp "$DW/config.def.h" "$DW/config.h"
+	printf 'MOD+j focusstack +1\nMOD+k focusstack -1\n' > "$XDG_CONFIG_HOME/vanta/keys.conf"
+	dwlv patched
+	m=; grep -q '^// VANTA.*XKB_KEY_j' "$T/out" || m="el MOD+j quedó duplicado"
+	grep -q '^	{ MODKEY|MIMOD' "$T/out" || m="$m; quitó un atajo con otro modificador"
+	grep -q '^	{ MODKEY, XKB_KEY_F12' "$T/out" || m="$m; quitó un atajo que no está en keys.conf"
+	res "vanta-dwl: un atajo de keys.conf no queda duplicado en config.h" "$m"
+fi
+
+# vanta-status -r
+if [ -r /proc/self/cmdline ]; then
+	printf '#!/bin/sh\ntrap '\'': > "$1"; exit'\'' USR1\n: > "$1.listo"\nn=0\nwhile [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done\n' > "$T/otro-programa"
+	senal() { # GUION MARCA
+		rm -f "$2" "$2.listo"
+		sh "$1" "$2" > /dev/null 2>&1 & hijo=$!
+		n=0; while [ ! -e "$2.listo" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+		echo $hijo > "$XDG_RUNTIME_DIR/vanta-status.pid"
+		sh "$ROOT/bin/vanta-status" -r
+		sleep 0.5
+	}
+	# la barra de verdad corre sin argumentos
+	printf '#!/bin/sh\ntrap '\'': > "%s"; exit'\'' USR1\n: > "%s.listo"\nn=0\nwhile [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done\n' "$T/marca" "$T/marca" > "$T/vanta-status"
+	m=
+	senal "$T/otro-programa" "$T/ajeno"
+	[ -e "$T/ajeno" ] && m="mandó USR1 a un proceso ajeno"
+	kill $hijo 2>/dev/null; wait $hijo 2>/dev/null
+	rm -f "$T/marca" "$T/marca.listo"
+	sh "$T/vanta-status" > /dev/null 2>&1 & hijo=$!
+	n=0; while [ ! -e "$T/marca.listo" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+	echo $hijo > "$XDG_RUNTIME_DIR/vanta-status.pid"
+	sh "$ROOT/bin/vanta-status" -r
+	sleep 0.5
+	[ -e "$T/marca" ] || m="$m; no refrescó la barra"
+	kill $hijo 2>/dev/null; wait $hijo 2>/dev/null
+	res "vanta-status -r: solo avisa a la barra" "$m"
+else
+	omitida "vanta-status -r" "no hay /proc"
+fi
+
+# bucle de vanta-status: PATH con lo justo, sin wpctl
+mkdir -p "$T/solo"
+for x in date sleep rm cat; do ln -s "$(command -v $x)" "$T/solo/$x"; done
+for x in vanta-notify vanta-popup vanta-wallpaper; do cp "$F/$x" "$T/solo/"; done
+printf '#!/bin/sh\necho "dwlb $*" >> "%s"\n' "$REG" > "$T/solo/dwlb"; chmod +x "$T/solo/dwlb"
+nueva; printf 'STATUS_INTERVAL=1\nMODULE_NETWORK=0\n' >> "$C"
+mkdir -p "$XDG_STATE_HOME/vanta"; echo aviso > "$XDG_STATE_HOME/vanta/notifications"
+rm -f "$XDG_STATE_HOME/vanta/notifications.seen" "$XDG_RUNTIME_DIR/vanta-status.pid"
+: > "$XDG_RUNTIME_DIR/wayland-prueba"; limpio
+SH=$(command -v sh)
+WAYLAND_DISPLAY=wayland-prueba PATH="$T/solo" "$SH" "$ROOT/bin/vanta-status" > /dev/null 2>&1 & hijo=$!
+sleep 1.5
+m=
+kill -0 $hijo 2>/dev/null || m="salió con el compositor vivo"
+rm -f "$XDG_RUNTIME_DIR/wayland-prueba"
+n=0; while kill -0 $hijo 2>/dev/null && [ $n -lt 40 ]; do sleep 0.1; n=$((n+1)); done
+kill -0 $hijo 2>/dev/null && { m="$m; sigue corriendo sin compositor"; kill $hijo; }
+wait $hijo 2>/dev/null
+[ -e "$XDG_RUNTIME_DIR/vanta-status.pid" ] && m="$m; dejó el archivo del pid"
+res "vanta-status: termina cuando muere el compositor" "$m"
+m=; dicho '󰂞' || m="el historial sin ver no se marca"
+res "vanta-status: avisos sin .seen cuentan como nuevos" "$m"
+m=; dicho 'vanta-popup volume' && m="muestra el volumen sin wpctl"
+res "vanta-status: sin wpctl no hay icono de volumen" "$m"
+
+# vanta-open
+m=
+nueva; echo "TERMINAL='no-existe-esta-terminal -x'" >> "$C"
+limpio; con sh "$ROOT/bin/vanta-open" terminal > /dev/null 2>&1
+dicho 'vanta-notify' || m="no avisó"
+falso mi-term "echo \"mi-term \$*\" >> '$REG'"
+nueva; echo "TERMINAL='A=1 mi-term --uno'" >> "$C"
+limpio; con sh "$ROOT/bin/vanta-open" terminal dos > /dev/null 2>&1
+dicho '^mi-term --uno dos$' || m="$m; no respeta los argumentos"
+res "vanta-open: avisa si la terminal no existe y acepta argumentos" "$m"
+
+# install.sh: solo el bloque de la fuente, con curl y tar de mentira
+{ echo 'set -eu'; echo 'say() { echo "$*"; }'; sed -n '/^if ! fc-list/,/^fi$/p' "$ROOT/install.sh"; echo 'echo SIGUE'; } > "$T/fuente.sh"
+falso fc-list ':'
+falso curl ':'
+falso fc-cache 'exit 1'
+m=
+for x in 'exit 1' ':'; do	# falla tar; falla cp (tar no sacó nada)
+	falso tar "$x"
+	mkdir -p "$T/tmpf"
+	TMPDIR="$T/tmpf" con sh "$T/fuente.sh" > "$T/out" 2>&1
+	grep -q SIGUE "$T/out" || m="$m [tar '$x': se abortó]"
+	[ -z "$(ls -A "$T/tmpf")" ] || m="$m [tar '$x': dejó el temporal]"
+	rm -rf "$T/tmpf"
+done
+res "install.sh: si falla la fuente de iconos, avisa y sigue" "$m"
+
+# --- i) monitores ----------------------------------------------------------
+if [ -f "$ROOT/tests/monitors.sh" ]; then
+	sh "$ROOT/tests/monitors.sh" || falla "tests/monitors.sh" "terminó con error"
+fi
 
 echo
 [ $fallos = 0 ] || { echo "$fallos prueba(s) fallaron"; exit 1; }

@@ -124,6 +124,8 @@ El clima sale de [Open-Meteo](https://open-meteo.com/) y solo se manda la ciudad
 
 Nueve pestañas: usuario, general, apps por defecto, atajos, apariencia, pantallas (los monitores se acomodan **arrastrándolos**), complementos, dependencias y créditos, con los cambios de cada versión.
 
+**Perfiles de monitores:** al conservar los cambios en Pantallas, Vanta recuerda el acomodo de ese conjunto de monitores (el del escritorio con la tele, el portátil solo…) y lo aplica solo al entrar y al conectar o desconectar. Se apaga ahí mismo o con `MONITOR_PROFILES=0`. No hace falta llamar a `wlr-randr` desde tu `autostart.sh`.
+
 ### Y además
 
 - **Temas:** vanta, violeta, noche, catppuccin, nord, gruvbox, rosa, bosque y claro, o los colores que quieras. Cambian todo al instante.
@@ -178,6 +180,7 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 | `vanta-wallpaper set RUTA\|random\|pick\|restore\|install DIR` | Fondos |
 | `vanta-notify [-u nivel] TÍTULO [TEXTO]` · `mute toggle` · `history` · `clear` | Notificaciones |
 | `vanta-bright list\|set ID %\|up\|down` | Brillo por monitor |
+| `vanta-monitors apply\|save\|forget\|status` | Perfil de los monitores conectados |
 | `vanta-shot area\|full\|output` | Capturas |
 | `vanta-lock` · `vanta-idle` | Bloquear · bloqueo automático |
 | `vanta-power [lock\|logout\|suspend\|reboot\|poweroff]` | Menú de energía, o directo |

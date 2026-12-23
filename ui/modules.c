@@ -1,8 +1,8 @@
 /* vanta-modules: Vanta Modules, todo lo que se puede prender y apagar, en tarjetas
  * con su dato en vivo. Se abre desde el lanzador o con el engranaje del diagnóstico.
  * Prender y apagar lo hace vanta-module (sh); lo que tarda en leerse (red, sonido,
- * brillo, bluetooth) lo junta "vanta-module info" en segundo plano: la ventana nunca
- * se queda esperando. Cerrada no gasta nada. */
+ * brillo, bluetooth) lo junta "vanta-module info" en segundo plano, y prender o apagar
+ * también va aparte, de uno en uno: la ventana nunca se queda esperando. Cerrada no gasta nada. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +27,7 @@
 #define HEAD 40
 #define COLS 3
 #define INFO_EVERY 8		/* s entre lecturas de lo lento */
+#define QUEUE 16
 
 enum { M_CLOCK, M_WEATHER, M_SYSTEM, M_CALENDAR, M_MUSIC, M_NOTES, M_NETWORK, M_BATTERY, M_VOLUME, M_BLUETOOTH, M_NIGHT, M_TIMER, M_N };
 
@@ -67,7 +68,7 @@ static struct {
 	bool has_vol, mute, vol_drag;
 	int vol;
 	time_t held;			/* lo acabas de mover: lo leído antes ya no vale */
-	struct { char id[16], name[64]; int pct; bool drag; } bright[2];
+	struct { char id[16], name[64]; int pct; bool drag; } bright[6];	/* como vanta-popup */
 	int nbright;
 
 	/* bluetooth: 0 no se sabe, 1 apagado, 2 prendido, 3 no hay */
@@ -75,6 +76,11 @@ static struct {
 	char dev[2][64];
 	int ndev;
 	bool no_night;
+
+	/* interruptores pedidos; el primero es el que está corriendo */
+	struct { int i; bool on; } queue[QUEUE];
+	int nqueue;
+	UiJob job;
 
 	/* temporizador */
 	int mode;			/* 0 nada, 1 corre, 2 en pausa */
@@ -88,7 +94,52 @@ static struct {
 static bool
 is_on(int i)
 {
+	/* lo último que pediste manda mientras vanta-module no termina */
+	for (int k = s.nqueue - 1; k >= 0; k--) if (s.queue[k].i == i) return s.queue[k].on;
 	return conf_get_int(info[i].conf, info[i].def) != 0 && (!info[i].widget || conf_get_int("WIDGETS", 1));
+}
+
+static void
+module_cmd(char *out, size_t cap, int k)
+{
+	/* con límite: un bluetoothctl sin bluetoothd dejaría la fila parada */
+	snprintf(out, cap, "timeout 20 vanta-module %s %s >/dev/null 2>&1", info[s.queue[k].i].id, s.queue[k].on ? "on" : "off");
+}
+
+/* de uno en uno y en orden, que cada vanta-module reescribe el conf.
+ * true = terminó uno: ya se ve lo que quedó de verdad */
+static bool
+run_queue(void)
+{
+	bool done = false;
+	if (s.job.pid > 0) {
+		if (!ui_job_done(&s.job)) return false;
+		memmove(s.queue, s.queue + 1, (size_t)--s.nqueue * sizeof *s.queue);
+		conf_load();
+		s.info_at = 0;
+		done = true;
+	}
+	if (s.nqueue) {
+		char c[96];
+		module_cmd(c, sizeof c, 0);
+		if (!ui_job_start(&s.job, c, NULL)) s.nqueue = 0;
+	}
+	return done;
+}
+
+/* cerrada con cambios en la fila: un sh los hace cuando acabe el que va */
+static void
+leave_queue(void)
+{
+	if (s.nqueue <= 1) return;
+	char c[2048];
+	int o = snprintf(c, sizeof c, "while kill -0 %d 2>/dev/null; do sleep 0.1; done", s.job.pid);
+	for (int k = 1; k < s.nqueue; k++) {
+		c[o++] = ';';
+		module_cmd(c + o, sizeof c - (size_t)o, k);
+		o += (int)strlen(c + o);
+	}
+	ui_spawn(c);
 }
 
 static bool
@@ -135,7 +186,7 @@ load_info(void)
 			s.has_vol = v != NULL;
 			if (v) s.vol = (int)(atof(v + 1) * 100 + 0.5);
 			s.mute = strstr(l, "MUTED") != NULL;
-		} else if (!strncmp(l, "bright=", 7) && nb < 2) {
+		} else if (!strncmp(l, "bright=", 7) && nb < 6) {
 			char *id = l + 7, *name = strchr(id, '\t'), *pct = name ? strchr(name + 1, '\t') : NULL;
 			if (!pct) continue;
 			*name++ = 0;
@@ -238,7 +289,8 @@ c_clock(Ui *ui, Rect r)
 	struct tm tm;
 	char b[64];
 	localtime_r(&s.now, &tm);
-	strftime(b, sizeof b, conf_get("CLOCK_FMT", "%H:%M"), &tm);
+	if (!strftime(b, sizeof b, conf_get("CLOCK_FMT", "%H:%M"), &tm))	/* no cabe: b quedaría sin escribir */
+		strftime(b, sizeof b, "%H:%M", &tm);
 	big(ui, r, 0, b);
 	snprintf(b, sizeof b, "%s, %d de %s", days_long[tm.tm_wday], tm.tm_mday, months[tm.tm_mon]);
 	line(ui, r, 78, b, ui->th.dim);
@@ -404,7 +456,10 @@ drag(Ui *ui, Rect r, int y, const char *label, int *v, int min, bool dim, bool *
 static void
 c_volume(Ui *ui, Rect r)
 {
-	int rows = (s.has_vol ? 1 : 0) + s.nbright, y = r.y + (r.h - rows * 28) / 2;
+	/* caben 4 filas: con más monitores de la cuenta, el resto se resume en la última */
+	int shown = s.nbright, vol = s.has_vol ? 1 : 0;
+	if (vol + shown > 4) shown = 3 - vol;
+	int rows = vol + shown + (shown < s.nbright), y = r.y + (r.h - rows * 28) / 2;
 	char c[96];
 	if (!rows) { line(ui, r, 50, s.m_info.tv_nsec > 1 ? "Sin control de sonido ni brillo" : "…", ui->th.dim); return; }
 	if (s.has_vol) {
@@ -421,8 +476,8 @@ c_volume(Ui *ui, Rect r)
 		if (!ui->mdown) s.vol_drag = false;
 		y += 28;
 	}
-	for (int i = 0; i < s.nbright; i++, y += 28) {
-		static int sent[2] = { -1, -1 };
+	for (int i = 0; i < shown; i++, y += 28) {
+		static int sent[6] = { -1, -1, -1, -1, -1, -1 };
 		bool ch = drag(ui, r, y, s.bright[i].name, &s.bright[i].pct, 1, false, &s.bright[i].drag);
 		if (ch) s.held = s.now;
 		/* un monitor externo tarda en obedecer: se le manda al soltar */
@@ -434,6 +489,14 @@ c_volume(Ui *ui, Rect r)
 			ui_spawn(c);
 		}
 		if (!ui->mdown) s.bright[i].drag = false;
+	}
+	if (shown < s.nbright) {
+		Rect m = R(r.x, y, r.w, 24);
+		bool h = ui_hover(ui, m);
+		snprintf(c, sizeof c, "+%d monitores más", s.nbright - shown);
+		ui_text_in(ui, ui->font, m, c, h ? ui->th.accent : ui->th.dim, -1);
+		ui_text_in(ui, ui->font_icon, m, "\U000f0142", h ? ui->th.accent : ui->th.dim, 1);
+		if (h && ui->clicked) ui_spawn("exec vanta-popup battery");
 	}
 }
 
@@ -510,13 +573,11 @@ card(Ui *ui, Rect r, int i)
 	ui_rect(ui, sw, 0, ui_alpha(t->accent, on ? 0x60 : 0x10));
 	ui_border(ui, sw, 0, ui_alpha(on ? t->accent : t->dim, h ? 0xff : on ? 0xd0 : 0x70));
 	ui_rect(ui, on ? R(sw.x + 20, sw.y + 3, 15, 12) : R(sw.x + 3, sw.y + 3, 15, 12), 0, on ? ui_mix(t->accent, t->fg, 0.2) : ui_alpha(t->dim, 0x90));
-	if (h && ui->clicked) {
-		char c[80];
-		snprintf(c, sizeof c, "vanta-module %s %s >/dev/null 2>&1", info[i].id, on ? "off" : "on");
-		if (system(c)) {}	/* es un instante: escribe el conf y lo demás va en segundo plano */
-		conf_load();
+	if (h && ui->clicked && s.nqueue < QUEUE) {
+		s.queue[s.nqueue].i = i;
+		s.queue[s.nqueue++].on = !on;
+		if (s.nqueue == 1) run_queue();
 		if (i == M_TIMER && on) s.mode = 0;
-		s.info_at = 0;
 		on = !on;
 		ui->clicked = false;
 		ui->dirty = true;
@@ -596,6 +657,7 @@ idle(Ui *ui, void *data)
 {
 	(void)data;
 	static time_t last;
+	if (run_queue()) ui->dirty = true;
 	time_t now = time(NULL);
 	if (now != last) {
 		last = now;
@@ -605,7 +667,8 @@ idle(Ui *ui, void *data)
 	}
 	struct timespec t;
 	clock_gettime(CLOCK_REALTIME, &t);
-	return (int)((1000000000L - t.tv_nsec) / 1000000) + 1;
+	int ms = (int)((1000000000L - t.tv_nsec) / 1000000) + 1;
+	return s.job.pid > 0 ? MIN(ms, 40) : ms;
 }
 
 int
@@ -621,5 +684,6 @@ main(void)
 	if (ui_init_at(&ui, "vanta-modules", WIN_W, WIN_H, &at) < 0) return 1;
 	ui_run(&ui, frame, idle, NULL);
 	ui_finish(&ui);
+	leave_queue();
 	return 0;
 }

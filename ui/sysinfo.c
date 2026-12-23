@@ -10,6 +10,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/param.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
@@ -57,7 +58,7 @@ static struct {
 	unsigned long long cpu_busy, cpu_total;
 	long long rc6_ms, rapl_uj;
 	double rc6_at, rapl_at, fd_at, scan_at;
-	FILE *nv;		/* nvidia-smi -l 1 */
+	int nv;			/* lo que escribe nvidia-smi -l 1; 0 = no hay */
 	char eng[MAX_ENG][24];
 	int cap[MAX_ENG], neng;
 	Client cl[MAX_CLIENTS];
@@ -493,6 +494,31 @@ find_in(const char *base, const char *prefix, const char *file, char *out, size_
 	return ok;
 }
 
+/* un solo proceso que escribe una línea por segundo. El kernel lo mata cuando el menú
+ * termina, como sea (cerrar, el mismo icono, SIGTERM): no hay que esperarlo, ni contar
+ * con que se entere de que la tubería se cerró */
+static void
+nv_start(void)
+{
+	int fd[2];
+	if (pipe2(fd, O_CLOEXEC)) return;
+	pid_t me = getpid(), pid = fork();
+	if (pid == 0) {
+		prctl(PR_SET_PDEATHSIG, SIGKILL);
+		if (getppid() != me) _exit(0);
+		dup2(fd[1], 1);
+		int null = open("/dev/null", O_WRONLY);
+		if (null >= 0) dup2(null, 2);
+		execlp("nvidia-smi", "nvidia-smi", "--query-gpu=utilization.gpu,temperature.gpu",
+		       "--format=csv,noheader,nounits", "-l", "1", (char *)NULL);
+		_exit(127);
+	}
+	close(fd[1]);
+	if (pid < 0) { close(fd[0]); return; }
+	fcntl(fd[0], F_SETFL, O_NONBLOCK);
+	g.nv = fd[0];
+}
+
 static void
 find_sources(void)
 {
@@ -520,9 +546,7 @@ find_sources(void)
 		if (!read_ll(g.rc6, &v)) *g.rc6 = 0;
 	}
 	if (g.vid == 0x10de && !access(P("/proc/driver/nvidia/version"), R_OK)) {
-		/* un solo proceso que escribe una línea por segundo; muere al cerrar el menú */
-		g.nv = popen("exec nvidia-smi --query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits -l 1 2>/dev/null", "re");
-		if (g.nv) fcntl(fileno(g.nv), F_SETFL, O_NONBLOCK);
+		nv_start();
 	}
 }
 
@@ -738,7 +762,7 @@ sample_gpu(double now)
 	if (*g.gpu_temp && read_ll(g.gpu_temp, &v)) sys.gpu_temp = (int)(v / 1000);
 	if (g.nv) {
 		char b[512];
-		ssize_t n = read(fileno(g.nv), b, sizeof b - 1);
+		ssize_t n = read(g.nv, b, sizeof b - 1);
 		if (n > 0) {
 			b[n] = 0;
 			while (n && b[n - 1] == '\n') b[--n] = 0;

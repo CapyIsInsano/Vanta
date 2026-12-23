@@ -288,10 +288,15 @@ place(int i, bool up)
 	if (n->up >= 0) n->x = MAX(n->x, m.nd[n->up].x + ELBOW + NODE_R + 14);
 	n->end = n->x;
 	m.wmax = MAX(m.wmax, n->x);
-	int kids[m.nn], k = 0, next = -1;
+	/* en el montón y solo las suyas: la función es recursiva y con una cadena larga
+	 * de madres un arreglo de m.nn en cada nivel acabaría la pila */
+	int nk = 0, k = 0, next = -1;
+	for (int j = 0; j < m.nn; j++) nk += m.nd[j].up == i;
+	int *kids = nk ? malloc((size_t)nk * sizeof *kids) : NULL;
 	for (int j = 0; j < m.nn; j++) {
 		if (m.nd[j].up != i) continue;
 		if (in_path(j, m.me)) { next = j; continue; }
+		if (!kids) continue;
 		int at = k++;
 		for (; at > 0 && m.nd[kids[at - 1]].d.year < m.nd[j].d.year; at--) kids[at] = kids[at - 1];
 		kids[at] = j;
@@ -303,6 +308,7 @@ place(int i, bool up)
 	if (next >= 0 && up) place(next, false);
 	if (next >= 0) n->end = m.nd[next].x - ELBOW;
 	for (int j = 0; j < k; j++) n->end = MAX(n->end, m.nd[kids[j]].x - ELBOW);
+	free(kids);
 }
 
 static void
@@ -334,7 +340,7 @@ build_tree(void)
 		int up = -1;
 		for (const char *l = sys.like; *l && up < 0; l += strcspn(l, " "), l += strspn(l, " "))
 			up = find_distro(l, strcspn(l, " "));
-		snprintf(own_name, sizeof own_name, "%.60s", sys.name);
+		ui_utf8_copy(own_name, 61, sys.name, false);
 		Node *n = add(*sys.id && m.me < 0 ? sys.id : "tu-distro");
 		if (!n) { m.me = gnu; return; }
 		n->d.name = own_name;
@@ -383,6 +389,7 @@ lineage(int i, char *out, size_t cap)
 	*out = 0;
 	while (n-- > 0 && o < cap)
 		o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? "  →  " : "", m.nd[st[n]].d.name);
+	ui_utf8_copy(out, cap, out, false);	/* si no cupo, sin medio carácter */
 }
 
 /* ~/.config/vanta/distros/ID.svg|png manda; luego la fuente y luego lo que trae Vanta */
@@ -708,7 +715,11 @@ search(void)
 
 	int kin = m.nlist - 1;
 	if (!m.nlist) snprintf(m.what, sizeof m.what, "Sin resultados");
-	else if (family && !filter && m.nd[exact].hit) snprintf(m.what, sizeof m.what, "%.40s y %d más de su familia", m.nd[exact].d.name, kin);
+	else if (family && !filter && m.nd[exact].hit) {
+		char name[41];
+		ui_utf8_copy(name, sizeof name, m.nd[exact].d.name, false);
+		snprintf(m.what, sizeof m.what, "%s y %d más de su familia", name, kin);
+	}
 	else snprintf(m.what, sizeof m.what, m.nlist == 1 ? "1 distro" : "%d distros", m.nlist);
 }
 
@@ -822,6 +833,7 @@ stat_row(Ui *ui, Rect r, const char *l, size_t ln, int n, int of, uint32_t dot, 
 		ui_rect(ui, R(r.x + 110, r.y + r.h / 2 - 3, MAX(w, 3), 6), 3, alpha(t->accent, h ? 0xe0 : 0x90));
 	}
 	snprintf(b, sizeof b, "%.*s", (int)MIN(ln, sizeof b - 1), l);
+	ui_utf8_copy(b, sizeof b, b, false);	/* el corte es por bytes */
 	ui_text(ui, ui->font_small, x, r.y + (r.h - ui->font_small->height) / 2, b, t->fg, dot ? r.w - 100 : 104);
 	if (dot) snprintf(b, sizeof b, "%d  ·  %d %%", n, of ? (n * 100 + of / 2) / of : 0);
 	else snprintf(b, sizeof b, "%d", n);
@@ -863,7 +875,7 @@ stats_panel(Ui *ui, Rect r)
 	for (int i = 0; i < m.npm; i++, y += rh) {
 		size_t l = strcspn(m.pm[i].name, ",");
 		if (y + rh > r.y + r.h) break;
-		if (stat_row(ui, R(x, y, w, rh), m.pm[i].name, l, m.pm[i].n, m.pm[0].n, 0, true)) { snprintf(pm, sizeof pm, "%.*s", (int)MIN(l, 60), m.pm[i].name); go = pm; }
+		if (stat_row(ui, R(x, y, w, rh), m.pm[i].name, l, m.pm[i].n, m.pm[0].n, 0, true)) { snprintf(pm, sizeof pm, "%.*s", (int)MIN(l, 60), m.pm[i].name); ui_utf8_copy(pm, sizeof pm, pm, false); go = pm; }
 	}
 	if (y + 46 <= r.y + r.h && m.oldest >= 0) {
 		y += 8;
@@ -888,6 +900,7 @@ paragraph(Ui *ui, struct fcft_font *f, int x, int y, int w, int max, const char 
 		size_t l = strcspn(s, " "), have = strlen(line);
 		char next[256];
 		snprintf(next, sizeof next, "%s%s%.*s", line, have ? " " : "", (int)MIN(l, 120), s);
+		ui_utf8_copy(next, sizeof next, next, false);	/* una palabra larguísima: sin medio carácter */
 		if (have && ui_text_width(f, next) > w) {
 			if (n == max - 1) { ui_text(ui, f, x, y + n * (f->height + 2), s - have - 1, c, w); return max; }
 			ui_text(ui, f, x, y + n++ * (f->height + 2), line, c, 0);

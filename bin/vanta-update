@@ -30,7 +30,11 @@ fi
 cd "$VANTA_DIR" || exit 1
 export GIT_PAGER=cat PAGER=cat   # en la terminal de Ajustes no debe abrirse less
 git fetch --quiet origin || { echo "No pude conectar con GitHub"; exit 1; }
-behind=$(git rev-list --count HEAD..@{u} 2>/dev/null || echo 0)
+behind=$(git rev-list --count HEAD..@{u} 2>/dev/null) || {
+	echo "No puedo saber si hay cambios: la rama de $VANTA_DIR no sigue a ninguna de GitHub."
+	echo "Arréglalo con: git -C \"$VANTA_DIR\" branch --set-upstream-to=origin/main"
+	exit 1
+}
 if [ "$1" = check ]; then
 	if [ "$behind" -eq 0 ] && [ -e "$PENDING" ]; then echo "La última actualización no se terminó de instalar: vuelve a actualizar"
 	elif [ "$behind" -gt 0 ]; then echo "Hay $behind cambio(s) nuevo(s)"; else echo "Vanta está al día ($(git rev-parse --short HEAD))"; fi

@@ -131,6 +131,8 @@ typedef struct {
 void ui_battery(Battery *b);	/* all the batteries of the machine as one; not present = desktop PC */
 bool ui_cpu_temp_path(char *out, size_t cap);	/* millidegrees; false = no sensor */
 void ui_shq(char *out, size_t cap, const char *in);	/* 'quoted' for sh */
+/* copy that never splits a utf-8 character; dots: "…" when it had to cut. out may be in */
+void ui_utf8_copy(char *out, size_t cap, const char *in, bool dots);
 int  ui_spawn(const char *cmd);			/* sh -c, detached */
 void ui_spawn_last(int slot, const char *cmd);	/* for sliders: slot 0..3, one at a time, the newest wins */
 typedef struct { int pid, fd, rc; size_t len; char out[512]; } UiJob;

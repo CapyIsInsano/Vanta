@@ -292,7 +292,8 @@ dashboard(Ui *ui)
 	struct tm tm;
 	localtime_r(&now, &tm);
 	char b[64], d[32];
-	strftime(b, sizeof b, conf_get("CLOCK_FMT", "%H:%M"), &tm);
+	if (!strftime(b, sizeof b, conf_get("CLOCK_FMT", "%H:%M"), &tm))	/* no cabe: b quedaría sin escribir */
+		strftime(b, sizeof b, "%H:%M", &tm);
 	ui_text_in(ui, font(28, 'n'), R(r.x, r.y + r.h - 78, r.w, 40), b, t->fg, 0);
 	strftime(d, sizeof d, "%Y-%m-%d", &tm);
 	int a = ui_text_width(ui->font, wd[tm.tm_wday]), c = ui_text_width(ui->font, d), x = r.x + (r.w - a - c - 12) / 2;

@@ -255,6 +255,7 @@ type(Ui *ui)
 	} else if (ctrl && ui->key == XKB_KEY_v) {
 		char b[256];
 		ui_run_cmd("wl-paste -n 2>/dev/null | head -c 200", b, sizeof b);
+		ui_utf8_copy(b, sizeof b, b, false);	/* head cuenta bytes */
 		for (char *p = b; *p; p++) if ((unsigned char)*p < 0x20) *p = ' ';
 		if (*b && l + strlen(b) < sizeof query) { strcat(query, b); ch = true; }
 	} else if (*ui->text && !(ui->mods & (UI_MOD_CTRL | UI_MOD_ALT | UI_MOD_SUPER)) && l + strlen(ui->text) < sizeof query) {

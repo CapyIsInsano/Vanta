@@ -53,6 +53,8 @@ static struct {
 	char bl_dir[256];
 	struct { char id[16], name[64]; int pct; bool pending; } mons[6];	/* vanta-bright list */
 	int nmons;
+	UiJob mon_job;		/* vanta-bright list: buscar monitores puede tardar segundos */
+	int mon_state;		/* 0 nada, 1 leyendo, 2 leído y sin poner */
 	int profile;		/* -1 none */
 
 	/* calendar */
@@ -274,24 +276,10 @@ load_battery(void)
 	}
 	if (d) closedir(d);
 
-	/* monitores externos (DDC/CI con ddcutil): uno por fila; sin ddcutil, solo el panel */
-	s.nmons = 0;
-	if (have("ddcutil")) {
-		char *buf = malloc(4096);
-		ui_run_cmd("vanta-bright list 2>/dev/null", buf, 4096);
-		for (char *line = strtok(buf, "\n"); line && s.nmons < 6; line = strtok(NULL, "\n")) {
-			char *f[4] = { line, NULL, NULL, NULL };
-			for (int k = 1; k < 4; k++) { char *t = f[k - 1] ? strchr(f[k - 1], '\t') : NULL; if (t) { *t = 0; f[k] = t + 1; } }
-			if (!f[2]) continue;
-			snprintf(s.mons[s.nmons].id, sizeof s.mons[0].id, "%s", f[0]);
-			if (f[3] && *f[3] && strcmp(f[0], "panel")) snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s  ·  %s", f[1], f[3]);
-			else snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s", f[1]);
-			s.mons[s.nmons].pct = atoi(f[2]);
-			s.mons[s.nmons].pending = false;
-			s.nmons++;
-		}
-		free(buf);
-	}
+	/* monitores externos (DDC/CI con ddcutil): uno por fila; sin ddcutil, solo el panel.
+	 * En segundo plano: las filas salen cuando llega la lista (idle) */
+	if (!s.mon_state && have("ddcutil") && ui_job_start(&s.mon_job, "exec vanta-bright list 2>/dev/null", NULL))
+		s.mon_state = 1;
 
 	s.profile = -1;
 	if (have("powerprofilesctl")) {
@@ -299,6 +287,43 @@ load_battery(void)
 		ui_run_cmd("powerprofilesctl get 2>/dev/null", out, sizeof out);
 		for (int i = 0; i < 3; i++) if (!strncmp(out, profiles[i], strlen(profiles[i]))) s.profile = i;
 	}
+}
+
+static void
+read_mons(char *out)
+{
+	s.nmons = 0;
+	for (char *line = strtok(out, "\n"); line && s.nmons < 6; line = strtok(NULL, "\n")) {
+		char *f[4] = { line, NULL, NULL, NULL };
+		for (int k = 1; k < 4; k++) { char *t = f[k - 1] ? strchr(f[k - 1], '\t') : NULL; if (t) { *t = 0; f[k] = t + 1; } }
+		if (!f[2]) continue;
+		snprintf(s.mons[s.nmons].id, sizeof s.mons[0].id, "%s", f[0]);
+		if (f[3] && *f[3] && strcmp(f[0], "panel")) snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s  ·  %s", f[1], f[3]);
+		else snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s", f[1]);
+		/* el panel pudo moverse con el deslizador mientras tanto */
+		s.mons[s.nmons].pct = !strcmp(f[0], "panel") && s.bright_max > 0 ? s.bright : atoi(f[2]);
+		s.mons[s.nmons].pending = false;
+		s.nmons++;
+	}
+}
+
+/* bluetoothctl info de un aparato, con límite: bluetoothd puede no contestar, y entre
+ * todos no se le espera más de segundo y medio (más el último) */
+static long bt_waited;	/* ms */
+
+static void
+bt_info(const char *mac, char *out, size_t cap)
+{
+	*out = 0;
+	if (bt_waited >= 1500) return;
+	char c[128], q[80];
+	ui_shq(q, sizeof q, mac);
+	snprintf(c, sizeof c, "timeout 1 bluetoothctl info %s 2>/dev/null", q);
+	struct timespec a, b;
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	ui_run_cmd(c, out, cap);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	bt_waited += (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
 }
 
 /* batería de un dispositivo bluetooth (audífonos, mouse, control…), -1 si no la reporta.
@@ -328,10 +353,7 @@ bt_battery(const char *mac, const char *info)
 	if (pct >= 0) return pct;
 	char buf[2048];
 	if (!info) {
-		char c[128], q[80];
-		ui_shq(q, sizeof q, mac);
-		snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", q);
-		ui_run_cmd(c, buf, sizeof buf);
+		bt_info(mac, buf, sizeof buf);
 		info = buf;
 	}
 	const char *b = strstr(info, "Battery Percentage:");
@@ -343,11 +365,12 @@ static void
 load_bt(void)
 {
 	char out[4096];
-	ui_run_cmd("bluetoothctl show 2>/dev/null", out, sizeof out);
+	bt_waited = 0;
+	ui_run_cmd("timeout 2 bluetoothctl show 2>/dev/null", out, sizeof out);
 	s.bt_on = strstr(out, "Powered: yes") != NULL;
 	char *buf = malloc(8192), conn[4096];
-	ui_run_cmd("bluetoothctl devices Paired 2>/dev/null || bluetoothctl paired-devices 2>/dev/null", buf, 8192);
-	ui_run_cmd("bluetoothctl devices Connected 2>/dev/null", conn, sizeof conn);
+	ui_run_cmd("timeout 2 bluetoothctl devices Paired 2>/dev/null || timeout 2 bluetoothctl paired-devices 2>/dev/null", buf, 8192);
+	ui_run_cmd("timeout 2 bluetoothctl devices Connected 2>/dev/null", conn, sizeof conn);
 	bool conn_cmd = strstr(conn, "Device") || !*conn;
 	s.ndevs = 0;
 	for (char *line = strtok(buf, "\n"); line && s.ndevs < 16; line = strtok(NULL, "\n")) {
@@ -359,10 +382,7 @@ load_bt(void)
 		char info[2048] = "";
 		if (conn_cmd) d->connected = strstr(conn, d->mac) != NULL;
 		else {
-			char c[128], q[80];
-			ui_shq(q, sizeof q, d->mac);
-			snprintf(c, sizeof c, "bluetoothctl info %s 2>/dev/null", q);
-			ui_run_cmd(c, info, sizeof info);
+			bt_info(d->mac, info, sizeof info);
 			d->connected = strstr(info, "Connected: yes") != NULL;
 		}
 		if (d->connected) d->battery = bt_battery(d->mac, *info ? info : NULL);
@@ -417,9 +437,9 @@ load_notif(void)
 				if (t) { *t = 0; fld[k] = t + 1; }
 			}
 			ago((time_t)atol(fld[0]), s.notes[i].when, sizeof s.notes[i].when);
-			snprintf(s.notes[i].app, sizeof s.notes[i].app, "%s", fld[1] ? fld[1] : "");
-			snprintf(s.notes[i].sum, sizeof s.notes[i].sum, "%s", fld[2] ? fld[2] : "");
-			snprintf(s.notes[i].body, sizeof s.notes[i].body, "%s", fld[3] ? fld[3] : "");
+			ui_utf8_copy(s.notes[i].app, sizeof s.notes[i].app, fld[1] ? fld[1] : "", true);
+			ui_utf8_copy(s.notes[i].sum, sizeof s.notes[i].sum, fld[2] ? fld[2] : "", true);
+			ui_utf8_copy(s.notes[i].body, sizeof s.notes[i].body, fld[3] ? fld[3] : "", true);
 			total++;
 		}
 		fclose(f);
@@ -671,7 +691,7 @@ page_battery(Ui *ui)
 		y += 50;
 	}
 	if (!s.has_bat && s.bright_max <= 0 && !s.nmons && s.profile < 0) {
-		ui_text(ui, ui->font, PAD, y, "Sin batería ni brillo que controlar", ui->th.dim, 0);
+		ui_text(ui, ui->font, PAD, y, s.mon_state ? "Buscando monitores…" : "Sin batería ni brillo que controlar", ui->th.dim, 0);
 		y += 30;
 	}
 }
@@ -730,7 +750,7 @@ page_power(Ui *ui)
 {
 	static const struct { const char *icon, *label, *cmd; } items[] = {
 		{ "\U000f033e", "Bloquear", "vanta-lock" },
-		{ "\U000f0343", "Cerrar sesión", "pkill -x -u \"$USER\" dwl" },
+		{ "\U000f0343", "Cerrar sesión", "vanta-power logout" },
 		{ "\U000f0904", "Suspender", "vanta-power suspend" },
 		{ "\U000f0709", "Reiniciar", "vanta-power reboot" },
 		{ "\U000f0425", "Apagar", "vanta-power poweroff" },
@@ -739,7 +759,7 @@ page_power(Ui *ui)
 	for (int i = 0; i < 5; i++) {
 		const char *label = confirm == i ? "¿Seguro? Clic otra vez" : items[i].label;
 		if (list_row(ui, items[i].icon, label, NULL, confirm == i)) {
-			if (i >= 3 && confirm != i) { confirm = i; continue; }	/* reboot/poweroff ask once */
+			if ((i == 1 || i >= 3) && confirm != i) { confirm = i; continue; }	/* logout/reboot/poweroff ask once */
 			ui_spawn(items[i].cmd);
 			ui_quit(ui);
 		}
@@ -860,6 +880,13 @@ idle(Ui *ui, void *data)
 		load();
 		ui->dirty = true;
 	}
+	if (s.mon_state == 1 && ui_job_done(&s.mon_job)) s.mon_state = 2;
+	/* las filas no se mueven bajo el ratón: si arrastras, se espera a que sueltes */
+	if (s.mon_state == 2 && !ui->mdown && !ui->clicked) {
+		read_mons(s.mon_job.out);
+		s.mon_state = 0;
+		ui->dirty = true;
+	}
 	/* the calendar clock ticks once a minute */
 	if (s.mode == M_CALENDAR) {
 		time_t now = time(NULL);
@@ -868,7 +895,7 @@ idle(Ui *ui, void *data)
 		last = now;
 		return (int)(60 - now % 60) * 1000;
 	}
-	return -1;
+	return s.mon_state ? 60 : -1;
 }
 
 int

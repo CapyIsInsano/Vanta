@@ -4,6 +4,7 @@ Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
 ## Nueva · Sin publicar
 
+- **Perfiles de monitores:** cada conjunto de monitores recuerda su acomodo y se aplica solo al conectar o desconectar.
 - **Barra nítida** en pantallas con escala.
 - **Otras distros:** con `DWL_SRC`, `vanta-dwl apply` compila tu propio dwl.
 - **Instalar en tu carpeta** ya no pide `sudo`.
@@ -22,6 +23,17 @@ Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 - **Actualizador:** si una actualización se queda a medias, la próxima vez la termina.
 - `vanta.conf` ya no se daña ni pierde cambios cuando dos programas lo guardan a la vez (`vanta-conf set`).
 - Mover el volumen o el brillo ya no lanza un proceso por cada píxel.
+- **Suspender siempre bloquea antes:** si no se puede bloquear, avisa y no suspende.
+- **Cerrar sesión, reiniciar y apagar** piden confirmación en los dos menús de energía.
+- Los widgets ya no se cierran solos al usar muchos tamaños distintos.
+- **Brillo:** un monitor en 0 ya no desaparece, las teclas rápidas no pierden pasos y el menú abre sin esperar a los monitores. Vanta Modules admite seis.
+- **Atajos largos:** Ajustes ya no los recorta, y solo dice "guardado" si se guardó.
+- **Ajustes no se congela** al buscar tu ciudad, las actualizaciones o las dependencias.
+- **Barra:** aguanta nombres con caracteres rotos, ya no pierde avisos de dwl ni se queda colgada esperando a otro programa.
+- **`vanta-dwl apply`:** si la compilación falla, deja tu configuración como estaba.
+- **Emojis** también cuando instalas en tu carpeta.
+- El instalador sigue aunque falle la fuente de iconos.
+- Los textos recortados ya no parten una letra con acento.
 - Quitados `vanta-keys` (ahora es `vanta-dwl`), el ejemplo viejo de `config.h` y ocho capturas sin uso.
 
 ## 0.8.1 · Ramas (2026-12-22)

@@ -80,7 +80,7 @@ weather_read(Weather *w)
 	if (!f) return;
 	if (fgets(line, sizeof line, f)) {
 		line[strcspn(line, "\n")] = 0;
-		snprintf(w->place, sizeof w->place, "%.150s", line);
+		ui_utf8_copy(w->place, sizeof w->place < 151 ? sizeof w->place : 151, line, false);
 	}
 	double t;
 	int day;
@@ -107,13 +107,7 @@ get_line(FILE *f, char *out, size_t cap)
 	*out = 0;
 	if (getline(&l, &n, f) > 0) {
 		l[strcspn(l, "\r\n")] = 0;
-		snprintf(out, cap, "%s", l);
-		/* no cortar un carácter utf-8 a la mitad */
-		size_t k = strlen(out);
-		if (k == cap - 1) {
-			while (k && ((unsigned char)out[k - 1] & 0xc0) == 0x80) k--;
-			if (k) out[k - 1] = 0;
-		}
+		ui_utf8_copy(out, cap, l, false);	/* sin cortar un carácter a la mitad */
 	}
 	free(l);
 }

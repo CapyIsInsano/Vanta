@@ -244,6 +244,7 @@ paste(void)
 	char b[300], o[300];
 	size_t n = 0;
 	ui_run_cmd("wl-paste -n 2>/dev/null | head -c 200", b, sizeof b);
+	ui_utf8_copy(b, sizeof b, b, false);	/* head cuenta bytes */
 	for (char *p = b; *p; p++) if ((unsigned char)*p >= 0x20) o[n++] = *p;
 	o[n] = 0;
 	if (n) put(o);

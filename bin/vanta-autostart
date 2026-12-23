@@ -7,7 +7,10 @@ CLIP_HISTORY=1 NIGHT_LIGHT=0 NOTIFICATIONS=1 AUTO_LOCK=0 WIDGETS=1 MODULE_BLUETO
 [ -r "$CONF" ] && . "$CONF"
 has() { command -v "$1" >/dev/null 2>&1; }
 
-[ -x "$CONF_DIR/monitors.sh" ] && "$CONF_DIR/monitors.sh"
+# pantallas: el perfil de los monitores conectados; si no hay, lo último guardado.
+# El vigía aplica el que toque al conectar o desconectar (no lee la barra de dwl)
+vanta-monitors apply </dev/null >/dev/null 2>&1 || { [ -x "$CONF_DIR/monitors.sh" ] && "$CONF_DIR/monitors.sh"; }
+has vanta-monitors && { vanta-monitors watch </dev/null >/dev/null 2>&1 & }
 vanta-wallpaper restore &
 [ "$CLIP_HISTORY" = 1 ] && has wl-paste && { vanta-clip daemon & }
 [ "$NIGHT_LIGHT" = 1 ] && has wlsunset && { vanta-night on & }

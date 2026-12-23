@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros vanta-outputs
 all: $(BINS) distros.txt
 
 xdg-shell-protocol.h:
@@ -28,6 +28,11 @@ wlr-layer-shell-unstable-v1-protocol.h:
 	$(WAYLAND_SCANNER) client-header wlr-layer-shell-unstable-v1.xml $@
 wlr-layer-shell-unstable-v1-protocol.c:
 	$(WAYLAND_SCANNER) private-code wlr-layer-shell-unstable-v1.xml $@
+
+wlr-output-management-unstable-v1-protocol.h:
+	$(WAYLAND_SCANNER) client-header wlr-output-management-unstable-v1.xml $@
+wlr-output-management-unstable-v1-protocol.c:
+	$(WAYLAND_SCANNER) private-code wlr-output-management-unstable-v1.xml $@
 
 PROTO_O = xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o
 ui.o: ui.c ui.h stb_image.h wlr-layer-shell-unstable-v1-protocol.h xdg-shell-protocol.h viewporter-protocol.h xdg-output-unstable-v1-protocol.h
@@ -81,6 +86,12 @@ menu.o: menu.c apps.h calc.h ui.h
 apps.o: apps.c apps.h image.h ui.h
 image.o: image.c image.h stb_image.h nanosvg.h nanosvgrast.h
 calc.o: calc.c calc.h
+
+# vigía de monitores: sin ui.c, solo wayland-client (se queda toda la sesión)
+vanta-outputs: LDLIBS = $(shell pkg-config --libs wayland-client)
+vanta-outputs: outputs.o wlr-output-management-unstable-v1-protocol.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+outputs.o: outputs.c wlr-output-management-unstable-v1-protocol.h
 
 install: all
 	install -D -m0755 -t "$(DESTDIR)$(PREFIX)/bin" $(BINS)

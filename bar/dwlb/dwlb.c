@@ -276,6 +276,22 @@ allocate_shm_file(size_t size)
  * its colors do not spill over the others. y2 == 0: the whole buffer. */
 static struct { int y1, y2; } band;
 
+/* utf8decode() stays in UTF8_REJECT for ever. Here a bad sequence gives one
+ * U+FFFD and decoding goes on. *again: the byte that broke it was not part of
+ * it and may start a character, so it has to be read once more */
+static uint32_t
+utf8step(uint32_t *state, uint32_t *codepoint, uint8_t byte, bool *again)
+{
+	bool inside = *state != UTF8_ACCEPT;
+	*again = false;
+	if (utf8decode(state, codepoint, byte) == UTF8_REJECT) {
+		*again = inside;
+		*codepoint = 0xfffd;
+		*state = UTF8_ACCEPT;
+	}
+	return *state;
+}
+
 static uint32_t
 draw_text(struct fcft_font *fnt,
 	  char *text,
@@ -317,8 +333,9 @@ draw_text(struct fcft_font *fnt,
 	uint32_t color_ind = 0, codepoint, state = UTF8_ACCEPT, last_cp = 0;
 	for (char *p = text; *p; p++) {
 		/* Check for new colors */
+		/* ">=": a broken character can swallow the byte where a color starts */
 		if (state == UTF8_ACCEPT && colors && (draw_fg || draw_bg)) {
-			while (color_ind < colors_l && p == colors[color_ind].start) {
+			while (color_ind < colors_l && p >= colors[color_ind].start) {
 				if (colors[color_ind].bg) {
 					if (draw_bg)
 						cur_bg_color = &colors[color_ind].color;
@@ -333,8 +350,11 @@ draw_text(struct fcft_font *fnt,
 		char ch = *p == '\n' ? ' ' : *p;
 
 		/* Returns nonzero if more bytes are needed */
-		if (utf8decode(&state, &codepoint, ch))
+		bool again;
+		if (utf8step(&state, &codepoint, ch, &again))
 			continue;
+		if (again)
+			p--;
 
 		/* Turn off subpixel rendering, which complicates things when
 		 * mixed with alpha channels */
@@ -602,7 +622,12 @@ app_fill(AppInfo *a, const char *id)
 	memset(a, 0, sizeof *a);
 	snprintf(a->id, sizeof a->id, "%s", id);
 	char name[128], icon[256];
-	if (!find_desktop(id, name, icon)) {
+	/* the client picks its app_id: a '/' would reach any file as icon or ../x.desktop */
+	bool path = strchr(id, '/') != NULL;
+	if (path) {
+		snprintf(name, sizeof name, "%s", id);
+		*icon = '\0';
+	} else if (!find_desktop(id, name, icon)) {
 		/* org.kde.dolphin -> Dolphin, zen-browser -> Zen Browser */
 		const char *base = strrchr(id, '.');
 		base = base && base[1] ? base + 1 : id;
@@ -623,7 +648,7 @@ app_fill(AppInfo *a, const char *id)
 		if (img) pixman_image_unref(img);
 		probed = true;
 	}
-	a->icon = icon_load(icon, font->height);
+	a->icon = path ? NULL : icon_load(icon, font->height);
 	if (a->icon) snprintf(a->text, sizeof a->text, "%s", name);
 	else snprintf(a->text, sizeof a->text, "%s  %s", app_glyph(id, icon), name);
 }
@@ -819,7 +844,7 @@ vertical_layout(Bar *bar, VItem *it)
 	for (int i = first; i < n; i++) it[i].y += sy;
 
 	int top = y;
-	if (app_title && !custom_title && bar->app && y + font->height / 2 + cell < sy) {
+	if (app_title && !custom_title && bar->app && y + font->height / 2 + cell < sy && n < MAX_VITEMS - 1) {
 		if (draw_separator) { it[n++] = (VItem){ VSep, y, font->height / 2, 0, NULL, font }; y += font->height / 2; }
 		it[n++] = (VItem){ VApp, y, cell, 0, NULL, font };
 		top = y + cell;
@@ -1115,6 +1140,14 @@ shell_command(char *command)
 {
 	if (fork() == 0) {
 		setsid();
+		/* not the bar's: an ignored SIGCHLD breaks system() and waitpid(),
+		 * and stdin is the pipe with the status of dwl */
+		signal(SIGCHLD, SIG_DFL);
+		int null = open("/dev/null", O_RDONLY);
+		if (null > 0) {
+			dup2(null, STDIN_FILENO);
+			close(null);
+		}
 		if (click_bar) {
 			char b[32];
 			snprintf(b, sizeof b, "%d", click_x);
@@ -1128,7 +1161,7 @@ shell_command(char *command)
 				setenv("VANTA_OUTPUT", click_output, 1);
 		}
 		execl("/bin/sh", "sh", "-c", command, NULL);
-		exit(EXIT_SUCCESS);
+		_exit(127);
 	}
 }
 
@@ -1157,7 +1190,9 @@ pointer_enter(void *data, struct wl_pointer *pointer,
 		int size = size_str ? atoi(size_str) : 0;
 		if (size == 0)
 			size = 24;
-		cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), size * buffer_scale, shm);
+		/* kept even without "left_ptr", not to load it again on every enter */
+		if (!cursor_theme)
+			cursor_theme = wl_cursor_theme_load(getenv("XCURSOR_THEME"), size * buffer_scale, shm);
 		struct wl_cursor *cursor = cursor_theme ? wl_cursor_theme_get_cursor(cursor_theme, "left_ptr") : NULL;
 		if (!cursor)
 			return;
@@ -1800,17 +1835,20 @@ advance_word(char **beg, char **end)
 static void
 read_stdin(void)
 {
-	size_t len = 0;
+	static size_t len = 0;	/* what is left of a line cut between two reads */
 	for (;;) {
 		ssize_t rv = read(STDIN_FILENO, stdinbuf + len, stdinbuf_cap - len);
 		if (rv == -1) {
+			if (errno == EINTR)
+				continue;
 			if (errno == EWOULDBLOCK)
 				break;
 			EDIE("read");
 		}
 		if (rv == 0) {
+			/* what did arrive is still handled below */
 			run_display = false;
-			return;
+			break;
 		}
 
 		if ((len += rv) > stdinbuf_cap / 2)
@@ -1893,6 +1931,9 @@ read_stdin(void)
 			}
 		}
 	}
+
+	len = stdinbuf + len - linebeg;
+	memmove(stdinbuf, linebeg, len);
 }
 
 static void
@@ -1970,11 +2011,15 @@ measure_buttons(CustomText *ct)
 			break;
 		if (c == '\n') {
 			x = last_cp = 0;
+			state = UTF8_ACCEPT;	/* a vertical bar draws each line on its own */
 			continue;
 		}
 
-		if (utf8decode(&state, &codepoint, c))
+		bool again;
+		if (utf8step(&state, &codepoint, c, &again))
 			continue;
+		if (again)
+			pos--;
 
 		const struct fcft_glyph *glyph = fcft_rasterize_char_utf32(font, codepoint, FCFT_SUBPIXEL_NONE);
 		if (!glyph)
@@ -1999,7 +2044,7 @@ parse_into_customtext(CustomText *ct, char *text)
 		return;
 	}
 
-	uint32_t codepoint, state = UTF8_ACCEPT, line = 0;
+	uint32_t line = 0;
 	size_t str_pos = 0;
 	/* open regions: index into ct->buttons, -1 = none (the array may move) */
 	static const struct { const char *name; uint32_t btn; } kinds[] = {
@@ -2009,7 +2054,8 @@ parse_into_customtext(CustomText *ct, char *text)
 	for (size_t i = 0; i < LENGTH(kinds); i++) open[i] = -1;
 
 	for (char *p = text; *p && str_pos < sizeof(ct->text) - 1; p++) {
-		if (state == UTF8_ACCEPT && *p == '^') {
+		/* '^' is never part of a longer character, not even of a broken one */
+		if (*p == '^') {
 			p++;
 			if (!*p)
 				break;
@@ -2055,13 +2101,8 @@ parse_into_customtext(CustomText *ct, char *text)
 		}
 
 		ct->text[str_pos++] = *p;
-		if (*p == '\n') {
+		if (*p == '\n')
 			line++;
-			continue;
-		}
-
-		/* only to know when we are between characters */
-		utf8decode(&state, &codepoint, *p);
 	}
 
 	for (size_t i = 0; i < LENGTH(kinds); i++)
@@ -2096,13 +2137,13 @@ static void
 read_socket(void)
 {
 	int cli_fd;
+	/* a client that fails or says nothing is dropped, the bar goes on */
 	if ((cli_fd = accept(sock_fd, NULL, 0)) == -1)
-		EDIE("accept");
+		return;
+	setsockopt(cli_fd, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){ .tv_usec = 200000 }, sizeof(struct timeval));
 	ssize_t len = recv(cli_fd, sockbuf, sizeof sockbuf - 1, 0);
-	if (len == -1)
-		EDIE("recv");
 	close(cli_fd);
-	if (len == 0)
+	if (len <= 0)
 		return;
 	sockbuf[len] = '\0';
 
@@ -2492,7 +2533,7 @@ main(int argc, char **argv)
 				DIE("Option -status-stdin requires an argument");
 			char *status = malloc(TEXT_MAX * sizeof(char));
 			while (fgets(status, TEXT_MAX-1, stdin)) {
-				status[strlen(status)-1] = '\0';
+				status[strcspn(status, "\n")] = '\0';
 				client_send_command(&sock_address, argv[i], "status", status, target_socket);
 			}
 			free(status);

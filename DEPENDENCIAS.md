@@ -51,7 +51,7 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | brightnessctl | Brillo de la pantalla del portátil |
 | ddcutil | Brillo de monitores externos por DDC/CI (cargar `i2c-dev` y estar en el grupo `i2c`) |
 | power-profiles-daemon | Perfil de energía |
-| wlr-randr | Pestaña Pantallas y capturas en varios monitores |
+| wlr-randr | Pestaña Pantallas, perfiles de monitores y capturas en varios monitores |
 | wlsunset | Luz nocturna |
 | swayidle | Bloqueo automático |
 | swaylock o swaylock-effects | Bloqueo de pantalla (effects trae reloj y desenfoque) |

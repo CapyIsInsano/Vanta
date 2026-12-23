@@ -21,14 +21,28 @@ PIDF=$RUN/vanta-status.pid
 
 case $1 in
 	-r|--refresh)
-		[ -r "$PIDF" ] && kill -USR1 "$(cat "$PIDF")" 2>/dev/null
+		p=
+		[ -r "$PIDF" ] && read -r p < "$PIDF"
+		case $p in ''|*[!0-9]*) exit 0 ;; esac
+		# solo si sigue siendo la barra: los pid se reciclan y USR1 mata.
+		# read se salta los \0 de cmdline: no hace falta ningún proceso
+		c=
+		{ read -r c < "/proc/$p/cmdline"; } 2>/dev/null
+		case $c in *vanta-status) kill -USR1 "$p" 2>/dev/null ;; esac
 		exit 0 ;;
 esac
 
+trap ': refresh' USR1
 echo $$ > "$PIDF"
 sp=
 trap 'rm -f "$PIDF"; [ -n "$sp" ] && kill "$sp" 2>/dev/null; exit 0' INT TERM HUP
-trap ': refresh' USR1
+
+# si muere el compositor desaparece su socket y aquí no queda nada que hacer
+case ${WAYLAND_DISPLAY:-} in
+	'') sock= ;;
+	/*) sock=$WAYLAND_DISPLAY ;;
+	*) sock=$RUN/$WAYLAND_DISPLAY ;;
+esac
 
 # --- distro (una sola vez) ---
 NAME=Linux ID=linux
@@ -76,6 +90,8 @@ battery() {
 }
 
 volume() {
+	VOL=
+	command -v wpctl >/dev/null 2>&1 || return	# sin wpctl no hay icono
 	v=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null) || { VOL='󰖁'; return; }
 	case $v in *MUTED*) VOL='󰖁'; return ;; esac
 	v=${v#Volume: }; v=${v%% *}
@@ -157,7 +173,7 @@ timer() {
 }
 
 last_s= last_c= n=0 bat_warned=
-while :; do
+while [ -z "$sock" ] || [ -e "$sock" ]; do
 	# barra vertical (izquierda o derecha): cada cosa en su línea
 	side= GAP=' ' SP='   '
 	case $BAR_POSITION in left|right) side=1 GAP=$NL SP=$NL ;; esac
@@ -210,13 +226,13 @@ while :; do
 	s=""
 	if [ "${NOTIFICATIONS:-1}" = 1 ]; then
 		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"
-		elif [ "$HIST" -nt "$HIST.seen" ]; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver
+		elif [ -e "$HIST" ] && { [ ! -e "$HIST.seen" ] || [ "$HIST" -nt "$HIST.seen" ]; }; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver
 		else b='󰂚'; fi
 		s="^lm($P notif)$b^lm()$SP"
 	fi
 	[ -n "$TIMER" ] && s="$s^lm(vanta-modules)^rm(vanta-timer toggle)$TIMER^rm()^lm()$SP"
 	[ -n "$BAT" ] && [ "$MODULE_BATTERY" != 0 ] && s="$s^lm($P battery)$BAT^lm()$SP"
-	[ "$MODULE_VOLUME" = 0 ] ||
+	[ "$MODULE_VOLUME" = 0 ] || [ -z "$VOL" ] ||
 		s="$s^lm($P volume)^rm(vanta-action mute)^us(vanta-action vol-up)^ds(vanta-action vol-down)$VOL^ds()^us()^rm()^lm()$SP"
 	[ -n "$BT" ] && s="$s^lm($P bluetooth)$BT^lm()$SP"
 	[ "$MODULE_NETWORK" = 0 ] || s="$s^lm($P wifi)^rm(vanta-action wifi)$NET^rm()^lm()$SP"
@@ -241,3 +257,9 @@ while :; do
 	[ -r "$CONF" ] && . "$CONF"   # cambios del menú de ajustes sin reiniciar
 	case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 done
+
+# el archivo puede ser ya de la barra de otra sesión
+p=
+{ read -r p < "$PIDF"; } 2>/dev/null
+[ "$p" != $$ ] || rm -f "$PIDF"
+exit 0

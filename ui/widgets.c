@@ -116,8 +116,11 @@ static void on_term(int sig) { (void)sig; got_term = 1; }
 /* ------------------------------------------------------------------ */
 /* fuentes por tamaño                                                  */
 
-static struct { int size10; char kind; struct fcft_font *f; } fonts[32];
-static int nfonts;
+/* quien dibuja guarda los punteros hasta terminar: la tabla crece, y solo se vacía
+ * entre cuadros (trim_fonts) si cambiar de escala la llenó demasiado */
+#define FONTS_MAX 48
+static struct Font { int size10; char kind; struct fcft_font *f; } *fonts;
+static int nfonts, capfonts;
 
 /* kind: n normal, l ligera, b negrita */
 static struct fcft_font *
@@ -126,16 +129,18 @@ font(int size10, char kind, int scale)
 	size10 = size10 * scale / 100;
 	for (int i = 0; i < nfonts; i++)
 		if (fonts[i].size10 == size10 && fonts[i].kind == kind) return fonts[i].f;
-	if (nfonts == (int)(sizeof fonts / sizeof *fonts)) {
-		for (int i = 0; i < nfonts; i++) ui_free_font(fonts[i].f);
-		nfonts = 0;
-	}
 	char spec[300];
 	const char *fam = conf_get("UI_FONT", "sans");
 	const char *w = kind == 'l' ? ":weight=light" : kind == 'b' ? ":weight=demibold" : "";
 	snprintf(spec, sizeof spec, "%s:size=%d.%d%s,Symbols Nerd Font:size=%d.%d", *fam ? fam : "sans",
 		 size10 / 10, size10 % 10, w, size10 / 10, size10 % 10);
 	struct fcft_font *f = ui_load_font(spec);
+	if (nfonts == capfonts) {
+		struct Font *more = realloc(fonts, (size_t)(capfonts + 32) * sizeof *fonts);
+		if (!more) return f;	/* sin guardarla */
+		fonts = more;
+		capfonts += 32;
+	}
 	fonts[nfonts].size10 = size10;
 	fonts[nfonts].kind = kind;
 	fonts[nfonts++].f = f;
@@ -147,6 +152,13 @@ drop_fonts(void)
 {
 	for (int i = 0; i < nfonts; i++) ui_free_font(fonts[i].f);
 	nfonts = 0;
+}
+
+/* al empezar un cuadro: nadie tiene todavía ninguna fuente en la mano */
+static void
+trim_fonts(void)
+{
+	if (nfonts > FONTS_MAX) drop_fonts();
 }
 
 /* ------------------------------------------------------------------ */
@@ -724,6 +736,7 @@ static void
 daemon_frame(Ui *ui, void *data)
 {
 	(void)data;
+	trim_fonts();
 	layout(ui);
 	Rect in[4];
 	int n = 0;
@@ -1068,6 +1081,7 @@ static void
 edit_frame(Ui *ui, void *data)
 {
 	(void)data;
+	trim_fonts();
 	const Theme *t = &ui->th;
 	s.now = time(NULL);
 	Screen *sc = screen_of(ui);
@@ -1328,6 +1342,13 @@ main(int argc, char **argv)
 	if (again && !got_term) {
 		/* cambió algún monitor: empieza de nuevo con los que haya */
 		nap(500);
+		/* este mismo programa; si lo actualizaron ("… (deleted)"), el del PATH */
+		char exe[600];
+		ssize_t l = readlink("/proc/self/exe", exe, sizeof exe - 1);
+		if (l > 0) {
+			exe[l] = 0;
+			if (l < 10 || strcmp(exe + l - 10, " (deleted)")) execl(exe, "vanta-widgets", (char *)NULL);
+		}
 		execlp("vanta-widgets", "vanta-widgets", (char *)NULL);
 	}
 	return 0;

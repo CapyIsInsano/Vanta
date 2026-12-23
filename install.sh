@@ -54,11 +54,12 @@ if ! command -v wtype >/dev/null; then
 fi
 opt= names=
 for pair in mako:gui-apps/mako grim:gui-apps/grim slurp:gui-apps/slurp brightnessctl:app-misc/brightnessctl \
-	swaylock:gui-apps/swaylock playerctl:media-sound/playerctl mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil; do
+	swaylock:gui-apps/swaylock playerctl:media-sound/playerctl mpvpaper:gui-apps/mpvpaper ffmpeg:media-video/ffmpeg ddcutil:app-misc/ddcutil \
+	swayidle:gui-apps/swayidle wlsunset:gui-apps/wlsunset; do
 	command -v "${pair%%:*}" >/dev/null || { opt="$opt ${pair#*:}"; names="$names ${pair%%:*}"; }
 done
 if [ -n "$opt" ]; then
-	what="Opcional (notificaciones, capturas, brillo, bloqueo, widget de música, fondos de video, brillo de monitores externos)"
+	what="Opcional (notificaciones, capturas, brillo, bloqueo y bloqueo automático, luz nocturna, widget de música, fondos de video, brillo de monitores externos)"
 	if command -v emerge >/dev/null; then
 		say "$what:  sudo emerge -av$opt   (lista completa y otras distros en DEPENDENCIAS.md)"
 	else
@@ -123,17 +124,20 @@ fi
 if ! fc-list 2>/dev/null | grep -q 'Symbols Nerd Font'; then
 	say "Descargando Symbols Nerd Font"
 	fdir=${XDG_DATA_HOME:-$HOME/.local/share}/fonts
-	tmp=$(mktemp -d)
-	if curl -fsSL -o "$tmp/s.tar.xz" \
-		https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz; then
-		mkdir -p "$fdir"
-		tar -xJf "$tmp/s.tar.xz" -C "$tmp"
-		cp "$tmp"/SymbolsNerdFont*.ttf "$fdir/"
-		fc-cache -f "$fdir" >/dev/null
+	# si algo falla aquí, se avisa y la instalación sigue
+	if ! tmp=$(mktemp -d); then
+		say "No pude crear un temporal; los iconos se verán como cuadros."
 	else
-		say "No pude descargarla; los iconos se verán como cuadros."
+		if ! curl -fsSL -o "$tmp/s.tar.xz" \
+			https://github.com/ryanoasis/nerd-fonts/releases/latest/download/NerdFontsSymbolsOnly.tar.xz; then
+			say "No pude descargarla; los iconos se verán como cuadros."
+		elif ! { mkdir -p "$fdir" && tar -xJf "$tmp/s.tar.xz" -C "$tmp" && cp "$tmp"/SymbolsNerdFont*.ttf "$fdir/"; }; then
+			say "No pude instalarla; los iconos se verán como cuadros."
+		elif ! fc-cache -f "$fdir" >/dev/null; then
+			say "Aviso: fc-cache falló; puede que los iconos salgan al volver a entrar."
+		fi
+		rm -rf "$tmp"
 	fi
-	rm -rf "$tmp"
 fi
 
 # historial, ubicación y notas: privados (los de versiones viejas quedaron abiertos).
