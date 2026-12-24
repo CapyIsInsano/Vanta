@@ -36,6 +36,7 @@ static struct {
 	bool bad;		/* "=" con algo a medias */
 	char last[560];		/* la cuenta que dio este resultado */
 	bool sci, deg, second;
+	double ans;		/* lo último que mostró "=" */
 
 	Past h[MAXHIST];	/* el 0 es el más viejo */
 	int nh, recall, scroll;
@@ -93,6 +94,7 @@ past_clear(void)
 	for (int i = 0; i < s.nh; i++) { free(s.h[i].expr); free(s.h[i].res); }
 	s.nh = s.scroll = 0;
 	s.recall = -1;
+	s.ans = 0;
 	unlink(s.path);
 }
 
@@ -102,7 +104,7 @@ past_clear(void)
 static void
 solve(void)
 {
-	CalcOpt o = { .deg = s.deg, .ans = s.nh ? strtod(s.h[s.nh - 1].res, NULL) : 0 };
+	CalcOpt o = { .deg = s.deg, .ans = s.ans };
 	s.op = false;
 	*s.res = 0;
 	s.ok = *s.q && calc(s.q, s.res, sizeof s.res, &s.op, &o);
@@ -141,6 +143,13 @@ put(const char *t)
 	if (s.fresh) {
 		/* tras "=": un signo sigue con el resultado, lo demás empieza de cero */
 		if (!starts_op(t) || strspn(s.q, "-0123456789.e+") != strlen(s.q)) { *s.q = 0; s.at = 0; }
+		else if (*s.q == '-' && (*t == '^' || *t == '!' || !strncmp(t, "**", 2))) {
+			/* -5^2 es -25: la potencia o el factorial van sobre todo el resultado */
+			char b[sizeof s.q];
+			snprintf(b, sizeof b, "(%.*s)", (int)sizeof b - 3, s.q);
+			memcpy(s.q, b, sizeof s.q);
+			s.at = (int)strlen(s.q);
+		}
 		s.fresh = false;
 		*s.last = 0;
 	}
@@ -200,7 +209,12 @@ equals(void)
 {
 	if (!*s.q || s.fresh) return;
 	if (!s.ok) { s.bad = true; return; }
-	if (!s.op) { s.fresh = true; return; }
+	if (!s.op) {
+		s.ans = strtod(s.res, NULL);
+		if (*s.q == '(' && *s.res == '-') set(s.res);	/* "(-5)": para seguir con él */
+		s.fresh = true;
+		return;
+	}
 	/* los paréntesis que faltan se cierran para que el historial se lea bien */
 	int open = 0;
 	for (const char *p = s.q; *p; p++) open += *p == '(' ? 1 : *p == ')' ? -1 : 0;
@@ -209,6 +223,7 @@ equals(void)
 	memcpy(r, s.res, sizeof r);
 	past_add(s.q, r);
 	past_save();
+	s.ans = strtod(r, NULL);
 	snprintf(s.last, sizeof s.last, "%s =", s.q);
 	set(r);
 	s.fresh = true;
@@ -423,9 +438,9 @@ history(Ui *ui, Rect a)
 			ui->dirty = true;
 			if (ch) copy(s.h[i].res, i);
 			else if (ui->my < r.y + 26) { s.fresh = false; *s.last = 0; set(s.h[i].expr); }	/* la cuenta: a corregirla */
-			else {	/* el resultado: a usarlo; un negativo en medio va entre paréntesis */
+			else {	/* el resultado: a usarlo; un negativo va entre paréntesis (-5^2 es -25) */
 				char b[80];
-				snprintf(b, sizeof b, *s.h[i].res == '-' && *s.q && !s.fresh ? "(%s)" : "%s", s.h[i].res);
+				snprintf(b, sizeof b, *s.h[i].res == '-' ? "(%s)" : "%s", s.h[i].res);
 				put(b);
 			}
 		}
@@ -545,6 +560,7 @@ main(void)
 	mkdir(dir, 0755);
 	snprintf(s.path, sizeof s.path, "%s/calc", dir);
 	past_load();
+	s.ans = s.nh ? strtod(s.h[s.nh - 1].res, NULL) : 0;
 	s.sci = conf_get_int("CALC_SCIENTIFIC", 0);
 	s.deg = conf_get_int("CALC_DEG", 1);
 	Ui ui;

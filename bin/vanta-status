@@ -10,6 +10,7 @@ BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
 STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_WARN=f2a65a BAR_ACCENT=d9303a
 BAT_LOW=15 BAT_CRITICAL=5 BAR_POSITION= BAR_BOTTOM=0
 MODULE_CLOCK=1 MODULE_CALENDAR=1 MODULE_BATTERY=1 MODULE_NETWORK=1 MODULE_VOLUME=1 MODULE_BLUETOOTH=1 MODULE_TIMER=1
+AUTO_LOCK=0 SCREEN_OFF=0 RAIN_ALERT=0 WEATHER_CITY=
 [ -r "$CONF" ] && . "$CONF"
 case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 
@@ -17,6 +18,7 @@ case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-status: falta XDG_RUNTIME_DIR" >&2; exit 1; }
 RUN=$XDG_RUNTIME_DIR
 HIST=${XDG_STATE_HOME:-$HOME/.local/state}/vanta/notifications
+HOURS=${XDG_CACHE_HOME:-$HOME/.cache}/vanta/widgets/horas
 PIDF=$RUN/vanta-status.pid
 
 case $1 in
@@ -172,6 +174,58 @@ timer() {
 	if [ "$left" -ge 60 ]; then TIMER="$i$GAP$(( (left + 59) / 60 ))m"; else TIMER="$i$GAP${left}s"; fi
 }
 
+# --- aviso de lluvia (lo escribe `vanta-weather update`) ---
+# solo builtins; lo que viene del archivo se comprueba antes de hacer cuentas
+digits() { case $1 in ''|*[!0-9]*|????????????*) return 1 ;; esac; }
+# "08" -> 8 (sin cero delante, que $(( )) lo lee en octal)
+dec() { num=$1; while :; do case $num in 0?*) num=${num#0} ;; *) break ;; esac; done; }
+# hora (contada desde 1970) de una fecha AAAA-MM-DD y una hora HH -> num
+hour_of() {
+	dec "${1%%-*}"; yy=$num
+	t=${1#*-}; dec "${t%-*}"; mm=$num
+	dec "${t#*-}"; dd=$num
+	dec "$2"
+	[ "$mm" -le 2 ] && yy=$(( yy - 1 ))
+	yoe=$(( yy % 400 ))
+	num=$(( (yy / 400 * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + (153 * ((mm + 9) % 12) + 2) / 5 + dd - 1 - 719468) * 24 + num ))
+}
+
+# deja en RAIN la hora local de la ciudad en que llueve ("17"), "ya" o nada
+rain_at= rain_data= rain_hour= update_at=0
+rain() {
+	RAIN= tag= at= off=
+	{ read -r tag at off _ < "$HOURS"; } 2>/dev/null
+	if [ "$tag" != A ] || ! digits "$at" || ! digits "${off#-}"; then at=0 off=0; fi
+	age=$(( now - at ))
+	if [ "$age" -gt 2400 ] && [ $(( now - update_at )) -ge 300 ]; then
+		update_at=$now
+		vanta-weather update </dev/null >/dev/null 2>&1 &
+	fi
+	[ "$age" -le 10800 ] || return
+	case $off in -*) dec "${off#-}"; off=-$num ;; *) dec "$off"; off=$num ;; esac
+	h=$(( (now + off) / 3600 ))
+	# se vuelve a leer si cambió el archivo o la hora, o cada 5 minutos
+	if [ "$at $off" != "$rain_data" ] || [ "$h" != "$rain_hour" ] || [ $(( now - rain_at )) -ge 300 ]; then
+		rain_data="$at $off" rain_hour=$h rain_at=$now rain_found=
+		while read -r tag d hh _ _ p _; do
+			[ "$tag" = H ] || continue
+			case $d in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) continue ;; esac
+			case $hh in [0-9][0-9]) ;; *) continue ;; esac
+			digits "$p" || continue
+			hour_of "$d" "$hh"
+			[ "$num" -ge "$h" ] || continue
+			[ "$num" -le $(( h + 3 )) ] || break
+			dec "$p"
+			[ "$num" -ge 50 ] || continue
+			hour_of "$d" "$hh"
+			if [ "$num" = "$h" ]; then rain_found=ya
+			else dec "$hh"; rain_found=$num; fi
+			break
+		done 2>/dev/null < "$HOURS"
+	fi
+	RAIN=$rain_found
+}
+
 last_s= last_c= n=0 bat_warned=
 while [ -z "$sock" ] || [ -e "$sock" ]; do
 	# barra vertical (izquierda o derecha): cada cosa en su línea
@@ -221,14 +275,25 @@ while [ -z "$sock" ] || [ -e "$sock" ]; do
 		distro) if [ -n "$side" ]; then c=$dicon; else c="$dicon  $NAME"; fi ;;
 		*)      c=' ' ;;
 	esac
+	if [ "$center" = clock ] && [ "$RAIN_ALERT" = 1 ] && [ -n "$WEATHER_CITY" ]; then
+		rain
+		if [ -n "$RAIN" ]; then
+			if [ -n "$side" ]; then c="$c$NL󰖗"
+			elif [ "$RAIN" = ya ]; then c="$c  󰖗"
+			else c="$c  󰖗 $RAIN h"; fi
+		fi
+	fi
 
 	P=vanta-popup
 	s=""
+	# "No apagar la pantalla" puesto: se ve y se quita con un clic
+	[ -e "$RUN/vanta-hold" ] && { [ "$AUTO_LOCK" = 1 ] || [ "$SCREEN_OFF" = 1 ]; } &&
+		s="^lm(vanta-idle hold off)^fg($BAR_ACCENT)󰅶^fg($BAR_FG)^lm()$SP"
 	if [ "${NOTIFICATIONS:-1}" = 1 ]; then
 		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"
 		elif [ -e "$HIST" ] && { [ ! -e "$HIST.seen" ] || [ "$HIST" -nt "$HIST.seen" ]; }; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver
 		else b='󰂚'; fi
-		s="^lm($P notif)$b^lm()$SP"
+		s="$s^lm($P notif)$b^lm()$SP"
 	fi
 	[ -n "$TIMER" ] && s="$s^lm(vanta-modules)^rm(vanta-timer toggle)$TIMER^rm()^lm()$SP"
 	[ -n "$BAT" ] && [ "$MODULE_BATTERY" != 0 ] && s="$s^lm($P battery)$BAT^lm()$SP"

@@ -17,8 +17,8 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.8.2"
-#define VERSION_NAME "Blindaje"
+#define VERSION "0.9"
+#define VERSION_NAME "Horizonte"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 

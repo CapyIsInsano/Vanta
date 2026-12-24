@@ -53,7 +53,7 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | power-profiles-daemon | Perfil de energía |
 | wlr-randr | Pestaña Pantallas, perfiles de monitores y capturas en varios monitores |
 | wlsunset | Luz nocturna |
-| swayidle | Bloqueo automático |
+| swayidle | Bloqueo automático y apagado de pantalla |
 | swaylock o swaylock-effects | Bloqueo de pantalla (effects trae reloj y desenfoque) |
 | mpvpaper + ffmpeg | Fondos de video y sus miniaturas |
 | Driver VA-API (`intel-media-driver` en Intel nuevas, `mesa` en AMD) | Video por hardware sin gastar CPU |

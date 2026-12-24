@@ -373,7 +373,7 @@ mkdir -p "$F"
 falso() { # NOMBRE CUERPO
 	printf '#!/bin/sh\n%s\n' "$2" > "$F/$1"; chmod +x "$F/$1"
 }
-for x in systemctl loginctl pkill swayidle brightnessctl wtype wl-copy vanta-notify vanta-popup vanta-osd vanta-wallpaper; do
+for x in systemctl loginctl pkill swayidle brightnessctl wtype wl-copy vanta-notify vanta-popup vanta-osd vanta-wallpaper vanta-dpms vanta-weather; do
 	falso "$x" "echo \"$x \$*\" >> '$REG'"
 done
 falso wlr-randr ':'
@@ -398,29 +398,68 @@ limpio; con sh "$ROOT/bin/vanta-power" suspend > /dev/null 2>&1
 m=; dicho 'ctl suspend' || m="no suspendió"
 res "vanta-power: con la pantalla bloqueada, suspende" "$m"
 
-# el menú falso contesta, por turno, la línea que contenga cada patrón de $T/resp
-falso vanta-menu "cat > '$T/menu'; echo menu >> '$REG'
-p=\$(head -n 1 '$T/resp'); sed -i 1d '$T/resp'
-[ -n \"\$p\" ] && grep -m1 -- \"\$p\" '$T/menu'"
-menu_power() { limpio; printf '%s\n' "$@" > "$T/resp"; con sh "$ROOT/bin/vanta-power" > /dev/null 2>&1; }
 m=
-menu_power Apagar Cancelar; dicho 'ctl poweroff' && m="apagó tras Cancelar"
-[ "$(head -n 1 "$T/menu" | grep -c Cancelar)" = 1 ] || m="$m; Cancelar no va primero"
-menu_power Reiniciar ''; dicho 'ctl reboot' && m="$m; reinició al cerrar el menú"
-menu_power Cerrar Cancelar; dicho 'pkill' && m="$m; cerró sesión tras Cancelar"
-menu_power Apagar 'Sí'; dicho 'ctl poweroff' || m="$m; no apagó al confirmar"
-limpio; con sh "$ROOT/bin/vanta-power" poweroff > /dev/null 2>&1
-{ dicho 'ctl poweroff' && ! dicho '^menu'; } || m="$m; la orden directa preguntó o no apagó"
-res "vanta-power: el menú confirma cerrar sesión, reiniciar y apagar" "$m"
+limpio; con sh "$ROOT/bin/vanta-power" > /dev/null 2>&1
+dicho '^vanta-popup power$' || m="sin argumentos no abrió vanta-popup power"
+dicho '^systemctl\|^loginctl\|^pkill' && m="$m; hizo algo sin preguntar"
+for par in 'poweroff:ctl poweroff' 'reboot:ctl reboot' 'logout:pkill .*dwl'; do
+	limpio; con sh "$ROOT/bin/vanta-power" "${par%:*}" > /dev/null 2>&1
+	dicho "${par#*:}" || m="$m; ${par%:*} no hizo nada"
+	dicho 'vanta-popup' && m="$m; ${par%:*} preguntó"
+done
+res "vanta-power: sin argumentos abre el menú; las órdenes directas no preguntan" "$m"
 
 # vanta-idle
+idle() { con sh "$ROOT/bin/vanta-idle" "$@" > "$T/out" 2>&1; rc=$?; }
+ajustes() { nueva; printf '%s\n' "$@" >> "$C"; limpio; }
 m=
 for par in ':600' '0:600' 'abc:600' '-3:600' '5:300' '08:480'; do
-	nueva; echo "LOCK_MINUTES=${par%:*}" >> "$C"
-	limpio; con sh "$ROOT/bin/vanta-idle" > /dev/null 2>&1
-	dicho "timeout ${par#*:} " || m="$m [LOCK_MINUTES='${par%:*}']"
+	ajustes AUTO_LOCK=1 "LOCK_MINUTES=${par%:*}"; idle
+	dicho "timeout ${par#*:} vanta-idle fire lock" || m="$m [LOCK_MINUTES='${par%:*}']"
 done
 res "vanta-idle: un LOCK_MINUTES inválido usa 10 minutos" "$m"
+m=
+for par in ':300' '0:300' 'abc:300' '-3:300' '1234567:300' '2:120' '09:540'; do
+	ajustes SCREEN_OFF=1 "SCREEN_OFF_MINUTES=${par%:*}"; idle
+	dicho "timeout ${par#*:} vanta-idle fire off" || m="$m [SCREEN_OFF_MINUTES='${par%:*}']"
+done
+res "vanta-idle: un SCREEN_OFF_MINUTES inválido usa 5 minutos" "$m"
+
+m=
+ajustes SCREEN_OFF=1; idle
+dicho 'timeout 300 vanta-idle fire off resume vanta-dpms on after-resume vanta-dpms on$' || m="órdenes: $(una "$REG")"
+dicho 'fire lock\|before-sleep' && m="$m; bloquea sin AUTO_LOCK"
+res "vanta-idle: solo apagar la pantalla" "$m"
+m=
+ajustes AUTO_LOCK=1 SCREEN_OFF=1; idle
+dicho '^swayidle -w timeout 600 vanta-idle fire lock before-sleep vanta-lock timeout 300 vanta-idle fire off resume vanta-dpms on after-resume vanta-dpms on$' || m="órdenes: $(una "$REG")"
+res "vanta-idle: bloqueo y pantalla a la vez" "$m"
+m=
+ajustes; idle	# un conf de antes, sin las claves nuevas
+[ $rc = 0 ] || m="código $rc: $(una "$T/out")"
+dicho '^pkill -x .*swayidle' || m="$m; no paró el que corría"
+dicho '^vanta-dpms on' || m="$m; pudo dejar la pantalla apagada"
+dicho '^swayidle' && m="$m; arrancó swayidle"
+res "vanta-idle: sin nada activado, para swayidle y sale bien" "$m"
+
+m=
+rm -f "$XDG_RUNTIME_DIR/vanta-hold"
+ajustes AUTO_LOCK=1 SCREEN_OFF=1
+dispara() { limpio; idle fire lock; idle fire off; }
+dispara; { dicho '^vanta-dpms off' && ! dicho 'vanta-popup'; } || m="sin pausa no apagó"
+idle hold on; [ -e "$XDG_RUNTIME_DIR/vanta-hold" ] || m="$m; hold on no creó el archivo"
+idle hold status; [ "$(cat "$T/out")" = on ] || m="$m; status no dice on"
+falso vanta-lock "echo vanta-lock >> '$REG'"
+dispara; dicho 'vanta-lock\|vanta-dpms' && m="$m; en pausa actuó: $(una "$REG")"
+limpio; idle; dicho 'before-sleep vanta-lock' || m="$m; en pausa ya no bloquea al suspender"
+idle hold toggle; [ -e "$XDG_RUNTIME_DIR/vanta-hold" ] && m="$m; toggle no lo quitó"
+dispara; { dicho '^vanta-lock' && dicho '^vanta-dpms off'; } || m="$m; al quitar la pausa no actuó"
+idle hold toggle; [ -e "$XDG_RUNTIME_DIR/vanta-hold" ] || m="$m; toggle no lo puso"
+idle hold off; idle hold status; [ "$(cat "$T/out")" = off ] || m="$m; status no dice off"
+idle hold quizas; [ $rc = 1 ] || m="$m; aceptó 'hold quizas'"
+limpio; idle cualquiera; { [ $rc = 1 ] && ! dicho swayidle; } || m="$m; un argumento raro arrancó swayidle"
+falso vanta-lock ':'
+res "vanta-idle: en pausa no bloquea ni apaga, pero sí antes de suspender" "$m"
 
 # vanta-bright, con un monitor DDC de mentira
 falso ddcutil "case \"\$*\" in
@@ -614,6 +653,55 @@ m=; dicho '󰂞' || m="el historial sin ver no se marca"
 res "vanta-status: avisos sin .seen cuentan como nuevos" "$m"
 m=; dicho 'vanta-popup volume' && m="muestra el volumen sin wpctl"
 res "vanta-status: sin wpctl no hay icono de volumen" "$m"
+
+# vanta-status: "No apagar" y aviso de lluvia, con el bucle de verdad
+for x in vanta-weather; do cp "$F/$x" "$T/solo/"; done
+H=$XDG_CACHE_HOME/vanta/widgets/horas
+mkdir -p "${H%/*}"
+# una vuelta de la barra: hasta que manda el centro
+barra() {
+	limpio; : > "$XDG_RUNTIME_DIR/wayland-prueba"
+	WAYLAND_DISPLAY=wayland-prueba PATH="$T/solo" "$SH" "$ROOT/bin/vanta-status" > /dev/null 2>&1 & hijo=$!
+	n=0; while ! dicho 'dwlb -center' && [ $n -lt 40 ]; do sleep 0.1; n=$((n+1)); done
+	sleep 0.1
+	kill $hijo 2>/dev/null; wait $hijo 2>/dev/null
+}
+conf_barra() { ajustes STATUS_INTERVAL=1 MODULE_NETWORK=0 "$@"; }
+cafe=$(printf '\363\260\205\266') gota=$(printf '\363\260\226\227')
+m=
+: > "$XDG_RUNTIME_DIR/vanta-hold"
+conf_barra SCREEN_OFF=1; barra
+dicho "\^lm(vanta-idle hold off).*$cafe.*vanta-popup notif" || m="no sale el icono antes de la campana"
+conf_barra; barra; dicho "$cafe" && m="$m; sale sin nada activado"
+rm -f "$XDG_RUNTIME_DIR/vanta-hold"
+conf_barra AUTO_LOCK=1; barra; dicho "$cafe" && m="$m; sale sin la pausa"
+res "vanta-status: icono de no apagar la pantalla" "$m"
+
+m=
+ahora=$(date +%s) OFF=19800	# UTC+5:30, para que se note si no se suma
+# horas HACE_SEGUNDOS "DENTRO_DE_H:LLUVIA"...
+horas() {
+	printf 'A %s %s\nN 20 20 50 3\n' $(( ahora - $1 )) $OFF > "$H"; shift
+	for par in "$@"; do
+		printf 'H %s 20 3 %s\n' "$(date -u -d "@$(( ahora + OFF + ${par%:*} * 3600 ))" '+%Y-%m-%d %H')" "${par#*:}" >> "$H"
+	done
+}
+hh() { x=$(date -u -d "@$(( ahora + OFF + $1 * 3600 ))" +%H); echo "${x#0}"; }
+lluvia() { conf_barra RAIN_ALERT=1 WEATHER_CITY=Lima CLOCK_FMT=RELOJ "$@"; barra; }
+horas 60 -1:90 0:10 1:49 2:50 3:99; lluvia
+dicho "RELOJ  $gota $(hh 2) h^rm" || m="$m [en 2 h: $(grep center "$REG")]"
+dicho 'vanta-weather' && m="$m [pidió datos estando frescos]"
+horas 60 0:80 1:90; lluvia; dicho "RELOJ  $gota^rm" || m="$m [ahora: $(grep center "$REG")]"
+horas 60 0:10 3:40 4:100; lluvia; dicho "$gota" && m="$m [avisó de algo lejano o poco probable]"
+horas 60 1:90; conf_barra WEATHER_CITY=Lima; barra; dicho "$gota" && m="$m [avisó sin RAIN_ALERT]"
+horas 60 1:90; conf_barra RAIN_ALERT=1; barra; dicho "$gota" && m="$m [avisó sin ciudad]"
+horas 60 '1:90^lm(x)' 2:x; lluvia; dicho "$gota\|lm(x)" && m="$m [aceptó un porcentaje raro]"
+printf 'A $(x) 0\n' > "$H"; lluvia; dicho "$gota" && m="$m [aceptó una cabecera rara]"
+horas 60 1:90; lluvia BAR_POSITION=left; grep -q "^$gota" "$REG" || m="$m [barra vertical: $(una "$REG")]"
+horas 3000 1:90; lluvia; { dicho "$gota" && dicho '^vanta-weather update'; } || m="$m [50 min: no avisó o no actualizó]"
+horas 14400 1:90; lluvia; { ! dicho "$gota" && dicho '^vanta-weather update'; } || m="$m [4 h: usó datos viejos o no actualizó]"
+rm -f "$H"; lluvia; dicho '^vanta-weather update' || m="$m [sin archivo no actualizó]"
+res "vanta-status: aviso de lluvia en la hora de la ciudad" "$m"
 
 # vanta-open
 m=

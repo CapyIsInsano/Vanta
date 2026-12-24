@@ -81,9 +81,14 @@ os_field(const char *buf, const char *key, char *out, size_t cap)
 	for (const char *l = buf; l && *l; l = strchr(l, '\n') ? strchr(l, '\n') + 1 : NULL) {
 		if (strncmp(l, key, kl) || l[kl] != '=') continue;
 		const char *v = l + kl + 1;
-		if (*v == '"' || *v == '\'') v++;
-		size_t n = strcspn(v, "\"'\n");
-		snprintf(out, cap, "%.*s", (int)(n < cap ? n : cap - 1), v);
+		/* con comillas acaba en la misma comilla: NAME="Foo's Linux" */
+		char q = *v == '"' || *v == '\'' ? *v++ : 0;
+		size_t n = 0;
+		while (*v && *v != '\n' && *v != q && n + 1 < cap) {
+			if (q == '"' && *v == '\\' && v[1] && strchr("\"$\\`", v[1])) v++;
+			out[n++] = *v++;
+		}
+		out[n] = 0;
 		return;
 	}
 }

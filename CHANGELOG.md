@@ -2,6 +2,19 @@
 
 Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
+## 0.9 · Horizonte (sin publicar)
+
+- **Horizonte:** clic en la hora abre un panel nuevo con el día en 24 horas, el calendario y el clima. La silueta es la temperatura; pasa el puntero para ver cada hora.
+- **Días que giran:** elige un día en la lista o en el calendario y todo el panel cambia a ese día. Trae los dos anteriores, hoy y los seis que siguen.
+- **Apagar la pantalla** tras un rato sin tocar nada, con su propio tiempo aparte del bloqueo (Ajustes > Complementos).
+- **No apagar la pantalla:** un interruptor en el menú de energía, para ver películas. Mientras está puesto sale una taza en la barra; clic para quitarlo.
+- **Aviso de lluvia** junto a la hora, si va a llover en las próximas 3 horas (opcional).
+- **Un solo menú de energía**, el de la barra, que ahora también se maneja con flechas y Enter.
+- **Volumen y micrófono** con los bloques inclinados de Vanta.
+- **Calculadora:** elevar un resultado negativo ya da bien (2-7= y x² es 25), `Ans` es siempre lo último que mostró "=" y un número larguísimo ya no puede cerrarla, ni al lanzador.
+- **Portapapeles:** dos copias casi a la vez ya no se pisan.
+- El nombre de una distro con apóstrofo ya sale completo.
+
 ## 0.8.2 · Blindaje (2026-12-23)
 
 - **Perfiles de monitores:** cada conjunto de monitores recuerda su acomodo y se aplica solo al conectar o desconectar.

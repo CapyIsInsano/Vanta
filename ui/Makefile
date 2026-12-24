@@ -9,7 +9,7 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros vanta-outputs
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros vanta-outputs vanta-dpms
 all: $(BINS) distros.txt
 
 xdg-shell-protocol.h:
@@ -49,9 +49,10 @@ vanta-wall: wall.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-settings: $(SET_O) $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o sysmenu.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
+vanta-popup: popup.o sysmenu.o horizon.o desk.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-popup.o: popup.c ui.h sysmenu.h
+popup.o: popup.c ui.h sysmenu.h horizon.h
+horizon.o: horizon.c horizon.h desk.h ui.h
 sysmenu.o: sysmenu.c sysmenu.h distromap.h sysinfo.h ui.h
 vanta-distros: distros.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -98,6 +99,16 @@ vanta-outputs: LDLIBS = $(shell pkg-config --libs wayland-client)
 vanta-outputs: outputs.o wlr-output-management-unstable-v1-protocol.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 outputs.o: outputs.c wlr-output-management-unstable-v1-protocol.h
+
+# apaga o enciende las pantallas (vanta-idle): sin ui.c, solo wayland-client
+wlr-output-power-management-unstable-v1-protocol.h:
+	$(WAYLAND_SCANNER) client-header wlr-output-power-management-unstable-v1.xml $@
+wlr-output-power-management-unstable-v1-protocol.c:
+	$(WAYLAND_SCANNER) private-code wlr-output-power-management-unstable-v1.xml $@
+vanta-dpms: LDLIBS = $(shell pkg-config --libs wayland-client)
+vanta-dpms: dpms.o wlr-output-power-management-unstable-v1-protocol.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+dpms.o: dpms.c wlr-output-power-management-unstable-v1-protocol.h
 
 install: all
 	install -D -m0755 -t "$(DESTDIR)$(PREFIX)/bin" $(BINS)

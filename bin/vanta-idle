@@ -1,14 +1,57 @@
 #!/bin/sh
-# vanta-idle: bloqueo automático con swayidle + swaylock (Ajustes > Complementos)
+# vanta-idle: bloqueo automático y apagado de pantalla con swayidle (Ajustes > Complementos)
+#   vanta-idle                          (re)arranca swayidle según vanta.conf
+#   vanta-idle hold on|off|toggle|status   "No apagar la pantalla", solo en esta sesión
+#   vanta-idle fire lock|off            lo llama swayidle al vencer un tiempo
+HOLD=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/vanta-hold}
+uso() { sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1; }
+
+case ${1:-} in
+	'') ;;
+	fire)	# en pausa no se hace nada; antes de suspender se bloquea igual (va aparte)
+		case ${2:-} in lock|off) ;; *) uso ;; esac
+		[ -n "$HOLD" ] && [ -e "$HOLD" ] && exit 0
+		[ "$2" = lock ] && exec vanta-lock
+		exec vanta-dpms off ;;
+	hold)
+		[ -n "$HOLD" ] || { echo "vanta-idle: falta XDG_RUNTIME_DIR" >&2; exit 1; }
+		act=${2:-}
+		[ "$act" = toggle ] && { act=on; [ -e "$HOLD" ] && act=off; }
+		case $act in
+			on) : > "$HOLD" || exit 1 ;;
+			off) rm -f "$HOLD" || exit 1 ;;
+			status) if [ -e "$HOLD" ]; then echo on; else echo off; fi; exit 0 ;;
+			*) uso ;;
+		esac
+		vanta-status -r
+		exit 0 ;;
+	*) uso ;;
+esac
+
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
-LOCK_MINUTES=10
+AUTO_LOCK=0 LOCK_MINUTES=10 SCREEN_OFF=0 SCREEN_OFF_MINUTES=5
 [ -r "$CONF" ] && . "$CONF"
-# minutos: entero mayor que 0 (sin ceros delante, que $(( )) los lee en octal)
-case $LOCK_MINUTES in *[!0-9]*|??????*) LOCK_MINUTES=10 ;; esac
-while :; do case $LOCK_MINUTES in 0*) LOCK_MINUTES=${LOCK_MINUTES#0} ;; *) break ;; esac; done
-LOCK_MINUTES=${LOCK_MINUTES:-10}
-pkill -x -u "$(id -u)" swayidle
-t=$((LOCK_MINUTES * 60))
-exec swayidle -w \
-	timeout "$t" 'vanta-lock' \
-	before-sleep 'vanta-lock'
+
+# minutos VALOR DEFECTO -> t en segundos. Entero mayor que 0 y sin ceros
+# delante, que $(( )) los lee en octal
+minutos() {
+	m=$1
+	case $m in *[!0-9]*|??????*) m=$2 ;; esac
+	while :; do case $m in 0*) m=${m#0} ;; *) break ;; esac; done
+	t=$(( ${m:-$2} * 60 ))
+}
+
+# swayidle -w espera a cada orden: así el "on" nunca adelanta al "off"
+set --
+if [ "$AUTO_LOCK" = 1 ]; then
+	minutos "$LOCK_MINUTES" 10
+	set -- "$@" timeout "$t" 'vanta-idle fire lock' before-sleep 'vanta-lock'
+fi
+if [ "$SCREEN_OFF" = 1 ]; then
+	minutos "$SCREEN_OFF_MINUTES" 5
+	set -- "$@" timeout "$t" 'vanta-idle fire off' resume 'vanta-dpms on' after-resume 'vanta-dpms on'
+fi
+# el swayidle que se va pudo dejar la pantalla apagada y ya no la encendería
+pkill -x -u "$(id -u)" swayidle && command -v vanta-dpms >/dev/null 2>&1 && vanta-dpms on
+[ $# -gt 0 ] || exit 0
+exec swayidle -w "$@"

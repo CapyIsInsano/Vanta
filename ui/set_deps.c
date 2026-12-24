@@ -46,7 +46,7 @@ static const Dep deps[] = {
 	{ D_OPT, "power-profiles-daemon", "Perfil de energía", "bin:powerprofilesctl", "sys-power/power-profiles-daemon" },
 	{ D_OPT, "wlr-randr", "Pestaña Pantallas", "bin:wlr-randr", "gui-apps/wlr-randr (GURU)" },
 	{ D_OPT, "wlsunset", "Luz nocturna", "bin:wlsunset", "gui-apps/wlsunset (GURU)" },
-	{ D_OPT, "swayidle", "Bloqueo automático", "bin:swayidle", "gui-apps/swayidle" },
+	{ D_OPT, "swayidle", "Bloqueo automático y apagado de pantalla", "bin:swayidle", "gui-apps/swayidle" },
 	{ D_OPT, "swaylock", "Bloqueo de pantalla", "bin:swaylock", "gui-apps/swaylock-effects (GURU)" },
 	{ D_OPT, "mpvpaper", "Fondos de video", "bin:mpvpaper", "gui-apps/mpvpaper (GURU)" },
 	{ D_OPT, "ffmpeg", "Miniaturas y copia de los videos", "bin:ffmpeg", "media-video/ffmpeg" },

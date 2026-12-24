@@ -14,9 +14,12 @@ case $1 in
 	store)
 		# contraseñas: los gestores (KeePassXC…) las marcan como sensibles
 		[ "${CLIPBOARD_STATE:-}" = sensitive ] && exit 0
-		tmp=$DIR/.new
+		# un temporal por proceso: dos copias seguidas no se pisan
+		tmp=$DIR/.new.$$
+		trap 'rm -f "$tmp"' EXIT
+		trap 'exit 1' HUP INT TERM
 		cat > "$tmp"
-		[ -s "$tmp" ] || { rm -f "$tmp"; exit 0; }
+		[ -s "$tmp" ] || exit 0
 		# lo mismo otra vez no se repite: la copia vieja se va y queda la nueva
 		last=0
 		for f in "$DIR"/[0-9]*; do
@@ -25,13 +28,19 @@ case $1 in
 			case $n in *[!0-9]*) continue ;; esac
 			[ "$n" -gt "$last" ] && last=$n
 		done
+		# ln falla si el número ya existe: otra copia lo tomó, va el siguiente
+		n=$((last + 1)) tries=0
+		until ln "$tmp" "$DIR/$n" 2>/dev/null; do
+			n=$((n + 1)) tries=$((tries + 1))
+			[ "$tries" -lt 100 ] || exit 1
+		done
+		# solo las anteriores: de dos copias iguales a la vez queda una
 		cksum "$tmp" "$DIR"/[0-9]* 2>/dev/null | awk 'NR == 1 { sum = $1; size = $2; next } $1 == sum && $2 == size { n = split($0, p, "/"); print p[n] }' |
-			while read -r f; do cmp -s "$tmp" "$DIR/$f" && rm -f "$DIR/$f"; done
-		mv "$tmp" "$DIR/$((last + 1))"
+			while read -r f; do [ "$f" -lt "$n" ] && cmp -s "$tmp" "$DIR/$f" 2>/dev/null && rm -f "$DIR/$f"; done
 		ls -1 "$DIR" | sort -n | head -n "-$MAX" | while read -r f; do rm -f "$DIR/$f"; done ;;
 	pick)
 		exec vanta-clipboard ;;
 	clear)
-		rm -f "$DIR"/* ;;
+		rm -f "$DIR"/* "$DIR"/.new* ;;
 	*) echo "uso: vanta-clip daemon|pick|clear" >&2; exit 1 ;;
 esac

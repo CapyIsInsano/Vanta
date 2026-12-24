@@ -689,6 +689,18 @@ page_widgets(Ui *ui)
 			apply_city();
 		}
 	}
+	if (conf_toggle(ui, "Aviso de lluvia", "Junto a la hora, si va a llover pronto", "RAIN_ALERT", 0))
+		ui_spawn("vanta-status -r");
+}
+
+/* swayidle relee la config al reiniciarse. La orden espera medio segundo: los
+ * clics seguidos se juntan en uno (ui_spawn_last), y vanta-idle va con & porque
+ * no termina y dejaría ocupado el turno */
+static void
+idle_stepper(Ui *ui, const char *label, const char *key, int def, const char *enabled)
+{
+	if (conf_stepper(ui, label, NULL, key, def, 1, 120, 1) && conf_get_int(enabled, 0))
+		ui_spawn_last(3, "sleep 0.5; vanta-idle </dev/null >/dev/null 2>&1 &");
 }
 
 static void
@@ -730,8 +742,11 @@ page_system(Ui *ui)
 	sys_row(ui, "Capturas de pantalla", "Impr: elegir área y Espacio · Shift+Impr: todo (grim)",
 		s.has[H_GRIM], NULL, "true", "true", "SCREENSHOTS", 0);
 	sys_row(ui, "Bloqueo automático", "swayidle + swaylock", s.has[H_IDLE] && s.has[H_LOCK],
-		NULL, "vanta-idle", "pkill -x swayidle", "AUTO_LOCK", 0);
-	conf_stepper(ui, "Minutos para bloquear", NULL, "LOCK_MINUTES", 10, 1, 120, 1);
+		NULL, "vanta-idle", "vanta-idle", "AUTO_LOCK", 0);
+	idle_stepper(ui, "Minutos para bloquear", "LOCK_MINUTES", 10, "AUTO_LOCK");
+	sys_row(ui, "Apagar la pantalla", "swayidle · tras un rato sin tocar nada", s.has[H_IDLE],
+		NULL, "vanta-idle", "vanta-idle", "SCREEN_OFF", 0);
+	idle_stepper(ui, "Minutos para apagarla", "SCREEN_OFF_MINUTES", 5, "SCREEN_OFF");
 	{
 		Rect c = row(ui, "Bloquear ahora", "Mod+Ctrl+L · swaylock con los colores del tema");
 		if (ui_button(ui, R(c.x + c.w - 120, c.y + 2, 120, 32), "Bloquear", false)) ui_spawn("vanta-lock");

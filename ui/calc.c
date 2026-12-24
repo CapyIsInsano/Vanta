@@ -50,11 +50,14 @@ number(P *c)
 		}
 		break;
 	}
+	/* un número que no cabe se rechaza: cortado daría otro valor */
+	if (n == sizeof b - 1 && (isdigit((unsigned char)*s) || *s == '.' || *s == ',')) c->bad = true;
 	if (n && (*s == 'e' || *s == 'E')) {
 		size_t k = s[1] == '+' || s[1] == '-' ? 2 : 1;
 		if (isdigit((unsigned char)s[k])) {
-			b[n++] = 'e';
-			for (s++; n < sizeof b - 1 && (isdigit((unsigned char)*s) || k == 2); s++, k = 1) b[n++] = *s;
+			while (isdigit((unsigned char)s[k])) k++;	/* largo de "e-123" */
+			if (k < sizeof b - n) { memcpy(b + n, s, k); n += k; s += k; }
+			else c->bad = true;
 		}
 	}
 	b[n] = 0;

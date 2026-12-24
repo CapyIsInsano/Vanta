@@ -5,6 +5,11 @@
 # Todo queda en disco (~/.cache/vanta/widgets), el widget solo lee esos archivos:
 #   lugar   ciudad escrita / latitud / longitud / nombre encontrado
 #   clima   nombre / hora(epoch) temp código es_de_día / fecha código max min (hoy y 3 días)
+#   horas   para el panel del reloj y la barra, "-" = sin dato. Horas y fechas, las de la ciudad:
+#             A epoch desfase_utc_en_segundos
+#             N temp sensación humedad% viento_km/h                      (ahora)
+#             D fecha código max min sale se_pone lluvia%max viento_max  (2 días atrás, hoy y 6 más)
+#             H fecha HH temp código lluvia%
 # Solo se manda a internet la ciudad que escribiste; no se rastrea tu ubicación.
 CONF=${XDG_CONFIG_HOME:-$HOME/.config}/vanta/vanta.conf
 WEATHER_CITY=
@@ -51,30 +56,55 @@ update() ( # subshell: el umask no alcanza a vanta.conf ni a la luz nocturna
 		locate "$WEATHER_CITY"
 		{ read -r q; read -r lat; read -r lon; read -r place; } < "$DIR/lugar"
 	fi
-	r=$(get -G "$API" -d "latitude=$lat" -d "longitude=$lon" -d timezone=auto -d forecast_days=4 \
-		-d current=temperature_2m,weather_code,is_day \
-		-d daily=weather_code,temperature_2m_max,temperature_2m_min) || die "Sin conexión con el servicio del clima"
-	printf '%s\n' "$r" | tr -d '\n' | awk -v place="$place" -v now="$(date +%s)" '
+	r=$(get -G "$API" -d "latitude=$lat" -d "longitude=$lon" -d timezone=auto -d past_days=2 -d forecast_days=7 \
+		-d current=temperature_2m,weather_code,is_day,apparent_temperature,relative_humidity_2m,wind_speed_10m \
+		-d hourly=temperature_2m,weather_code,precipitation_probability \
+		-d daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,precipitation_probability_max,wind_speed_10m_max) ||
+		die "Sin conexión con el servicio del clima"
+	printf '%s\n' "$r" | tr -d '\n' | HORAS="$DIR/horas.$$" awk -v place="$place" -v now="$(date +%s)" '
+		function section(k,   i, s) { i = index($0, "\"" k "\":{"); if (!i) return ""; s = substr($0, i); sub(/}.*/, "}", s); return s }
 		function field(s, k,   i) { i = index(s, "\"" k "\":"); if (!i) return ""; s = substr(s, i + length(k) + 3); sub(/[,}].*/, "", s); return s }
-		function list(s, k, a,   i) { i = index(s, "\"" k "\":["); if (!i) return 0; s = substr(s, i + length(k) + 4); sub(/\].*/, "", s); gsub(/"/, "", s); return split(s, a, ",") }
+		function list(s, k, a,   i) { split("", a); i = index(s, "\"" k "\":["); if (!i) return 0; s = substr(s, i + length(k) + 4); sub(/\].*/, "", s); gsub(/"/, "", s); return split(s, a, ",") }
+		# lo que viene de la red: un número de verdad, o "-"
+		function num(v) { return v ~ /^-?[0-9]+(\.[0-9]+)?$/ ? v : "-" }
+		function isdate(v) { return v ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ }
+		function clock(v) { sub(/^[^T]*T/, "", v); return v ~ /^[0-9][0-9]:[0-9][0-9]$/ ? v : "-" }
 		{
-			i = index($0, "\"current\":{"); j = index($0, "\"daily\":{")
-			if (!i || !j) exit 1
-			c = substr($0, i); d = substr($0, j)
-			t = field(c, "temperature_2m"); if (t !~ /^-?[0-9.]+$/) exit 1
+			c = section("current"); d = section("daily"); h = section("hourly")
+			if (c == "" || d == "") exit 1
+			t = field(c, "temperature_2m"); if (num(t) == "-") exit 1
 			n = list(d, "time", day); list(d, "weather_code", code)
 			list(d, "temperature_2m_max", hi); list(d, "temperature_2m_min", lo)
+			list(d, "sunrise", up); list(d, "sunset", down)
+			list(d, "precipitation_probability_max", wet); list(d, "wind_speed_10m_max", wind)
+			# clima: desde hoy (la fecha de la ciudad); los días pasados no van
+			today = field(c, "time"); gsub(/"/, "", today); today = substr(today, 1, 10)
+			first = 3
+			for (k = n; k >= 1; k--) if (day[k] == today) first = k
 			print place; print now, t, field(c, "weather_code") + 0, field(c, "is_day") + 0
-			for (k = 1; k <= n; k++) print day[k], code[k] + 0, hi[k] + 0, lo[k] + 0
-		}' > "$DIR/clima.$$" && [ -s "$DIR/clima.$$" ] || { rm -f "$DIR/clima.$$"; die "Respuesta rara del servicio del clima"; }
-	mv "$DIR/clima.$$" "$DIR/clima"
+			for (k = first; k <= n && k < first + 4; k++) print day[k], code[k] + 0, hi[k] + 0, lo[k] + 0
+
+			out = ENVIRON["HORAS"]
+			off = field($0, "utc_offset_seconds"); if (off !~ /^-?[0-9]+$/) off = 0
+			print "A", now, off > out
+			print "N", t, num(field(c, "apparent_temperature")), num(field(c, "relative_humidity_2m")), num(field(c, "wind_speed_10m")) > out
+			for (k = 1; k <= n && k <= 12; k++)
+				if (isdate(day[k]))
+					print "D", day[k], num(code[k]), num(hi[k]), num(lo[k]), clock(up[k]), clock(down[k]), num(wet[k]), num(wind[k]) > out
+			n = list(h, "time", when); list(h, "temperature_2m", ht); list(h, "weather_code", hc); list(h, "precipitation_probability", hp)
+			for (k = 1; k <= n && k <= 300; k++)
+				if (isdate(substr(when[k], 1, 10)) && clock(when[k]) != "-")
+					print "H", substr(when[k], 1, 10), substr(when[k], 12, 2), num(ht[k]), num(hc[k]), num(hp[k]) > out
+		}' > "$DIR/clima.$$" && [ -s "$DIR/clima.$$" ] && [ -s "$DIR/horas.$$" ] ||
+		{ rm -f "$DIR/clima.$$" "$DIR/horas.$$"; die "Respuesta rara del servicio del clima"; }
+	mv "$DIR/horas.$$" "$DIR/horas" && mv "$DIR/clima.$$" "$DIR/clima"
 	echo "$place"
 )
 
 case ${1:-update} in
 	set)
 		city=$(printf '%s' "${2:-}" | tr -d '\n\r' | sed 's/^ *//; s/ *$//')
-		rm -f "$DIR/lugar" "$DIR/clima"
+		rm -f "$DIR/lugar" "$DIR/clima" "$DIR/horas"
 		vanta-conf set WEATHER_CITY "$city" || die "No pude guardar la ciudad"
 		WEATHER_CITY=$city
 		# la luz nocturna sigue el sol de esta ciudad; se reinicia cuando ya se sabe dónde está

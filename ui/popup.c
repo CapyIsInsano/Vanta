@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+#include "horizon.h"
 #include "ui.h"
 #include "sysmenu.h"
 
@@ -42,6 +43,9 @@ static struct {
 	/* volume */
 	int vol, mic;
 	bool vol_mute, mic_mute;
+	bool vol_drag, mic_drag;
+	/* power */
+	bool hold, hold_row;	/* "No apagar la pantalla": puesto, y si la fila se ve */
 	Sink sinks[12];
 	int nsinks;
 
@@ -56,9 +60,6 @@ static struct {
 	UiJob mon_job;		/* vanta-bright list: buscar monitores puede tardar segundos */
 	int mon_state;		/* 0 nada, 1 leyendo, 2 leído y sin poner */
 	int profile;		/* -1 none */
-
-	/* calendar */
-	int cal_y, cal_m;
 
 	/* bluetooth */
 	bool bt_on;
@@ -468,6 +469,15 @@ load(void)
 	case M_BT: load_bt(); break;
 	case M_NOTIF: load_notif(); break;
 	case M_SYSTEM: sysmenu_load(); break;
+	case M_CALENDAR: horizon_load(); break;
+	case M_POWER: {
+		const char *rt = getenv("XDG_RUNTIME_DIR");
+		char p[300];
+		snprintf(p, sizeof p, "%s/vanta-hold", rt ? rt : "");
+		s.hold = rt && !access(p, F_OK);
+		s.hold_row = conf_get_int("AUTO_LOCK", 0) || conf_get_int("SCREEN_OFF", 0);
+		break;
+	}
 	}
 }
 
@@ -580,6 +590,29 @@ page_wifi(Ui *ui)
 	y += 44;
 }
 
+/* bloques inclinados que se arrastran, como en modules.c; true mientras cambia */
+static bool
+meter(Ui *ui, int *v, bool muted, bool *held)
+{
+	Rect b = R(PAD + 50, y + 2, (ui->w - 2 * PAD - 100) / 9 * 9, 26);	/* bloques enteros: el final es 100 */
+	Rect hit = R(b.x - 8, y - 4, b.w + 16, 38);
+	int old = *v;
+	if (ui->pressed && ui_hover(ui, hit)) *held = true;
+	if (*held && (ui->mdown || ui->clicked)) {
+		int n = (ui->mx - b.x) * 100 / b.w;
+		*v = n < 0 ? 0 : n > 100 ? 100 : n;
+	} else if (ui_hover(ui, hit) && ui->scroll) {
+		int n = *v - 5 * ui->scroll;
+		*v = n < 0 ? 0 : n > 100 ? 100 : n;
+	}
+	if (!ui->mdown) *held = false;
+	ui_blocks(ui, R(b.x, y + 10, b.w, 10), &(BlockSeg){ *v, muted ? ui_alpha(ui->th.dim, 0x90) : 0 }, 1);
+	char t[8];
+	snprintf(t, sizeof t, "%d%%", *v);
+	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), t, muted ? ui->th.dim : ui->th.fg, 1);
+	return *v != old;
+}
+
 static void
 page_volume(Ui *ui)
 {
@@ -591,12 +624,10 @@ page_volume(Ui *ui)
 		ui_spawn("vanta-action mute");
 		s.vol_mute = !s.vol_mute;
 	}
-	if (ui_slider(ui, R(PAD + 50, y + 2, ui->w - 2 * PAD - 100, 26), &s.vol, 0, 100)) {
+	if (meter(ui, &s.vol, s.vol_mute, &s.vol_drag)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% && vanta-status -r", s.vol);
 		ui_spawn_last(0, c);
 	}
-	snprintf(c, sizeof c, "%d%%", s.vol);
-	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), c, ui->th.dim, 1);
 	y += 44;
 	ui_text(ui, ui->font_small, PAD, y, "MICRÓFONO", ui->th.accent, 0);
 	y += 20;
@@ -604,12 +635,10 @@ page_volume(Ui *ui)
 		ui_spawn("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle");
 		s.mic_mute = !s.mic_mute;
 	}
-	if (ui_slider(ui, R(PAD + 50, y + 2, ui->w - 2 * PAD - 100, 26), &s.mic, 0, 100)) {
+	if (meter(ui, &s.mic, s.mic_mute, &s.mic_drag)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ %d%%", s.mic);
 		ui_spawn_last(1, c);
 	}
-	snprintf(c, sizeof c, "%d%%", s.mic);
-	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), c, ui->th.dim, 1);
 	y += 46;
 	if (s.nsinks > 1) {
 		ui_text(ui, ui->font_small, PAD, y, "DISPOSITIVO DE SALIDA", ui->th.accent, 0);
@@ -697,55 +726,6 @@ page_battery(Ui *ui)
 }
 
 static void
-page_calendar(Ui *ui)
-{
-	static const char *months[] = { "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio",
-		"Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre" };
-	static const char *days[] = { "lu", "ma", "mi", "ju", "vi", "sá", "do" };
-	time_t now = time(NULL);
-	struct tm t = *localtime(&now);
-	char big[64];
-	strftime(big, sizeof big, "%H:%M", &t);
-	ui_text(ui, ui->font_big, PAD, y - 4, big, ui->th.fg, 0);
-	char sub[96];
-	static const char *wd[] = { "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado" };
-	snprintf(sub, sizeof sub, "%s %d de %s de %d", wd[t.tm_wday], t.tm_mday, months[t.tm_mon], t.tm_year + 1900);
-	ui_text(ui, ui->font_small, PAD, y + 26, sub, ui->th.dim, 0);
-	y += 56;
-
-	if (ui->key == XKB_KEY_Left) { if (--s.cal_m < 0) { s.cal_m = 11; s.cal_y--; } }
-	if (ui->key == XKB_KEY_Right) { if (++s.cal_m > 11) { s.cal_m = 0; s.cal_y++; } }
-	if (ui_button(ui, R(PAD, y, 30, 30), "‹", false)) { if (--s.cal_m < 0) { s.cal_m = 11; s.cal_y--; } }
-	if (ui_button(ui, R(ui->w - PAD - 30, y, 30, 30), "›", false)) { if (++s.cal_m > 11) { s.cal_m = 0; s.cal_y++; } }
-	char title[48];
-	snprintf(title, sizeof title, "%s %d", months[s.cal_m], s.cal_y);
-	if (ui_hover(ui, R(PAD + 40, y, ui->w - 2 * PAD - 80, 30)) && ui->clicked) { s.cal_m = t.tm_mon; s.cal_y = t.tm_year + 1900; }
-	ui_text_in(ui, ui->font, R(PAD + 40, y, ui->w - 2 * PAD - 80, 30), title, ui->th.fg, 0);
-	y += 40;
-
-	int cw = (ui->w - 2 * PAD) / 7;
-	for (int i = 0; i < 7; i++)
-		ui_text_in(ui, ui->font_small, R(PAD + i * cw, y, cw, 20), days[i], ui->th.dim, 0);
-	y += 26;
-	struct tm first = { .tm_year = s.cal_y - 1900, .tm_mon = s.cal_m, .tm_mday = 1, .tm_hour = 12 };
-	mktime(&first);
-	int off = (first.tm_wday + 6) % 7;
-	struct tm last = { .tm_year = s.cal_y - 1900, .tm_mon = s.cal_m + 1, .tm_mday = 0, .tm_hour = 12 };
-	mktime(&last);
-	int ndays = last.tm_mday;
-	for (int d = 1; d <= ndays; d++) {
-		int cell = off + d - 1;
-		Rect r = R(PAD + (cell % 7) * cw, y + (cell / 7) * 34, cw, 30);
-		bool today = d == t.tm_mday && s.cal_m == t.tm_mon && s.cal_y == t.tm_year + 1900;
-		char n[4];
-		snprintf(n, sizeof n, "%d", d);
-		if (today) ui_rect(ui, R(r.x + (r.w - 30) / 2, r.y, 30, 30), 15, ui->th.accent);
-		ui_text_in(ui, ui->font, r, n, today ? ui->th.accent_fg : (cell % 7 >= 5 ? ui->th.dim : ui->th.fg), 0);
-	}
-	y += ((off + ndays + 6) / 7) * 34 + 6;
-}
-
-static void
 page_power(Ui *ui)
 {
 	static const struct { const char *icon, *label, *cmd; } items[] = {
@@ -755,16 +735,68 @@ page_power(Ui *ui)
 		{ "\U000f0709", "Reiniciar", "vanta-power reboot" },
 		{ "\U000f0425", "Apagar", "vanta-power poweroff" },
 	};
-	static int confirm = -1;
-	for (int i = 0; i < 5; i++) {
-		const char *label = confirm == i ? "¿Seguro? Clic otra vez" : items[i].label;
-		if (list_row(ui, items[i].icon, label, NULL, confirm == i)) {
-			if ((i == 1 || i >= 3) && confirm != i) { confirm = i; continue; }	/* logout/reboot/poweroff ask once */
-			ui_spawn(items[i].cmd);
-			ui_quit(ui);
+	/* sel: fila marcada (-1 = ninguna: se abrió con el ratón); 5 = la de no apagar */
+	static int confirm = -1, sel = -2, px = -1, py = -1;
+	static bool by_key;	/* cómo se pidió la confirmación */
+	static struct timespec enter_at;
+	int n = s.hold_row ? 6 : 5, act = -1;
+	if (sel == -2) sel = getenv("VANTA_X") ? -1 : 0;
+
+	/* el ratón marca solo si se mueve: al abrirse centrado bajo el puntero no
+	 * le quita la marca al teclado */
+	if (ui->mx != px || ui->my != py) {
+		if (px >= 0 && py >= 0)
+			for (int i = 0, ry = y; i < n; i++, ry += 40) {
+				if (i == 5) ry += 9;
+				if (ui_hover(ui, R(PAD - 8, ry, ui->w - 2 * PAD + 16, 38))) sel = i;
+			}
+		px = ui->mx;
+		py = ui->my;
+	}
+	if (ui->key == XKB_KEY_Down || ui->key == XKB_KEY_Tab) sel = (sel + 1) % n;
+	if (ui->key == XKB_KEY_Up || ui->key == XKB_KEY_ISO_Left_Tab) sel = sel <= 0 ? n - 1 : sel - 1;
+	if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter) {
+		/* ui.c repite las teclas y no dice cuál es repetida: un Intro pegado al
+		 * anterior no cuenta (dwl repite a los 600 ms y luego sin parar) */
+		struct timespec now;
+		clock_gettime(CLOCK_MONOTONIC, &now);
+		long ms = (now.tv_sec - enter_at.tv_sec) * 1000 + (now.tv_nsec - enter_at.tv_nsec) / 1000000;
+		enter_at = now;
+		if (ms > 800 && sel >= 0) { act = sel; by_key = true; }
+	}
+	if (confirm >= 0 && sel != confirm) confirm = -1;
+
+	for (int i = 0; i < n; i++) {
+		const char *icon = i < 5 ? items[i].icon : "\U000f0176", *label = i < 5 ? items[i].label : "No apagar la pantalla";
+		if (i == 5) {
+			ui_rect(ui, R(PAD, y + 3, ui->w - 2 * PAD, 1), 0, ui->th.line);
+			y += 9;
+		}
+		if (confirm == i) label = by_key ? "¿Seguro? Intro otra vez" : "¿Seguro? Clic otra vez";
+		Rect r = R(PAD - 8, y, ui->w - 2 * PAD + 16, 38);
+		if (list_row(ui, icon, label, NULL, sel == i)) { act = sel = i; by_key = false; }
+		if (i == 5) {	/* solo el dibujo del interruptor: el clic ya lo contó la fila */
+			bool v = s.hold, clicked = ui->clicked;
+			ui->clicked = false;
+			ui_toggle(ui, R(r.x, r.y, r.w - 8, r.h), &v);
+			ui->clicked = clicked;
 		}
 	}
 	y += 4;
+
+	if (act < 0) return;
+	if (act != confirm) confirm = -1;
+	if (act == 5) {
+		s.hold = !s.hold;
+		ui_spawn(s.hold ? "exec vanta-idle hold on" : "exec vanta-idle hold off");
+		ui->dirty = true;
+	} else if ((act == 1 || act >= 3) && confirm != act) {	/* logout/reboot/poweroff ask once */
+		confirm = act;
+		ui->dirty = true;
+	} else {
+		ui_spawn(items[act].cmd);
+		ui_quit(ui);
+	}
 }
 
 static void
@@ -841,13 +873,13 @@ frame(Ui *ui, void *data)
 {
 	(void)data;
 	if (s.mode == M_SYSTEM) { sysmenu_frame(ui); return; }
+	if (s.mode == M_CALENDAR) { horizon_frame(ui); return; }
 	if (ui->key == XKB_KEY_Escape && !ui->focus) { ui_quit(ui); return; }
 	y = PAD + 2;
 	switch (s.mode) {
 	case M_WIFI: page_wifi(ui); break;
 	case M_VOLUME: page_volume(ui); break;
 	case M_BATTERY: page_battery(ui); break;
-	case M_CALENDAR: page_calendar(ui); break;
 	case M_POWER: y = 10; page_power(ui); break;
 	case M_BT: page_bt(ui); break;
 	case M_NOTIF: page_notif(ui); break;
@@ -868,6 +900,7 @@ idle(Ui *ui, void *data)
 {
 	(void)data;
 	if (s.mode == M_SYSTEM) return sysmenu_idle(ui);
+	if (s.mode == M_CALENDAR) return horizon_idle(ui);
 	/* fit the height to what was drawn (the start size is only a guess) */
 	if (content_h > ui->h + 2 || content_h < ui->h - 2)
 		ui_resize(ui, ui->w, content_h);
@@ -886,14 +919,6 @@ idle(Ui *ui, void *data)
 		read_mons(s.mon_job.out);
 		s.mon_state = 0;
 		ui->dirty = true;
-	}
-	/* the calendar clock ticks once a minute */
-	if (s.mode == M_CALENDAR) {
-		time_t now = time(NULL);
-		static time_t last;
-		if (last && now / 60 != last / 60) ui->dirty = true;
-		last = now;
-		return (int)(60 - now % 60) * 1000;
 	}
 	return s.mon_state ? 60 : -1;
 }
@@ -921,10 +946,6 @@ main(int argc, char **argv)
 
 	conf_load();
 	s.pw_for = -1;
-	time_t now = time(NULL);
-	struct tm t = *localtime(&now);
-	s.cal_y = t.tm_year + 1900;
-	s.cal_m = t.tm_mon;
 	load();
 
 	/* height per page: measured by a dry layout would need a surface, so estimate */
@@ -933,9 +954,9 @@ main(int argc, char **argv)
 	case M_WIFI: { int n = s.wifi_on ? (s.nnets < 7 ? s.nnets : 7) : 0; h = 62 + (n ? n * 40 : 30) + 50 + 44 + 40; break; }
 	case M_VOLUME: h = 62 + 64 + 66 + (s.nsinks > 1 ? 22 + (s.nsinks < 5 ? s.nsinks : 5) * 40 : 0) + 50; break;
 	case M_BATTERY: h = 62 + (s.has_bat ? 86 : 0) + (s.nmons ? 20 + s.nmons * (s.nmons > 1 ? 64 : 44) : s.bright_max > 0 ? 64 : 0) + (s.profile >= 0 ? 68 : 0) + 44; break;
-	case M_CALENDAR: w = 320; h = 360; break;
+	case M_CALENDAR: horizon_size(&w, &h); break;
 	case M_SYSTEM: w = SYSMENU_W; h = SYSMENU_H; break;
-	case M_POWER: w = 240; h = 5 * 40 + 24; break;
+	case M_POWER: w = s.hold_row ? 280 : 240; h = 5 * 40 + 24 + (s.hold_row ? 49 : 0); break;
 	case M_BT: h = 62 + (s.ndevs ? (s.ndevs < 7 ? s.ndevs : 7) * 40 : 30) + 50 + 44; break;
 	case M_NOTIF: w = 380; h = 62 + 42 + (s.nnotes ? s.nnotes * 72 : 30) + (s.nmore ? 22 : 0) + 50 + 10; break;
 	}
@@ -951,8 +972,8 @@ main(int argc, char **argv)
 		.close_outside = true,
 	};
 	if (!ex) {
-		/* opened from a key: top right, under the bar */
-		at.x = 100000;
+		/* opened from a key: top right, under the bar; the power menu, centred */
+		at.x = s.mode == M_POWER ? -1 : 100000;
 	}
 	Ui ui;
 	if (ui_init_at(&ui, "vanta-popup", w, h, &at) < 0)

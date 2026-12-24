@@ -7,32 +7,8 @@
 ctl() { if [ -d /run/systemd/system ]; then systemctl "$1"; else loginctl "$1"; fi; }
 
 act=${1:-}
-if [ -z "$act" ]; then
-	choice=$(printf '%s\n' \
-		'󰌾  Bloquear' \
-		'󰍃  Cerrar sesión' \
-		'󰤄  Suspender' \
-		'󰜉  Reiniciar' \
-		'󰐥  Apagar' |
-		vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder 'Energía') || exit 0
-	case $choice in
-		*Bloquear) act=lock ;;
-		*Cerrar*) act=logout ;;
-		*Suspender) act=suspend ;;
-		*Reiniciar) act=reboot ;;
-		*Apagar) act=poweroff ;;
-		*) exit 0 ;;
-	esac
-	# desde el menú, lo que cierra la sesión se confirma ("Cancelar" primero).
-	# Las órdenes directas no preguntan: popup.c ya confirmó.
-	case $act in
-		logout|reboot|poweroff)
-			q='cerrar sesión'; [ "$act" = reboot ] && q=reiniciar; [ "$act" = poweroff ] && q=apagar
-			sure=$(printf '%s\n' '󰜺  Cancelar' "${choice%% *}  Sí, $q" |
-				vanta-menu dmenu --glyph --width 340 --prompt '󰐥' --placeholder "¿Seguro?") || exit 0
-			case $sure in *"Sí, $q") ;; *) exit 0 ;; esac ;;
-	esac
-fi
+# el menú es el mismo de la barra (popup.c): confirma allí; las órdenes directas no preguntan
+[ -n "$act" ] || exec vanta-popup power
 
 case $act in
 	lock) exec vanta-lock ;;

@@ -4,7 +4,7 @@
 
 **Escritorio ultraligero para dwl. Todo en C y sh, sin GTK ni Qt.**
 
-Versión 0.8.2 · *Blindaje* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
+Versión 0.9 · *Horizonte* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
 
 ![escritorio](docs/escritorio.png)
 
@@ -41,14 +41,22 @@ Flotante y redondeada, con tus tags, la app enfocada, la hora o tu distro al cen
 
 | Dónde | Clic | Clic derecho o rueda |
 |---|---|---|
-| Centro | Calendario, o el menú del sistema si está tu distro | Cambia entre hora y distro |
+| Centro | Horizonte (día, calendario y clima), o el menú del sistema si está tu distro | Cambia entre hora y distro |
 | Campana | Historial, no molestar | |
 | Temporizador | Vanta Modules | |
 | Batería | Brillo de cada monitor, perfil de energía | |
 | Volumen | Salida, micrófono y dispositivos | Silenciar · rueda: volumen |
 | Bluetooth | Prender y conectar | |
 | Red | Redes wifi, contraseña ahí mismo | Prender o apagar |
-| Apagado | Bloquear, salir, suspender, reiniciar, apagar | |
+| Apagado | Bloquear, salir, suspender, reiniciar, apagar, no apagar la pantalla | |
+
+### Horizonte
+
+![horizonte](docs/v09-horizonte.png)
+
+Clic en la hora. La franja es tu día: la silueta es la temperatura, lo que ya pasó va relleno y la noche se ve más oscura. Pasa el puntero para ver cada hora. Elige un día en el calendario o gira la lista (clic, rueda o flechas) y todo cambia a ese día.
+
+Los datos se piden solo al abrirlo, si tienen más de media hora. Sin ciudad quedan la hora y el calendario, y no se consulta nada. En Ajustes > Complementos puedes activar un **aviso de lluvia** junto a la hora.
 
 ### Vista de escritorios
 
@@ -182,7 +190,9 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 | `vanta-bright list\|set ID %\|up\|down` | Brillo por monitor |
 | `vanta-monitors apply\|save\|forget\|status` | Perfil de los monitores conectados |
 | `vanta-shot area\|full\|output` | Capturas |
-| `vanta-lock` · `vanta-idle` | Bloquear · bloqueo automático |
+| `vanta-lock` · `vanta-idle` | Bloquear · bloqueo y apagado de pantalla automáticos |
+| `vanta-idle hold on\|off\|toggle\|status` | No apagar la pantalla, en esta sesión |
+| `vanta-dpms on\|off` | Encender o apagar las pantallas |
 | `vanta-power [lock\|logout\|suspend\|reboot\|poweroff]` | Menú de energía, o directo |
 | `vanta-night on\|off` | Luz nocturna, según el sol de tu ciudad |
 | `vanta-conf set CLAVE VALOR…` | Cambia `vanta.conf` sin abrirlo |

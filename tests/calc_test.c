@@ -41,6 +41,15 @@ static const Case infinitos[] = {
 	{ "0^-1", ERR, LANZ }, { "171!", ERR, LANZ }, { "ln(0)", ERR, LANZ }, { "ln(-1)", ERR, LANZ },
 	{ "√(-1)", ERR, LANZ }, { "tan(90)", ERR, DEG }, { "asin(2)", ERR, DEG }, { 0 },
 };
+/* number() guarda hasta 63 caracteres: lo que no cabe entero no se calcula */
+#define Z10 "0000000000"
+#define D61 "1" Z10 Z10 Z10 Z10 Z10 Z10
+#define D63 D61 "00"
+static const Case largos[] = {
+	{ D63, "1e+62", LANZ }, { D61 "e1", "1e+61", LANZ }, { D63 "0", MAL, LANZ }, { D63 ".5", MAL, DEG },
+	{ D63 ",000", MAL, LANZ }, { D63 "e1", MAL, LANZ }, { D61 "0e1", MAL, LANZ }, { D61 "e-1", MAL, DEG },
+	{ "1e" Z10 Z10 Z10 Z10 Z10 Z10 Z10 "1", MAL, LANZ }, { "1+" D63 "e+10", MAL, LANZ }, { 0 },
+};
 
 int
 main(void)
@@ -49,6 +58,7 @@ main(void)
 		{ "ejemplos del README", readme }, { "precedencias y formatos", precedencias },
 		{ "grados y radianes", angulos }, { "entradas inválidas", invalidas },
 		{ "división entre cero", cero }, { "resultados no finitos", infinitos },
+		{ "números largos", largos },
 	};
 	int total = 0;
 	for (size_t i = 0; i < sizeof g / sizeof *g; i++) {

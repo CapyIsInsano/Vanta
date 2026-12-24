@@ -15,6 +15,7 @@ ui/vanta-calc
 ui/vanta-overview
 ui/vanta-distros
 ui/vanta-outputs
+ui/vanta-dpms
 ui/distros.txt
 ui/*.o
 ui/*-protocol.[ch]
