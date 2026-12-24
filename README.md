@@ -59,7 +59,17 @@ Flotante y redondeada, con tus tags, la app enfocada, la hora o tu distro al cen
 
 Clic en la hora. La franja es tu día: la silueta es la temperatura, lo que ya pasó va relleno y la noche se ve más oscura. Pasa el puntero para ver cada hora. Elige un día en el calendario o gira la lista (clic, rueda o flechas) y todo cambia a ese día.
 
-Los datos se piden solo al abrirlo, si tienen más de media hora. Sin ciudad quedan la hora y el calendario, y no se consulta nada. En Ajustes > Complementos puedes activar un **aviso de lluvia** junto a la hora.
+Los datos se piden solo al abrirlo, si tienen más de media hora. Sin ciudad quedan la hora, el calendario y los eventos, y no se consulta nada. En Ajustes > Complementos puedes activar un **aviso de lluvia** junto a la hora.
+
+**Eventos:** el calendario trae festivos y fechas especiales (se quitan en Ajustes > Complementos). Con **+ Agregar** pones los tuyos, con icono, color y repetición; clic en uno para cambiarlo o borrarlo. Están en `~/.config/vanta/eventos.txt`, uno por línea:
+
+```
+# fecha     repite  icono   color   título
+2026-12-31  año     fiesta  f2c14e  Cena de fin de año
+2027-01-04  semana  libro   tema    Clase de inglés
+```
+
+*Repite* es `una`, `semana`, `mes` o `año`; el color, `RRGGBB` o `tema`; el icono, uno del editor o cualquier símbolo que pegues.
 
 ### Vista de escritorios
 
@@ -230,5 +240,9 @@ GPL-3.0, igual que dwlb. Lo que viene de otros:
 - [stb_image](https://github.com/nothings/stb) de Sean Barrett (dominio público) y [NanoSVG](https://github.com/memononen/nanosvg) de Mikko Mononen (zlib).
 - Logos: [Font Logos](https://github.com/Lukas-W/font-logos) y Nerd Fonts, [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (GPL-3.0), [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0), [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons), [Quickemu Icons](https://github.com/quickemu-project/quickemu-icons), [distro-grub-themes](https://github.com/AdisonCavani/distro-grub-themes), [Numix Circle](https://github.com/numixproject/numix-icon-theme-circle) (GPL-3.0), [Kora](https://github.com/bikass/kora), [homelab-svg-assets](https://github.com/loganmarchione/homelab-svg-assets), el arte ASCII de [fastfetch](https://github.com/fastfetch-cli/fastfetch) (MIT) y los repositorios de Bazzite, Edubuntu, GoboLinux, Grml, Rhino, Slax, SliTaz, Whonix y Clear Linux. Cada logo y nombre es de su proyecto; el detalle está en [`distros/FUENTES.md`](distros/FUENTES.md).
 - El árbol de distros sale en su mayoría de [Linux Distribution Timeline](https://github.com/FabioLolix/LinuxTimeline). El estado, de [Distroware](https://gitlab.com/distroware/distroware.gitlab.io), Wikipedia, DistroWatch y la fecha del último cambio en cada proyecto.
-- Nombres de GPU: base pci.ids (BSD-3-Clause o GPL-2.0+). Clima: Open-Meteo.com (CC BY 4.0).
+- Clima: Open-Meteo.com (CC BY 4.0).
+
+Hecho por [Capy](https://github.com/CapyIsInsano), el autor de Vanta:
+
+- La tabla de GPUs (`ui/gpu_ids.h`): la selección, el orden por familias y años y el programa que la arma (`tools/gen_gpu_ids.py`). Los identificadores y nombres comerciales los toma de [pci.ids](https://pci-ids.ucw.cz) (BSD-3-Clause o GPL-2.0+).
 - Logo y fondos: el logo de Vanta y los `vanta-*` de `wallpapers/` los hizo [Capy](https://github.com/CapyIsInsano), el autor de Vanta. Los otros tres salieron de [wallhaven.cc](https://wallhaven.cc), son de sus autores y no están bajo la GPL.

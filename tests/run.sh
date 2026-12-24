@@ -161,6 +161,8 @@ else
 	cp -R "$ROOT/ui" "$T/ui"
 	rm -f "$T"/ui/*.o "$T"/ui/*-protocol.[ch]
 	protos='xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o'
+	[ -e "$(pkg-config --variable=pkgdatadir wayland-protocols)/staging/cursor-shape/cursor-shape-v1.xml" ] &&
+		protos="$protos cursor-shape-v1-protocol.o tablet-protocol.o"	# como en ui/Makefile
 	lib='ui.o draw.o controls.o conf.o util.o'
 	if ! { CFLAGS=-O0 make -s -C "$T/ui" $lib $protos &&
 		(cd "$T/ui" && cc -std=c11 -D_GNU_SOURCE -I. $(pkg-config --cflags $PKGS) -o "$CSET" \
@@ -254,6 +256,21 @@ else
 	n=$(grep -c '^FALLA' "$T/calc.out")
 	fallos=$((fallos + n))
 	[ $rc = 0 ] || [ "$n" -gt 0 ] || falla "calc" "el programa de pruebas terminó con código $rc"
+fi
+
+# --- d2) eventos del calendario --------------------------------------------
+if ! hay cc; then
+	omitida "eventos" "no hay cc"
+elif ! cc -std=c11 -Wall -Wextra -Werror -D_GNU_SOURCE -I"$ROOT/ui" -o "$T/events_test" \
+	"$ROOT/tests/events_test.c" "$ROOT/ui/events.c" > "$T/err" 2>&1; then
+	falla "eventos: compila sin advertencias" "$(grep -m3 -E 'error|warning' "$T/err" | tr '\n' ' ')"
+else
+	mkdir "$T/eventos"
+	"$T/events_test" "$T/eventos" > "$T/events.out"; rc=$?
+	cat "$T/events.out"
+	n=$(grep -c '^FALLA' "$T/events.out")
+	fallos=$((fallos + n))
+	[ $rc = 0 ] || [ "$n" -gt 0 ] || falla "eventos" "el programa de pruebas terminó con código $rc"
 fi
 
 # --- e) vanta-update -------------------------------------------------------

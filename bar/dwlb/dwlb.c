@@ -445,6 +445,21 @@ draw_text(struct fcft_font *fnt,
 
 static pixman_color_t transparent_color = { 0 };
 
+/* One premultiplied pixel: color c covering cov (0..1) of it */
+static inline void
+blend_px(uint32_t *px, const pixman_color_t *c, float cov)
+{
+	const float ca = (c->alpha >> 8) / 255.0f;
+	const float cr = (c->red >> 8) * ca, cg = (c->green >> 8) * ca, cb = (c->blue >> 8) * ca;
+	uint32_t d = *px;
+	float sa = ca * cov, inv = 1.0f - sa;
+	uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
+	uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
+	uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
+	uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
+	*px = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
+}
+
 /* Blend an anti-aliased rounded rectangle straight into a premultiplied
  * ARGB8888 buffer. Only corner pixels pay for a sqrtf. */
 static void
@@ -455,8 +470,6 @@ blend_rrect(uint32_t *data, int bw, int bh, int x, int y, int w, int h, int r,
 		return;
 	if (r * 2 > w) r = w / 2;
 	if (r * 2 > h) r = h / 2;
-	const float ca = (c->alpha >> 8) / 255.0f;
-	const float cr = (c->red >> 8) * ca, cg = (c->green >> 8) * ca, cb = (c->blue >> 8) * ca;
 	int y0 = MAX(y, 0), y1 = MIN(y + h, bh);
 	int x0 = MAX(x, 0), x1 = MIN(x + w, bw);
 	for (int py = y0; py < y1; py++) {
@@ -476,15 +489,46 @@ blend_rrect(uint32_t *data, int bw, int bh, int x, int y, int w, int h, int r,
 					if (cov > 1) cov = 1;
 				}
 			}
-			uint32_t d = row[px];
-			float sa = ca * cov, inv = 1.0f - sa;
-			uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
-			uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
-			uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
-			uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
-			row[px] = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
+			blend_px(&row[px], c, cov);
 		}
 	}
+}
+
+/* distance from (x, y) to the segment a-b */
+static float
+seg_dist(float x, float y, float ax, float ay, float bx, float by)
+{
+	const float dx = bx - ax, dy = by - ay;
+	float t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy);
+	t = t < 0 ? 0 : t > 1 ? 1 : t;
+	return hypotf(x - ax - t * dx, y - ay - t * dy);
+}
+
+/* Vanta, tema navidad: copo de seis brazos (uno hacia arriba) de radio r, con un
+ * hexágono en el centro para que el número se lea */
+static void
+blend_flake(uint32_t *data, int bw, int bh, float cx, float cy, float r, const pixman_color_t *c)
+{
+	static const float dir[6][2] = {	/* cos, sin */
+		{ 0, -1 }, { .866f, -.5f }, { .866f, .5f }, { 0, 1 }, { -.866f, .5f }, { -.866f, -.5f },
+	};
+	const float core = r * .58f, arm = r * .075f;	/* radio del centro, medio grosor */
+	const float at = r * .72f, len = r * .25f;	/* ramitas: dónde salen y cuánto */
+	for (int py = MAX(0, (int)(cy - r - 1)); py < MIN(bh, (int)(cy + r + 2)); py++)
+		for (int px = MAX(0, (int)(cx - r - 1)); px < MIN(bw, (int)(cx + r + 2)); px++) {
+			const float x = px + .5f - cx, y = py + .5f - cy;
+			float hex = -r, d = r;
+			for (int k = 0; k < 6; k++) {
+				/* u a lo largo del brazo, v a un lado (las dos ramitas son iguales) */
+				const float u = x * dir[k][0] + y * dir[k][1], v = fabsf(y * dir[k][0] - x * dir[k][1]);
+				hex = fmaxf(hex, u * .866f + v * .5f - core * .866f);
+				d = fminf(d, seg_dist(u, v, 0, 0, r - arm, 0) - arm);
+				d = fminf(d, seg_dist(u, v, at, 0, at + len * .6f, len * .8f) - arm * .85f);
+			}
+			const float cov = .5f - fminf(d, hex);
+			if (cov > 0)
+				blend_px(&data[(size_t)py * bw + px], c, cov > 1 ? 1 : cov);
+		}
 }
 
 #define MAX_TAGS 32
@@ -873,6 +917,13 @@ draw_line(VItem *v, int W, int H, pixman_image_t *fg, pixman_image_t *mask, pixm
 	*end = was;
 }
 
+/* El copo es para nombres cortos (un número); con uno ancho se queda la pastilla */
+static bool
+flake_fits(char *tag, float r)
+{
+	return lights && line_width(font, tag) <= (uint32_t)r;
+}
+
 static void
 draw_vertical(Bar *bar, uint32_t *data, int W, int H, pixman_image_t *fg, pixman_image_t *mask, pixman_image_t *bg)
 {
@@ -884,7 +935,10 @@ draw_vertical(Bar *bar, uint32_t *data, int W, int H, pixman_image_t *fg, pixman
 		switch (v->kind) {
 		case VTag: {
 			const bool active = bar->mtags & 1 << v->n, occupied = bar->ctags & 1 << v->n, urgent = bar->urg & 1 << v->n;
-			if (urgent || active)
+			const float r = MIN(v->h / 2 - s, W / 2 - 2 * s);
+			if ((urgent || active) && flake_fits(v->text, r))
+				blend_flake(data, W, H, W / 2.0f, v->y + v->h / 2.0f, r, urgent ? &urgent_bg_color : &active_bg_color);
+			else if (urgent || active)
 				blend_rrect(data, W, H, 5 * s, v->y + s, W - 10 * s, v->h - 2 * s, pill_radius * s, urgent ? &urgent_bg_color : &active_bg_color);
 			else if (occupied)
 				blend_rrect(data, W, H, (W - 3 * s) / 2, v->y + v->h - 4 * s, 3 * s, 3 * s, 3 * s, &occupied_fg_color);
@@ -1125,7 +1179,12 @@ draw_frame(Bar *bar)
 
 		if (urgent || active) {
 			pixman_color_t *bg = urgent ? &urgent_bg_color : &active_bg_color;
-			blend_rrect(data, W, H, L.tag_x[i] + s, pill_y, L.tag_w[i] - 2 * s, pill_h, pill_radius * s, bg);
+			/* el copo: hasta donde dejan la barra y las etiquetas de al lado */
+			const float r = MIN(MIN(pill_h / 2 + s, H / 2 - s), (int)L.tag_w[i] / 2 + s);
+			if (flake_fits(tags[i], r))
+				blend_flake(data, W, H, L.tag_x[i] + L.tag_w[i] / 2.0f, H / 2.0f, r, bg);
+			else
+				blend_rrect(data, W, H, L.tag_x[i] + s, pill_y, L.tag_w[i] - 2 * s, pill_h, pill_radius * s, bg);
 		} else if (occupied) {
 			int d = MAX(2, 3 * s);
 			int dy = MIN(H - d - 2 * s, (H + (int)font->height) / 2);

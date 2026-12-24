@@ -5,6 +5,7 @@
  * closes it; the same icon toggles it. Data is read once when it opens. */
 #include <ctype.h>
 #include <dirent.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,8 +17,11 @@
 #include "ui.h"
 #include "sysmenu.h"
 
-#define PW 340
+#define PW 380
 #define PAD 18
+#define BOX 14			/* margen de las cajas */
+#define ROW 36			/* fila de una lista, con su separación */
+#define NOTE 60
 static int y;	/* running y of the page being drawn */
 
 enum { M_WIFI, M_VOLUME, M_BATTERY, M_CALENDAR, M_POWER, M_BT, M_NOTIF, M_SYSTEM };
@@ -46,6 +50,8 @@ static struct {
 	bool vol_drag, mic_drag;
 	/* power */
 	bool hold, hold_row;	/* "No apagar la pantalla": puesto, y si la fila se ve */
+	char user[48], host[64];
+	int uptime;		/* segundos */
 	Sink sinks[12];
 	int nsinks;
 
@@ -511,6 +517,10 @@ load(void)
 		snprintf(p, sizeof p, "%s/vanta-hold", rt ? rt : "");
 		s.hold = rt && !access(p, F_OK);
 		s.hold_row = conf_get_int("AUTO_LOCK", 0) || conf_get_int("SCREEN_OFF", 0);
+		struct passwd *u = getpwuid(getuid());
+		ui_utf8_copy(s.user, sizeof s.user, u ? u->pw_name : "?", true);
+		if (gethostname(s.host, sizeof s.host - 1)) s.host[0] = 0;
+		s.uptime = read_int("/proc/uptime");
 		break;
 	}
 	}
@@ -521,34 +531,95 @@ load(void)
 
 /* y: declared at the top */
 
+/* cuadro de botón: relleno del color si está puesto, si no apenas teñido */
 static void
-header(Ui *ui, const char *icon, const char *title, bool *toggle)
+tile(Ui *ui, Rect r, uint32_t c, bool on, bool hot)
 {
-	ui_text(ui, ui->font_icon, PAD, y + 2, icon, ui->th.accent, 0);
-	ui_text(ui, ui->font_big, PAD + 30, y - 2, title, ui->th.fg, ui->w - 120);
-	if (toggle) ui_toggle(ui, R(ui->w - PAD - 60, y, 60, 26), toggle);
-	y += 44;
+	ui_rect(ui, r, 0, on ? c : ui_alpha(c, hot ? 0x30 : 0x10));
+	ui_border(ui, r, 0, ui_alpha(c, on || hot ? 0xc0 : 0x60));
 }
 
 static bool
-list_row(Ui *ui, const char *icon, const char *label, const char *right, bool active)
+button(Ui *ui, Rect r, const char *label, bool on)
 {
-	Rect r = R(PAD - 8, y, ui->w - 2 * PAD + 16, 38);
 	bool h = ui_hover(ui, r);
-	if (active) ui_rect(ui, r, 9, ui->th.card);
-	else if (h) ui_rect(ui, r, 9, ui->th.panel);
-	if (icon) ui_text_in(ui, ui->font_icon, R(r.x + 8, r.y, 22, r.h), icon, active ? ui->th.accent : ui->th.dim, 0);
-	int rw = right ? ui_text_width(ui->font_small, right) + 8 : 0;
-	ui_text_in(ui, ui->font, R(r.x + 38, r.y, r.w - 46 - rw, r.h), label, ui->th.fg, -1);
-	if (right) ui_text_in(ui, ui->font_small, R(r.x + r.w - rw - 8, r.y, rw, r.h), right, ui->th.dim, 1);
-	y += 40;
+	tile(ui, r, ui->th.accent, on, h);
+	ui_text_in(ui, ui->font, r, label, on ? ui->th.accent_fg : ui->th.fg, 0);
 	return h && ui->clicked;
+}
+
+/* interruptor cuadrado, a la derecha de r; el clic vale en todo r */
+static bool
+toggle(Ui *ui, Rect r, bool *v)
+{
+	Rect t = R(r.x + r.w - 44, r.y + (r.h - 22) / 2, 44, 22);
+	bool hit = ui_hover(ui, r) && ui->clicked;
+	if (hit) *v = !*v;
+	tile(ui, t, ui->th.accent, *v, ui_hover(ui, r));
+	ui_rect(ui, R(*v ? t.x + t.w - 19 : t.x + 3, t.y + 3, 16, 16), 0, *v ? ui->th.accent_fg : ui->th.dim);
+	return hit;
+}
+
+static void
+header(Ui *ui, const char *icon, const char *title, bool *v)
+{
+	ui_text(ui, ui->font_icon, PAD, y + 2, icon, ui->th.accent, 0);
+	ui_text(ui, ui->font_big, PAD + 30, y - 2, title, ui->th.fg, ui->w - 120);
+	if (v) toggle(ui, R(ui->w - BOX - 50, y, 50, 26), v);
+	y += 44;
+}
+
+/* caja con título en y; deja y debajo de ella */
+static Rect
+box(Ui *ui, const char *title, int h, const char *side)
+{
+	Rect r = R(BOX, y, ui->w - 2 * BOX, h);
+	ui_panel(ui, r, title, false, side);
+	y += h + 10;
+	return r;
+}
+
+/* fila de lista dentro de una caja */
+static bool
+row(Ui *ui, const char *icon, const char *label, const char *right, bool active)
+{
+	Rect r = R(BOX + 8, y, ui->w - 2 * BOX - 16, ROW - 2);
+	bool h = ui_hover(ui, r);
+	if (active || h) ui_rect(ui, r, 0, ui_alpha(ui->th.accent, active ? 0x2c : 0x18));
+	if (active) ui_rect(ui, R(r.x, r.y, 3, r.h), 0, ui->th.accent);
+	if (icon) ui_text_in(ui, ui->font_icon, R(r.x + 8, r.y, 22, r.h), icon, active ? ui->th.accent : ui->th.dim, 0);
+	int rw = right && *right ? ui_text_width(ui->font_small, right) + 8 : 0;
+	ui_text_in(ui, ui->font, R(r.x + 38, r.y, r.w - 46 - rw, r.h), label, ui->th.fg, -1);
+	if (rw) ui_text_in(ui, ui->font_small, R(r.x + r.w - rw - 8, r.y, rw, r.h), right, ui->th.dim, 1);
+	y += ROW;
+	return h && ui->clicked;
+}
+
+/* línea suelta dentro de una lista vacía */
+static void
+empty_row(Ui *ui, const char *text)
+{
+	ui_text_in(ui, ui->font, R(BOX + 8, y, ui->w - 2 * BOX - 16, ROW - 2), text, ui->th.dim, 0);
+	y += ROW;
 }
 
 static const char *
 wifi_icon(int sig)
 {
 	return sig >= 70 ? "\U000f0928" : sig >= 50 ? "\U000f0925" : sig >= 30 ? "\U000f0922" : "\U000f091f";
+}
+
+static int
+wifi_shown(void)
+{
+	return !s.wifi_on ? 0 : s.nnets < 7 ? s.nnets : 7;
+}
+
+static int
+wifi_h(void)
+{
+	int n = wifi_shown();
+	return UI_HEAD + 16 + (n ? n : 1) * ROW + (s.pw_for >= 0 && s.pw_for < n ? 42 : 0);
 }
 
 static void
@@ -558,19 +629,15 @@ page_wifi(Ui *ui)
 	header(ui, "\U000f05a9", "Wi-Fi", &on);
 	if (on != s.wifi_on && run_later(on ? "nmcli radio wifi on" : "nmcli radio wifi off", on ? "Encendiendo…" : "Apagando…"))
 		s.wifi_on = on;
-	if (!s.wifi_on) {
-		ui_text(ui, ui->font, PAD, y, "Wi-Fi apagado", ui->th.dim, 0);
-		y += 30;
-	} else if (!s.nnets) {
-		ui_text(ui, ui->font, PAD, y, "No hay redes a la vista", ui->th.dim, 0);
-		y += 30;
-	}
-	int shown = 0;
-	for (int i = 0; s.wifi_on && i < s.nnets && shown < 7; i++, shown++) {
+	Rect b = box(ui, "REDES", wifi_h(), NULL);
+	int next = y, n_shown = wifi_shown(), pw_was = s.pw_for;
+	y = b.y + UI_HEAD + 8;
+	if (!n_shown) empty_row(ui, s.wifi_on ? "No hay redes a la vista" : "Wi-Fi apagado");
+	for (int i = 0; i < n_shown; i++) {
 		Net *n = &s.nets[i];
 		char right[48];
 		snprintf(right, sizeof right, "%s%s", n->active ? "conectada" : "", !n->active && *n->sec && strcmp(n->sec, "--") ? "\U000f033e" : "");
-		if (list_row(ui, wifi_icon(n->signal), n->name, right, n->active)) {
+		if (row(ui, wifi_icon(n->signal), n->name, right, n->active || s.pw_for == i)) {
 			char q[256], cmd[512];
 			ui_shq(q, sizeof q, n->name);
 			if (n->active) {
@@ -593,10 +660,21 @@ page_wifi(Ui *ui)
 			}
 		}
 		if (s.pw_for == i) {
-			Rect in = R(PAD, y, ui->w - 2 * PAD - 100, 34);
-			bool enter = ui_password(ui, in, s.password, sizeof s.password, "contraseña") && ui->key == XKB_KEY_Return;
-			if (!ui->focus && !enter && !*s.password) ui->focus = ui->next_id;	/* focus it right away */
-			if (ui_button(ui, R(ui->w - PAD - 92, y, 92, 34), "Conectar", true) || enter) {
+			Rect in = R(BOX + 8, y + 2, ui->w - 2 * BOX - 16 - 100, 34);
+			/* ui_password es redondeado: se recortan sus puntas y los bordes van aparte */
+			Rect mid = R(in.x, in.y + 6, in.w, in.h - 12);
+			ui_rect(ui, R(in.x, in.y, in.w, 6), 0, ui->th.card);
+			ui_rect(ui, R(in.x, mid.y + mid.h, in.w, 6), 0, ui->th.card);
+			ui_clip(ui, &mid);
+			bool enter = ui_password(ui, R(in.x, in.y - 2, in.w, in.h + 4), s.password, sizeof s.password, "contraseña")
+				     && ui->key == XKB_KEY_Return;
+			ui_clip(ui, NULL);
+			if (!ui->focus && !enter && !*s.password) {	/* focus it right away */
+				ui->focus = ui->next_id;
+				ui->dirty = true;
+			}
+			ui_border(ui, in, 0, ui_alpha(ui->th.accent, ui->focus == ui->next_id ? 0xff : 0x60));
+			if (button(ui, R(in.x + in.w + 8, in.y, 92, 34), "Conectar", true) || enter) {
 				/* la contraseña va por stdin: como argumento la vería cualquiera
 				 * en la lista de procesos. La pregunta de nmcli sale por stdout. */
 				char q[256], cmd[400], pw[sizeof s.password + 1];
@@ -609,24 +687,25 @@ page_wifi(Ui *ui)
 				}
 				explicit_bzero(pw, sizeof pw);
 			}
-			y += 44;
+			y += 42;
 		}
 	}
-	y += 6;
-	int bw = (ui->w - 2 * PAD - 8) / 2;
-	if (ui_button(ui, R(PAD, y, bw, 32), "Buscar redes", false))
+	if (s.pw_for != pw_was) ui->dirty = true;	/* la caja cambia de alto */
+	y = next;
+	int bw = (ui->w - 2 * BOX - 8) / 2;
+	if (button(ui, R(BOX, y, bw, 32), "Buscar redes", false))
 		run_later("nmcli dev wifi rescan; sleep 2", "Buscando redes…");
-	if (ui_button(ui, R(PAD + bw + 8, y, bw, 32), "Más opciones", false)) {
+	if (button(ui, R(BOX + bw + 8, y, bw, 32), "Más opciones", false)) {
 		char c[256];
 		snprintf(c, sizeof c, "%s -e nmtui", conf_get("TERMINAL", "kitty"));
 		ui_spawn(c);
 		ui_quit(ui);
 	}
-	y += 44;
+	y += 42;
 }
 
 /* bloques inclinados que se arrastran, como en modules.c, desde x y con el
- * porcentaje pegado a right; true mientras cambia */
+ * porcentaje pegado a right (0 = sin él); true mientras cambia */
 static bool
 meter(Ui *ui, int x, int w, int right, int *v, int min, bool muted, bool *held)
 {
@@ -643,10 +722,47 @@ meter(Ui *ui, int x, int w, int right, int *v, int min, bool muted, bool *held)
 	}
 	if (!ui->mdown) *held = false;
 	ui_blocks(ui, R(b.x, y + 10, b.w, 10), &(BlockSeg){ *v, muted ? ui_alpha(ui->th.dim, 0x90) : 0 }, 1);
-	char t[8];
-	snprintf(t, sizeof t, "%d%%", *v);
-	ui_text_in(ui, ui->font_small, R(right - 40, y, 40, 30), t, muted ? ui->th.dim : ui->th.fg, 1);
+	if (right) {
+		char t[8];
+		snprintf(t, sizeof t, "%d%%", *v);
+		ui_text_in(ui, ui->font_small, R(right - 40, y, 40, 30), t, muted ? ui->th.dim : ui->th.fg, 1);
+	}
 	return *v != old;
+}
+
+/* tres cifras de 7 segmentos y "%"; las de delante, apagadas */
+static void
+percent(Ui *ui, int x, int top, int v, int dw, int h, int gap, int px, uint32_t on)
+{
+	int d[3] = { v >= 100 ? v / 100 % 10 : -1, v >= 10 ? v / 10 % 10 : -1, v < 0 ? -1 : v % 10 };
+	for (int i = 0; i < 3; i++) ui_digit(ui, R(x + i * (dw + gap), top, dw, h), d[i], on, ui_alpha(ui->th.accent, 0x14));
+	ui_text(ui, ui_font(px, 'n'), x + 3 * (dw + gap), top + h - ui_font(px, 'n')->height, "%", on, 0);
+}
+
+#define CHAN_H (UI_HEAD + 64)
+
+/* caja de una salida o entrada de sonido; 1 = silenciar, 2 = volumen cambiado */
+static int
+channel(Ui *ui, const char *title, const char *icon, int *v, bool muted, bool *held)
+{
+	Rect r = box(ui, title, CHAN_H, muted ? "silenciado" : NULL);
+	int next = y, got = 0, top = r.y + UI_HEAD;
+	Rect m = R(r.x + 10, top + 10, 44, 44);
+	bool h = ui_hover(ui, m);
+	tile(ui, m, ui->th.accent, muted, h);
+	ui_text_in(ui, ui_font(22, 'i'), m, icon, muted ? ui->th.accent_fg : ui->th.accent, 0);
+	if (h && ui->clicked) got = 1;
+	y = top + 17;
+	if (meter(ui, r.x + 66, 180, 0, v, 0, muted, held)) got |= 2;
+	percent(ui, r.x + r.w - 86, top + 16, *v, 16, 32, 5, 15, muted ? ui_alpha(ui->th.dim, 0x90) : ui->th.accent);
+	y = next;
+	return got;
+}
+
+static int
+sinks_h(void)
+{
+	return s.nsinks > 1 ? UI_HEAD + 16 + (s.nsinks < 5 ? s.nsinks : 5) * ROW : 0;
 }
 
 static void
@@ -654,42 +770,39 @@ page_volume(Ui *ui)
 {
 	header(ui, "\U000f057e", "Sonido", NULL);
 	char c[160];
-	ui_text(ui, ui->font_small, PAD, y, "SALIDA", ui->th.accent, 0);
-	y += 20;
-	if (ui_button(ui, R(PAD, y, 34, 30), s.vol_mute ? "\U000f0581" : "\U000f057e", s.vol_mute)) {
+	int got = channel(ui, "SALIDA", s.vol_mute ? "\U000f0581" : "\U000f057e", &s.vol, s.vol_mute, &s.vol_drag);
+	if (got & 1) {
 		ui_spawn("vanta-action mute");
 		s.vol_mute = !s.vol_mute;
+		ui->dirty = true;
 	}
-	if (meter(ui, PAD + 50, ui->w - 2 * PAD - 100, ui->w - PAD, &s.vol, 0, s.vol_mute, &s.vol_drag)) {
+	if (got & 2) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% && vanta-status -r", s.vol);
 		ui_spawn_last(0, c);
 	}
-	y += 44;
-	ui_text(ui, ui->font_small, PAD, y, "MICRÓFONO", ui->th.accent, 0);
-	y += 20;
-	if (ui_button(ui, R(PAD, y, 34, 30), s.mic_mute ? "\U000f036d" : "\U000f036c", s.mic_mute)) {
+	got = channel(ui, "MICRÓFONO", s.mic_mute ? "\U000f036d" : "\U000f036c", &s.mic, s.mic_mute, &s.mic_drag);
+	if (got & 1) {
 		ui_spawn("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle");
 		s.mic_mute = !s.mic_mute;
+		ui->dirty = true;
 	}
-	if (meter(ui, PAD + 50, ui->w - 2 * PAD - 100, ui->w - PAD, &s.mic, 0, s.mic_mute, &s.mic_drag)) {
+	if (got & 2) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ %d%%", s.mic);
 		ui_spawn_last(1, c);
 	}
-	y += 46;
-	if (s.nsinks > 1) {
-		ui_text(ui, ui->font_small, PAD, y, "DISPOSITIVO DE SALIDA", ui->th.accent, 0);
-		y += 22;
-		for (int i = 0; i < s.nsinks && i < 5; i++)
-			if (list_row(ui, s.sinks[i].def ? "\U000f0134" : "\U000f0130", s.sinks[i].name, NULL, s.sinks[i].def)) {
-				snprintf(c, sizeof c, "wpctl set-default %d", s.sinks[i].id);
-				run_later(c, "Cambiando salida…");
-			}
-	}
-	y += 4;
+	if (!sinks_h()) return;
+	Rect b = box(ui, "DISPOSITIVO", sinks_h(), NULL);
+	int next = y;
+	y = b.y + UI_HEAD + 8;
+	for (int i = 0; i < s.nsinks && i < 5; i++)
+		if (row(ui, s.sinks[i].def ? "\U000f0134" : "\U000f0130", s.sinks[i].name, NULL, s.sinks[i].def)) {
+			snprintf(c, sizeof c, "wpctl set-default %d", s.sinks[i].id);
+			run_later(c, "Cambiando salida…");
+		}
+	y = next;
 }
 
 /* Energía: cajas como las de Diagnóstico. Los altos sirven también para main() */
-#define BOX 14			/* margen de las cajas */
 #define BAT_H 116
 #define BRI_ROW 50
 
@@ -712,12 +825,9 @@ battery_box(Ui *ui, Rect r)
 	const Theme *t = &ui->th;
 	ui_panel(ui, r, "BATERÍA", false, NULL);
 	bool low = s.bat >= 0 && s.bat < 15;
-	uint32_t on = low ? t->warn : t->accent, off = ui_alpha(t->accent, 0x14);
-	int v = s.bat > 100 ? 100 : s.bat, dw = 22, gap = 8, x = r.x + 16, top = r.y + UI_HEAD + 12;
-	int d[3] = { v >= 100 ? 1 : -1, v >= 10 ? v / 10 % 10 : -1, v < 0 ? -1 : v % 10 };
-	for (int i = 0; i < 3; i++) ui_digit(ui, R(x + i * (dw + gap), top, dw, 40), d[i], on, off);
-	x += 3 * (dw + gap);
-	ui_text(ui, ui_font(20, 'n'), x, top + 40 - ui_font(20, 'n')->height, "%", on, 0);
+	uint32_t on = low ? t->warn : t->accent;
+	int v = s.bat > 100 ? 100 : s.bat, x = r.x + 16 + 3 * 30, top = r.y + UI_HEAD + 12;
+	percent(ui, r.x + 16, top, v, 22, 40, 8, 20, on);
 	int tx = x + 32, tw = r.x + r.w - 12 - tx;
 	ui_text_in(ui, ui->font, R(tx, top, tw, *s.bat_time ? 22 : 40), s.bat_state, t->fg, 1);
 	if (*s.bat_time) ui_text_in(ui, ui->font_small, R(tx, top + 22, tw, 18), s.bat_time, t->dim, 1);
@@ -775,8 +885,7 @@ profile_box(Ui *ui, Rect r)
 		if (!s.prof_has[i]) continue;
 		Rect b = R(x, r.y + UI_HEAD + 12, bw, 56);
 		bool act = s.profile == i, hot = ui_hover(ui, b);
-		ui_rect(ui, b, 0, act ? t->accent : ui_alpha(t->accent, hot ? 0x30 : 0x10));
-		ui_border(ui, b, 0, ui_alpha(t->accent, act || hot ? 0xc0 : 0x60));
+		tile(ui, b, t->accent, act, hot);
 		ui_text_in(ui, ui_font(22, 'i'), R(b.x, b.y + 6, b.w, 26), profile_icons[i], act ? t->accent_fg : t->accent, 0);
 		ui_text_in(ui, ui->font_small, R(b.x, b.y + 32, b.w, 18), profile_names[i], act ? t->accent_fg : t->fg, 0);
 		if (hot && ui->clicked && !act) {
@@ -813,20 +922,81 @@ page_battery(Ui *ui)
 	}
 }
 
+/* Apagado: caja de la sesión, rejilla de botones y la de la pantalla */
+#define SES_H (UI_HEAD + 60)
+#define ACT_H (UI_HEAD + 204)
+#define HOLD_H (UI_HEAD + 52)
+#define POWER_TOP 16
+
+/* sitio de cada botón: 0-2 arriba, 3-4 abajo, 5 la fila de la pantalla */
+static Rect
+power_rect(Ui *ui, int i)
+{
+	int x = BOX + 8, w = ui->w - 2 * x, top = POWER_TOP + SES_H + 10 + UI_HEAD + 10;
+	if (i < 3) return R(x + i * ((w - 16) / 3 + 8), top, (w - 16) / 3, 80);
+	if (i < 5) return R(x + (i - 3) * ((w - 8) / 2 + 8), top + 88, (w - 8) / 2, 96);
+	return R(x, POWER_TOP + SES_H + 10 + ACT_H + 10 + UI_HEAD + 8, w, ROW);
+}
+
+/* texto que se lee encima de c: el fondo o la letra del tema, el que más contraste */
+static uint32_t
+ink(const Theme *t, uint32_t c)
+{
+	if (c == t->accent) return t->accent_fg;
+#define LUM(v) ((int)(((v) >> 24) * 3 + (((v) >> 16) & 0xff) * 6 + (((v) >> 8) & 0xff)))
+	return (abs(LUM(c) - LUM(t->bg)) > abs(LUM(c) - LUM(t->fg)) ? t->bg : t->fg) | 0xff;
+}
+
+/* usuario, equipo y cuánto lleva encendido (h:mm) */
+static void
+session_box(Ui *ui)
+{
+	const Theme *t = &ui->th;
+	Rect r = box(ui, "SESIÓN", SES_H, NULL);
+	int top = r.y + UI_HEAD, right = r.x + r.w - 14;
+	if (s.uptime >= 0) {
+		int hours = s.uptime / 3600, min = s.uptime / 60 % 60, n = 1;
+		for (int v = hours; v >= 10; v /= 10) n++;
+		int x = right - (n + 2) * 17 - 8, at = x;
+		uint32_t off = ui_alpha(t->accent, 0x14);
+		for (int i = n - 1, v = hours; i >= 0; i--, v /= 10)
+			ui_digit(ui, R(x + i * 17, top + 10, 13, 26), v % 10, t->accent, off);
+		x += n * 17;
+		ui_rect(ui, R(x + 2, top + 18, 3, 3), 0, t->accent);
+		ui_rect(ui, R(x + 1, top + 27, 3, 3), 0, t->accent);
+		x += 8;
+		ui_digit(ui, R(x, top + 10, 13, 26), min / 10, t->accent, off);
+		ui_digit(ui, R(x + 17, top + 10, 13, 26), min % 10, t->accent, off);
+		ui_text_in(ui, ui->font_small, R(right - 100, top + 39, 100, 16), "encendido", t->dim, 1);
+		right = at < right - 80 ? at : right - 80;
+	}
+	int tx = r.x + 54, tw = right - 12 - tx;
+	char host[80] = "";
+	if (*s.host) snprintf(host, sizeof host, "en %s", s.host);
+	ui_text_in(ui, ui_font(30, 'i'), R(r.x + 12, top + 2, 34, r.h - UI_HEAD - 2), "\U000f0004", t->accent, 0);
+	ui_text_in(ui, ui->font_big, R(tx, top + 10, tw, 26), s.user, t->fg, -1);
+	ui_text_in(ui, ui->font_small, R(tx, top + 36, tw, 18), host, t->dim, -1);
+}
+
 static void
 page_power(Ui *ui)
 {
 	static const struct { const char *icon, *label, *cmd; } items[] = {
 		{ "\U000f033e", "Bloquear", "vanta-lock" },
-		{ "\U000f0343", "Cerrar sesión", "vanta-power logout" },
 		{ "\U000f0904", "Suspender", "vanta-power suspend" },
+		{ "\U000f0343", "Cerrar sesión", "vanta-power logout" },
 		{ "\U000f0709", "Reiniciar", "vanta-power reboot" },
 		{ "\U000f0425", "Apagar", "vanta-power poweroff" },
 	};
-	/* sel: fila marcada (-1 = ninguna: se abrió con el ratón); 5 = la de no apagar */
+	/* a dónde lleva cada flecha, sin y con la fila de la pantalla */
+	static const signed char right[] = { 1, 2, 0, 4, 3, 5 }, left[] = { 2, 0, 1, 4, 3, 5 },
+		down[2][6] = { { 3, 3, 4, 0, 2 }, { 3, 3, 4, 5, 5, 0 } },
+		up[2][6] = { { 3, 3, 4, 0, 2 }, { 5, 5, 5, 0, 2, 3 } };
+	/* sel: botón marcado (-1 = ninguno: se abrió con el ratón); 5 = la de no apagar */
 	static int confirm = -1, sel = -2, px = -1, py = -1;
 	static bool by_key;	/* cómo se pidió la confirmación */
 	static struct timespec enter_at;
+	const Theme *t = &ui->th;
 	int n = s.hold_row ? 6 : 5, act = -1;
 	if (sel == -2) sel = getenv("VANTA_X") ? -1 : 0;
 
@@ -834,16 +1004,22 @@ page_power(Ui *ui)
 	 * le quita la marca al teclado */
 	if (ui->mx != px || ui->my != py) {
 		if (px >= 0 && py >= 0)
-			for (int i = 0, ry = y; i < n; i++, ry += 40) {
-				if (i == 5) ry += 9;
-				if (ui_hover(ui, R(PAD - 8, ry, ui->w - 2 * PAD + 16, 38))) sel = i;
-			}
+			for (int i = 0; i < n; i++)
+				if (ui_hover(ui, power_rect(ui, i))) sel = i;
 		px = ui->mx;
 		py = ui->my;
 	}
-	if (ui->key == XKB_KEY_Down || ui->key == XKB_KEY_Tab) sel = (sel + 1) % n;
-	if (ui->key == XKB_KEY_Up || ui->key == XKB_KEY_ISO_Left_Tab) sel = sel <= 0 ? n - 1 : sel - 1;
-	if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter) {
+	uint32_t k = ui->key;
+	bool fwd = k == XKB_KEY_Down || k == XKB_KEY_Right || k == XKB_KEY_Tab;
+	bool back = k == XKB_KEY_Up || k == XKB_KEY_Left || k == XKB_KEY_ISO_Left_Tab;
+	if (sel < 0 && (fwd || back)) sel = fwd ? 0 : n - 1;
+	else if (k == XKB_KEY_Tab) sel = (sel + 1) % n;
+	else if (k == XKB_KEY_ISO_Left_Tab) sel = (sel + n - 1) % n;
+	else if (k == XKB_KEY_Right) sel = right[sel];
+	else if (k == XKB_KEY_Left) sel = left[sel];
+	else if (k == XKB_KEY_Down) sel = down[s.hold_row][sel];
+	else if (k == XKB_KEY_Up) sel = up[s.hold_row][sel];
+	if (k == XKB_KEY_Return || k == XKB_KEY_KP_Enter) {
 		/* ui.c repite las teclas y no dice cuál es repetida: un Intro pegado al
 		 * anterior no cuenta (dwl repite a los 600 ms y luego sin parar) */
 		struct timespec now;
@@ -852,39 +1028,59 @@ page_power(Ui *ui)
 		enter_at = now;
 		if (ms > 800 && sel >= 0) { act = sel; by_key = true; }
 	}
+	for (int i = 0; i < n; i++)
+		if (ui->clicked && ui_hover(ui, power_rect(ui, i))) { act = sel = i; by_key = false; }
 	if (confirm >= 0 && sel != confirm) confirm = -1;
 
-	for (int i = 0; i < n; i++) {
-		const char *icon = i < 5 ? items[i].icon : "\U000f0176", *label = i < 5 ? items[i].label : "No apagar la pantalla";
-		if (i == 5) {
-			ui_rect(ui, R(PAD, y + 3, ui->w - 2 * PAD, 1), 0, ui->th.line);
-			y += 9;
-		}
-		if (confirm == i) label = by_key ? "¿Seguro? Intro otra vez" : "¿Seguro? Clic otra vez";
-		Rect r = R(PAD - 8, y, ui->w - 2 * PAD + 16, 38);
-		if (list_row(ui, icon, label, NULL, sel == i)) { act = sel = i; by_key = false; }
-		if (i == 5) {	/* solo el dibujo del interruptor: el clic ya lo contó la fila */
-			bool v = s.hold, clicked = ui->clicked;
-			ui->clicked = false;
-			ui_toggle(ui, R(r.x, r.y, r.w - 8, r.h), &v);
-			ui->clicked = clicked;
-		}
-	}
-	y += 4;
-
-	if (act < 0) return;
-	if (act != confirm) confirm = -1;
+	/* se decide antes de dibujar: la confirmación sale en este mismo cuadro */
+	if (act >= 0 && act != confirm) confirm = -1;
 	if (act == 5) {
 		s.hold = !s.hold;
 		ui_spawn(s.hold ? "exec vanta-idle hold on" : "exec vanta-idle hold off");
-		ui->dirty = true;
-	} else if ((act == 1 || act >= 3) && confirm != act) {	/* logout/reboot/poweroff ask once */
+	} else if (act >= 2 && confirm != act) {	/* logout/reboot/poweroff ask once */
 		confirm = act;
-		ui->dirty = true;
-	} else {
+	} else if (act >= 0) {
 		ui_spawn(items[act].cmd);
 		ui_quit(ui);
 	}
+
+	session_box(ui);
+	box(ui, "ENERGÍA", ACT_H, NULL);
+	for (int i = 0; i < 5; i++) {
+		Rect r = power_rect(ui, i);
+		uint32_t c = i == 4 ? t->warn : t->accent, fg = t->fg, icon = c;
+		bool ask = confirm == i, mark = sel == i;
+		/* los de abajo pesan más, y Apagar lleva su color */
+		ui_rect(ui, r, 0, ask ? c : ui_alpha(c, mark ? 0x48 : i >= 3 ? 0x20 : 0x10));
+		ui_border(ui, r, 0, ui_alpha(c, mark ? 0xff : i >= 3 ? 0x90 : 0x60));
+		if (mark) ui_border(ui, R(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 0, c);
+		if (ask) fg = icon = ink(t, c);
+		int top = r.y + (r.h - 80) / 2;
+		ui_text_in(ui, ui_font(i >= 3 ? 36 : 28, 'i'), ask ? R(r.x, top + 6, r.w, 28) : R(r.x, top + 8, r.w, 42),
+			   items[i].icon, icon, 0);
+		ui_text_in(ui, ask ? ui_font(16, 'b') : ui->font, R(r.x + 2, top + (ask ? 36 : 52), r.w - 4, 20),
+			   ask ? "¿Seguro?" : items[i].label, fg, 0);
+		if (ask)
+			ui_text_in(ui, ui->font_small, R(r.x + 2, top + 56, r.w - 4, 18),
+				   by_key ? "Intro otra vez" : "Clic otra vez", fg, 0);
+	}
+	if (!s.hold_row) return;
+	box(ui, "PANTALLA", HOLD_H, NULL);
+	int next = y;
+	y = power_rect(ui, 5).y;
+	bool v = s.hold, clicked = ui->clicked;
+	row(ui, "\U000f0176", "No apagar la pantalla", NULL, sel == 5);
+	ui->clicked = false;	/* solo el dibujo: el clic ya está contado */
+	Rect r = power_rect(ui, 5);
+	toggle(ui, R(r.x, r.y, r.w - 8, ROW - 2), &v);
+	ui->clicked = clicked;
+	y = next;
+}
+
+static int
+bt_h(void)
+{
+	return UI_HEAD + 16 + (s.ndevs ? s.ndevs < 7 ? s.ndevs : 7 : 1) * ROW;
 }
 
 static void
@@ -894,10 +1090,13 @@ page_bt(Ui *ui)
 	header(ui, "\U000f00af", "Bluetooth", &on);
 	if (on != s.bt_on && run_later(on ? "bluetoothctl power on" : "bluetoothctl power off", on ? "Encendiendo…" : "Apagando…"))
 		s.bt_on = on;
-	if (!s.ndevs) { ui_text(ui, ui->font, PAD, y, "Sin dispositivos emparejados", ui->th.dim, 0); y += 30; }
+	Rect b = box(ui, "DISPOSITIVOS", bt_h(), NULL);
+	int next = y;
+	y = b.y + UI_HEAD + 8;
+	if (!s.ndevs) empty_row(ui, "Sin dispositivos emparejados");
 	for (int i = 0; i < s.ndevs && i < 7; i++) {
 		Dev *d = &s.devs[i];
-		if (list_row(ui, d->connected ? "\U000f00b1" : "\U000f00af", d->name, *d->right ? d->right : NULL, d->connected)) {
+		if (row(ui, d->connected ? "\U000f00b1" : "\U000f00af", d->name, d->right, d->connected)) {
 			char c[128];
 			char q[80];
 			ui_shq(q, sizeof q, d->mac);
@@ -905,14 +1104,23 @@ page_bt(Ui *ui)
 			run_later(c, d->connected ? "Desconectando…" : "Conectando…");
 		}
 	}
-	y += 6;
-	if (ui_button(ui, R(PAD, y, ui->w - 2 * PAD, 32), "Emparejar nuevo (bluetoothctl)", false)) {
+	y = next;
+	if (button(ui, R(BOX, y, ui->w - 2 * BOX, 32), "Emparejar nuevo (bluetoothctl)", false)) {
 		char c[256];
 		snprintf(c, sizeof c, "%s -e bluetoothctl", conf_get("TERMINAL", "kitty"));
 		ui_spawn(c);
 		ui_quit(ui);
 	}
-	y += 44;
+	y += 42;
+}
+
+/* el botón de borrar va arriba: con la pantalla baja se cortan los avisos, no él */
+#define MODE_H (UI_HEAD + 88)
+
+static int
+notes_h(void)
+{
+	return UI_HEAD + 16 + (s.nnotes ? s.nnotes * NOTE - 4 : ROW) + (s.nmore ? 24 : 0);
 }
 
 static void
@@ -920,41 +1128,48 @@ page_notif(Ui *ui)
 {
 	bool dnd = s.dnd;
 	header(ui, "\U000f009a", "Notificaciones", NULL);
-	Rect r = R(PAD, y, ui->w - 2 * PAD, 30);
-	ui_text_in(ui, ui->font, r, "No molestar", ui->th.fg, -1);
-	if (ui_toggle(ui, r, &dnd)) {
+	Rect b = box(ui, "AVISOS", MODE_H, NULL);
+	int next = y;
+	y = b.y + UI_HEAD + 8;
+	row(ui, dnd ? "\U000f009b" : "\U000f009a", "No molestar", NULL, dnd);
+	if (toggle(ui, R(b.x + 8, b.y + UI_HEAD + 8, b.w - 24, ROW - 2), &dnd)) {
 		s.dnd = dnd;
 		conf_set("NOTIFY_MUTE", dnd ? "1" : "0");
 		ui_spawn(dnd ? "makoctl mode -a do-not-disturb; vanta-status -r" : "makoctl mode -r do-not-disturb; vanta-status -r");
+		ui->dirty = true;
 	}
-	y += 42;
-	if (!s.nnotes) { ui_text(ui, ui->font, PAD, y, "Sin notificaciones", ui->th.dim, 0); y += 30; }
-	int tw = ui->w - 2 * PAD;
+	if (button(ui, R(b.x + 8, y + 4, b.w - 16, 32), "Borrar historial", false)) {
+		ui_spawn("vanta-notify clear");
+		s.nnotes = s.nmore = 0;
+		ui->dirty = true;
+	}
+	y = next;
+	b = box(ui, "HISTORIAL", notes_h(), NULL);
+	next = y;
+	y = b.y + UI_HEAD + 8;
+	if (!s.nnotes) empty_row(ui, "Sin notificaciones");
 	for (int i = 0; i < s.nnotes; i++) {
-		Rect r = R(PAD - 8, y, tw + 16, 66);
-		ui_rect(ui, r, 10, ui->th.card);
+		Rect r = R(b.x + 8, y, b.w - 16, NOTE - 4);
+		int tx = r.x + 12, tw = r.w - 20;
+		ui_rect(ui, r, 0, ui_alpha(ui->th.accent, 0x14));
+		ui_rect(ui, R(r.x, r.y, 3, r.h), 0, ui_alpha(ui->th.accent, 0xa0));
 		int ww = ui_text_width(ui->font_small, s.notes[i].when);
-		ui_text(ui, ui->font_small, PAD + 4, y + 6, *s.notes[i].app ? s.notes[i].app : "Notificación", ui->th.accent, tw - ww - 16);
-		ui_text(ui, ui->font_small, PAD + tw - ww - 4, y + 6, s.notes[i].when, ui->th.dim, 0);
-		ui_text(ui, ui->font, PAD + 4, y + 24, s.notes[i].sum, ui->th.fg, tw - 8);
-		if (*s.notes[i].body) ui_text(ui, ui->font_small, PAD + 4, y + 46, s.notes[i].body, ui->th.dim, tw - 8);
-		y += 72;
+		ui_text(ui, ui->font_small, tx, y + 2, *s.notes[i].app ? s.notes[i].app : "Notificación", ui->th.accent, tw - ww - 12);
+		ui_text(ui, ui->font_small, tx + tw - ww, y + 2, s.notes[i].when, ui->th.dim, 0);
+		ui_text(ui, ui->font, tx, y + 19, s.notes[i].sum, ui->th.fg, tw);
+		if (*s.notes[i].body) ui_text(ui, ui->font_small, tx, y + 37, s.notes[i].body, ui->th.dim, tw);
+		y += NOTE;
 	}
 	if (s.nmore > 0) {
 		char m[64];
 		snprintf(m, sizeof m, "y %d más  ·  vanta-notify history", s.nmore);
-		ui_text(ui, ui->font_small, PAD, y, m, ui->th.dim, 0);
-		y += 22;
+		if (s.nnotes) y -= 4;
+		ui_text_in(ui, ui->font_small, R(b.x, y + 4, b.w, 20), m, ui->th.dim, 0);
 	}
-	y += 6;
-	if (ui_button(ui, R(PAD, y, ui->w - 2 * PAD, 32), "Borrar historial", false)) {
-		ui_spawn("vanta-notify clear");
-		s.nnotes = s.nmore = 0;
-	}
-	y += 44;
+	y = next;
 }
 
-static int content_h = 200;
+static int content_h;	/* 0 = aún no se ha dibujado: vale el alto de main() */
 
 static void
 frame(Ui *ui, void *data)
@@ -968,7 +1183,7 @@ frame(Ui *ui, void *data)
 	case M_WIFI: page_wifi(ui); break;
 	case M_VOLUME: page_volume(ui); break;
 	case M_BATTERY: page_battery(ui); break;
-	case M_POWER: y = 10; page_power(ui); break;
+	case M_POWER: y = POWER_TOP; page_power(ui); break;
 	case M_BT: page_bt(ui); break;
 	case M_NOTIF: page_notif(ui); break;
 	}
@@ -976,7 +1191,7 @@ frame(Ui *ui, void *data)
 	bool toast = *s.pending_msg && s.mode != M_BATTERY;
 	if (toast) {
 		Rect r = R(10, ui->h - 44, ui->w - 20, 34);
-		ui_rect(ui, r, 10, ui->th.fg | 0xff);
+		ui_rect(ui, r, 0, ui->th.fg | 0xff);
 		ui_text_in(ui, ui->font_small, r, s.pending_msg, ui->th.bg | 0xff, 0);
 	} else if (*s.msg) {
 		ui_text_in(ui, ui->font_small, R(PAD, ui->h - 30, ui->w - 2 * PAD, 20), s.msg, ui->th.dim, 0);
@@ -992,7 +1207,7 @@ idle(Ui *ui, void *data)
 	if (s.mode == M_SYSTEM) return sysmenu_idle(ui);
 	if (s.mode == M_CALENDAR) return horizon_idle(ui);
 	/* fit the height to what was drawn (the start size is only a guess) */
-	if (content_h > ui->h + 2 || content_h < ui->h - 2)
+	if (content_h && (content_h > ui->h + 2 || content_h < ui->h - 2))
 		ui_resize(ui, ui->w, content_h);
 	if (*s.pending_msg) {
 		if (!ui_job_done(&s.job)) return 60;
@@ -1038,21 +1253,20 @@ main(int argc, char **argv)
 	s.pw_for = -1;
 	load();
 
-	/* height per page: measured by a dry layout would need a surface, so estimate */
+	/* cada página sabe sus altos: 64 de cabecera, las cajas con su separación y 6 al final */
 	int h = 200, w = PW;
 	switch (s.mode) {
-	case M_WIFI: { int n = s.wifi_on ? (s.nnets < 7 ? s.nnets : 7) : 0; h = 62 + (n ? n * 40 : 30) + 50 + 44 + 40; break; }
-	case M_VOLUME: h = 62 + 64 + 66 + (s.nsinks > 1 ? 22 + (s.nsinks < 5 ? s.nsinks : 5) * 40 : 0) + 50; break;
-	case M_BATTERY:	/* 64 de cabecera, cada caja con su separación y 6 al final */
-		w = 380;
+	case M_WIFI: h = 64 + wifi_h() + 10 + 42 + 6; break;
+	case M_VOLUME: h = 64 + 2 * (CHAN_H + 10) + (sinks_h() ? sinks_h() + 10 : 0) + 6; break;
+	case M_BATTERY:
 		h = 64 + (s.has_bat ? BAT_H + 10 : 0) + (bright_h() ? bright_h() + 10 : 0) + (profile_h() ? profile_h() + 10 : 0) + 6;
 		if (!s.has_bat && !bright_h() && !s.prof_on) h += 30;
 		break;
 	case M_CALENDAR: horizon_size(&w, &h); break;
 	case M_SYSTEM: w = SYSMENU_W; h = SYSMENU_H; break;
-	case M_POWER: w = s.hold_row ? 280 : 240; h = 5 * 40 + 24 + (s.hold_row ? 49 : 0); break;
-	case M_BT: h = 62 + (s.ndevs ? (s.ndevs < 7 ? s.ndevs : 7) * 40 : 30) + 50 + 44; break;
-	case M_NOTIF: w = 380; h = 62 + 42 + (s.nnotes ? s.nnotes * 72 : 30) + (s.nmore ? 22 : 0) + 50 + 10; break;
+	case M_POWER: h = POWER_TOP + SES_H + 10 + ACT_H + 10 + (s.hold_row ? HOLD_H + 10 : 0) + 6; break;
+	case M_BT: h = 64 + bt_h() + 10 + 42 + 6; break;
+	case M_NOTIF: h = 64 + MODE_H + 10 + notes_h() + 10 + 6; break;
 	}
 	if (h < 140) h = 140;
 

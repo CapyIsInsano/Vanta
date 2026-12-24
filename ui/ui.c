@@ -413,14 +413,8 @@ ui_move_handle(Ui *ui, Rect r)
 
 /* pointer */
 static void
-pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
+theme_cursor(struct UiPriv *p, struct wl_pointer *ptr, uint32_t serial)
 {
-	Ui *ui = data;
-	struct UiPriv *p = ui->priv;
-	p->ptr_surf = s;
-	if (p->movable && s == p->surf) keys_on(ui);
-	ui->mx = s == p->surf ? wl_fixed_to_int(x) : -1;
-	ui->my = s == p->surf ? wl_fixed_to_int(y) : -1;
 	if (p->cursor_scale != p->scale) {
 		const char *cs = getenv("XCURSOR_SIZE");
 		if (p->cursor_theme) wl_cursor_theme_destroy(p->cursor_theme);
@@ -441,6 +435,31 @@ pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface 
 			wl_surface_commit(p->cursor_surf);
 		}
 	}
+}
+
+static void
+set_cursor(struct UiPriv *p, struct wl_pointer *ptr, uint32_t serial)
+{
+#ifdef HAVE_CURSOR_SHAPE
+	if (p->shape_mgr) {
+		if (!p->shape_dev) p->shape_dev = wp_cursor_shape_manager_v1_get_pointer(p->shape_mgr, ptr);
+		wp_cursor_shape_device_v1_set_shape(p->shape_dev, serial, WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT);
+		return;
+	}
+#endif
+	theme_cursor(p, ptr, serial);
+}
+
+static void
+pt_enter(void *data, struct wl_pointer *ptr, uint32_t serial, struct wl_surface *s, wl_fixed_t x, wl_fixed_t y)
+{
+	Ui *ui = data;
+	struct UiPriv *p = ui->priv;
+	p->ptr_surf = s;
+	if (p->movable && s == p->surf) keys_on(ui);
+	ui->mx = s == p->surf ? wl_fixed_to_int(x) : -1;
+	ui->my = s == p->surf ? wl_fixed_to_int(y) : -1;
+	set_cursor(p, ptr, serial);
 	if (!p->desktop) ui->dirty = true;
 }
 static void pt_leave(void *data, struct wl_pointer *p, uint32_t s, struct wl_surface *f)
@@ -466,7 +485,10 @@ pt_button(void *data, struct wl_pointer *p, uint32_t s, uint32_t t, uint32_t b, 
 	Ui *ui = data;
 	bool down = st == WL_POINTER_BUTTON_STATE_PRESSED;
 	if (ui->priv->catch_surf && ui->priv->ptr_surf == ui->priv->catch_surf) {
-		if (down) ui->running = false;	/* clicked outside the popup */
+		/* clic fuera del popup. Se cierra al soltar: si se cierra con el botón
+		 * apretado, dwl no le da el puntero a nadie y el cursor desaparece */
+		if (down) ui->priv->catch_down = true;
+		else if (ui->priv->catch_down) ui->running = false;
 		return;
 	}
 	if (b == BTN_LEFT) {
@@ -519,6 +541,10 @@ seat_caps(void *data, struct wl_seat *seat, uint32_t caps)
 		p->ptr = wl_seat_get_pointer(seat);
 		wl_pointer_add_listener(p->ptr, &pt_listener, ui);
 	} else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && p->ptr) {
+#ifdef HAVE_CURSOR_SHAPE
+		if (p->shape_dev) wp_cursor_shape_device_v1_destroy(p->shape_dev);
+		p->shape_dev = NULL;
+#endif
 		wl_pointer_release(p->ptr);	/* mouse unplugged: re-bind when it comes back */
 		p->ptr = NULL;
 	}
@@ -596,6 +622,10 @@ reg_global(void *data, struct wl_registry *r, uint32_t name, const char *iface, 
 		p->xdg_out = wl_registry_bind(r, name, &zxdg_output_manager_v1_interface, MIN(ver, 3));
 	else if (!strcmp(iface, wp_viewporter_interface.name))
 		p->viewporter = wl_registry_bind(r, name, &wp_viewporter_interface, 1);
+#ifdef HAVE_CURSOR_SHAPE
+	else if (!strcmp(iface, wp_cursor_shape_manager_v1_interface.name))
+		p->shape_mgr = wl_registry_bind(r, name, &wp_cursor_shape_manager_v1_interface, 1);
+#endif
 	else if (!strcmp(iface, wl_seat_interface.name) && !p->seat) {
 		p->seat = wl_registry_bind(r, name, &wl_seat_interface, MIN(ver, 5));
 		wl_seat_add_listener(p->seat, &seat_listener, ui);

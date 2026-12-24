@@ -13,6 +13,9 @@
 #include "wlr-layer-shell-unstable-v1-protocol.h"
 #include "viewporter-protocol.h"
 #include "xdg-output-unstable-v1-protocol.h"
+#ifdef HAVE_CURSOR_SHAPE	/* lo pone el Makefile */
+#include "cursor-shape-v1-protocol.h"
+#endif
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -59,6 +62,11 @@ struct UiPriv {
 	bool compose_tried;
 	struct wl_cursor_theme *cursor_theme;
 	struct wl_surface *cursor_surf;
+#ifdef HAVE_CURSOR_SHAPE
+	/* la forma la dibuja el compositor: sigue ahí aunque el programa se cierre */
+	struct wp_cursor_shape_manager_v1 *shape_mgr;
+	struct wp_cursor_shape_device_v1 *shape_dev;
+#endif
 	Buffer bufs[2];
 	bool configured;
 	int32_t rep_rate, rep_delay;
@@ -80,6 +88,7 @@ struct UiPriv {
 	struct wp_viewport *catch_vp;
 	Buffer catch_buf;
 	int catch_w, catch_h;
+	bool catch_down;	/* se apretó fuera: se cierra al soltar */
 	struct wl_surface *ptr_surf;
 
 	/* popup hanging from the bar */

@@ -45,6 +45,23 @@ wlr-output-management-unstable-v1-protocol.c:
 	$(WAYLAND_SCANNER) private-code wlr-output-management-unstable-v1.xml $@
 
 PROTO_O = xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o xdg-output-unstable-v1-protocol.o
+# forma del cursor puesta por el compositor; con wayland-protocols viejo se omite
+SHAPE_XML = $(wildcard $(WAYLAND_PROTOCOLS)/staging/cursor-shape/cursor-shape-v1.xml)
+ifneq ($(SHAPE_XML),)
+CFLAGS += -DHAVE_CURSOR_SHAPE
+PROTO_O += cursor-shape-v1-protocol.o tablet-protocol.o
+ui.o draw.o controls.o util.o: cursor-shape-v1-protocol.h
+endif
+cursor-shape-v1-protocol.h:
+	$(WAYLAND_SCANNER) client-header $(SHAPE_XML) $@
+cursor-shape-v1-protocol.c:
+	$(WAYLAND_SCANNER) private-code $(SHAPE_XML) $@
+# cursor-shape nombra la tableta: su código hace falta para enlazar
+TABLET_XML = $(firstword $(wildcard $(WAYLAND_PROTOCOLS)/stable/tablet/tablet-v2.xml \
+	$(WAYLAND_PROTOCOLS)/unstable/tablet/tablet-unstable-v2.xml))
+tablet-protocol.c:
+	$(WAYLAND_SCANNER) private-code $(TABLET_XML) $@
+
 # la biblioteca de las ventanas (ui.h); ui_priv.h es solo para estos cinco
 UI_O = ui.o draw.o controls.o conf.o util.o
 ui.o draw.o controls.o util.o: ui_priv.h ui.h wlr-layer-shell-unstable-v1-protocol.h viewporter-protocol.h xdg-output-unstable-v1-protocol.h
@@ -60,10 +77,11 @@ vanta-wall: wall.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-settings: $(SET_O) image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-popup: popup.o sysmenu.o horizon.o desk.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
+vanta-popup: popup.o sysmenu.o horizon.o events.o desk.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 popup.o: popup.c ui.h sysmenu.h horizon.h
-horizon.o: horizon.c horizon.h desk.h ui.h
+horizon.o: horizon.c horizon.h desk.h events.h ui.h
+events.o: events.c events.h
 sysmenu.o: sysmenu.c sysmenu.h distromap.h sysinfo.h ui.h
 vanta-distros: distros.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)

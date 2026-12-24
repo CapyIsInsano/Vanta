@@ -133,7 +133,7 @@ index 131a857..49607f4 100644
 +static pixman_color_t center_fg_color    = HEX_COLOR(0xf2eefcff);
 +static pixman_color_t line_color         = HEX_COLOR(0x8f89a866);
 diff --git a/dwlb.c b/dwlb.c
-index faab2d9..6720ecc 100644
+index faab2d9..fc4056e 100644
 --- a/dwlb.c
 +++ b/dwlb.c
 @@ -5,6 +5,7 @@
@@ -366,7 +366,7 @@ index faab2d9..6720ecc 100644
  					});
  			}
  			pixman_image_composite32(
-@@ -363,14 +436,643 @@ draw_text(char *text,
+@@ -363,14 +436,697 @@ draw_text(char *text,
  	return nx;
  }
  
@@ -380,6 +380,21 @@ index faab2d9..6720ecc 100644
 +
 +static pixman_color_t transparent_color = { 0 };
 +
++/* One premultiplied pixel: color c covering cov (0..1) of it */
++static inline void
++blend_px(uint32_t *px, const pixman_color_t *c, float cov)
++{
++	const float ca = (c->alpha >> 8) / 255.0f;
++	const float cr = (c->red >> 8) * ca, cg = (c->green >> 8) * ca, cb = (c->blue >> 8) * ca;
++	uint32_t d = *px;
++	float sa = ca * cov, inv = 1.0f - sa;
++	uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
++	uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
++	uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
++	uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
++	*px = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
++}
++
 +/* Blend an anti-aliased rounded rectangle straight into a premultiplied
 + * ARGB8888 buffer. Only corner pixels pay for a sqrtf. */
 +static void
@@ -390,8 +405,6 @@ index faab2d9..6720ecc 100644
 +		return;
 +	if (r * 2 > w) r = w / 2;
 +	if (r * 2 > h) r = h / 2;
-+	const float ca = (c->alpha >> 8) / 255.0f;
-+	const float cr = (c->red >> 8) * ca, cg = (c->green >> 8) * ca, cb = (c->blue >> 8) * ca;
 +	int y0 = MAX(y, 0), y1 = MIN(y + h, bh);
 +	int x0 = MAX(x, 0), x1 = MIN(x + w, bw);
 +	for (int py = y0; py < y1; py++) {
@@ -411,15 +424,46 @@ index faab2d9..6720ecc 100644
 +					if (cov > 1) cov = 1;
 +				}
 +			}
-+			uint32_t d = row[px];
-+			float sa = ca * cov, inv = 1.0f - sa;
-+			uint32_t oa = (uint32_t)(sa * 255 + ((d >> 24) & 0xff) * inv + 0.5f);
-+			uint32_t orr = (uint32_t)(cr * cov + ((d >> 16) & 0xff) * inv + 0.5f);
-+			uint32_t og = (uint32_t)(cg * cov + ((d >> 8) & 0xff) * inv + 0.5f);
-+			uint32_t ob = (uint32_t)(cb * cov + (d & 0xff) * inv + 0.5f);
-+			row[px] = MIN(oa, 255u) << 24 | MIN(orr, 255u) << 16 | MIN(og, 255u) << 8 | MIN(ob, 255u);
++			blend_px(&row[px], c, cov);
 +		}
 +	}
++}
++
++/* distance from (x, y) to the segment a-b */
++static float
++seg_dist(float x, float y, float ax, float ay, float bx, float by)
++{
++	const float dx = bx - ax, dy = by - ay;
++	float t = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy);
++	t = t < 0 ? 0 : t > 1 ? 1 : t;
++	return hypotf(x - ax - t * dx, y - ay - t * dy);
++}
++
++/* Vanta, tema navidad: copo de seis brazos (uno hacia arriba) de radio r, con un
++ * hexágono en el centro para que el número se lea */
++static void
++blend_flake(uint32_t *data, int bw, int bh, float cx, float cy, float r, const pixman_color_t *c)
++{
++	static const float dir[6][2] = {	/* cos, sin */
++		{ 0, -1 }, { .866f, -.5f }, { .866f, .5f }, { 0, 1 }, { -.866f, .5f }, { -.866f, -.5f },
++	};
++	const float core = r * .58f, arm = r * .075f;	/* radio del centro, medio grosor */
++	const float at = r * .72f, len = r * .25f;	/* ramitas: dónde salen y cuánto */
++	for (int py = MAX(0, (int)(cy - r - 1)); py < MIN(bh, (int)(cy + r + 2)); py++)
++		for (int px = MAX(0, (int)(cx - r - 1)); px < MIN(bw, (int)(cx + r + 2)); px++) {
++			const float x = px + .5f - cx, y = py + .5f - cy;
++			float hex = -r, d = r;
++			for (int k = 0; k < 6; k++) {
++				/* u a lo largo del brazo, v a un lado (las dos ramitas son iguales) */
++				const float u = x * dir[k][0] + y * dir[k][1], v = fabsf(y * dir[k][0] - x * dir[k][1]);
++				hex = fmaxf(hex, u * .866f + v * .5f - core * .866f);
++				d = fminf(d, seg_dist(u, v, 0, 0, r - arm, 0) - arm);
++				d = fminf(d, seg_dist(u, v, at, 0, at + len * .6f, len * .8f) - arm * .85f);
++			}
++			const float cov = .5f - fminf(d, hex);
++			if (cov > 0)
++				blend_px(&data[(size_t)py * bw + px], c, cov > 1 ? 1 : cov);
++		}
 +}
 +
 +#define MAX_TAGS 32
@@ -808,6 +852,13 @@ index faab2d9..6720ecc 100644
 +	*end = was;
 +}
 +
++/* El copo es para nombres cortos (un número); con uno ancho se queda la pastilla */
++static bool
++flake_fits(char *tag, float r)
++{
++	return lights && line_width(font, tag) <= (uint32_t)r;
++}
++
 +static void
 +draw_vertical(Bar *bar, uint32_t *data, int W, int H, pixman_image_t *fg, pixman_image_t *mask, pixman_image_t *bg)
 +{
@@ -819,7 +870,10 @@ index faab2d9..6720ecc 100644
 +		switch (v->kind) {
 +		case VTag: {
 +			const bool active = bar->mtags & 1 << v->n, occupied = bar->ctags & 1 << v->n, urgent = bar->urg & 1 << v->n;
-+			if (urgent || active)
++			const float r = MIN(v->h / 2 - s, W / 2 - 2 * s);
++			if ((urgent || active) && flake_fits(v->text, r))
++				blend_flake(data, W, H, W / 2.0f, v->y + v->h / 2.0f, r, urgent ? &urgent_bg_color : &active_bg_color);
++			else if (urgent || active)
 +				blend_rrect(data, W, H, 5 * s, v->y + s, W - 10 * s, v->h - 2 * s, pill_radius * s, urgent ? &urgent_bg_color : &active_bg_color);
 +			else if (occupied)
 +				blend_rrect(data, W, H, (W - 3 * s) / 2, v->y + v->h - 4 * s, 3 * s, 3 * s, 3 * s, &occupied_fg_color);
@@ -1012,7 +1066,7 @@ index faab2d9..6720ecc 100644
  	if (fd == -1)
  		return -1;
  
-@@ -386,119 +1088,117 @@ draw_frame(Bar *bar)
+@@ -386,119 +1142,122 @@ draw_frame(Bar *bar)
  	wl_shm_pool_destroy(pool);
  	close(fd);
  
@@ -1037,13 +1091,13 @@ index faab2d9..6720ecc 100644
 +	blend_rrect(data, W, H, 0, 0, W, H, corner_radius * s, &bar_bg_color);
 +	if (lights)
 +		draw_lights(bar, data, W, H);
-+
+ 
+-	for (uint32_t i = 0; i < tags_l; i++) {
 +	pixman_image_t *final = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, data, W * 4);
 +	pixman_image_t *foreground = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
 +	pixman_image_t *foreground_mask = pixman_image_create_bits(PIXMAN_a8, W, H, NULL, W * 4);
 +	pixman_image_t *background = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
- 
--	for (uint32_t i = 0; i < tags_l; i++) {
++
 +	if (is_vertical(bar)) {
 +		draw_vertical(bar, data, W, H, foreground, foreground_mask, background);
 +		goto compose;
@@ -1070,7 +1124,12 @@ index faab2d9..6720ecc 100644
 +
 +		if (urgent || active) {
 +			pixman_color_t *bg = urgent ? &urgent_bg_color : &active_bg_color;
-+			blend_rrect(data, W, H, L.tag_x[i] + s, pill_y, L.tag_w[i] - 2 * s, pill_h, pill_radius * s, bg);
++			/* el copo: hasta donde dejan la barra y las etiquetas de al lado */
++			const float r = MIN(MIN(pill_h / 2 + s, H / 2 - s), (int)L.tag_w[i] / 2 + s);
++			if (flake_fits(tags[i], r))
++				blend_flake(data, W, H, L.tag_x[i] + L.tag_w[i] / 2.0f, H / 2.0f, r, bg);
++			else
++				blend_rrect(data, W, H, L.tag_x[i] + s, pill_y, L.tag_w[i] - 2 * s, pill_h, pill_radius * s, bg);
 +		} else if (occupied) {
 +			int d = MAX(2, 3 * s);
 +			int dy = MIN(H - d - 2 * s, (H + (int)font->height) / 2);
@@ -1224,7 +1283,7 @@ index faab2d9..6720ecc 100644
  	wl_surface_commit(bar->wl_surface);
  
  	return 0;
-@@ -587,13 +1287,39 @@ static const struct zxdg_output_v1_listener output_listener = {
+@@ -587,13 +1346,39 @@ static const struct zxdg_output_v1_listener output_listener = {
  	.description = output_description
  };
  
@@ -1265,7 +1324,7 @@ index faab2d9..6720ecc 100644
  	}
  }
  
-@@ -612,22 +1338,44 @@ pointer_enter(void *data, struct wl_pointer *pointer,
+@@ -612,22 +1397,44 @@ pointer_enter(void *data, struct wl_pointer *pointer,
  			break;
  		}
  	}
@@ -1315,7 +1374,7 @@ index faab2d9..6720ecc 100644
  }
  
  static void
-@@ -658,6 +1406,122 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+@@ -658,6 +1465,122 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
  	seat->pointer_y = wl_fixed_to_int(surface_y);
  }
  
@@ -1438,7 +1497,7 @@ index faab2d9..6720ecc 100644
  static void
  pointer_frame(void *data, struct wl_pointer *pointer)
  {
-@@ -666,70 +1530,7 @@ pointer_frame(void *data, struct wl_pointer *pointer)
+@@ -666,70 +1589,7 @@ pointer_frame(void *data, struct wl_pointer *pointer)
  	if (!seat->pointer_button || !seat->bar)
  		return;
  
@@ -1510,7 +1569,7 @@ index faab2d9..6720ecc 100644
  	seat->pointer_button = 0;
  }
  
-@@ -743,25 +1544,12 @@ static void
+@@ -743,25 +1603,12 @@ static void
  pointer_axis_discrete(void *data, struct wl_pointer *pointer,
  		      uint32_t axis, int32_t discrete)
  {
@@ -1538,7 +1597,7 @@ index faab2d9..6720ecc 100644
  }
  
  static void
-@@ -821,6 +1609,27 @@ static const struct wl_seat_listener seat_listener = {
+@@ -821,6 +1668,27 @@ static const struct wl_seat_listener seat_listener = {
  	.name = seat_name,
  };
  
@@ -1566,7 +1625,7 @@ index faab2d9..6720ecc 100644
  static void
  show_bar(Bar *bar)
  {
-@@ -834,12 +1643,7 @@ show_bar(Bar *bar)
+@@ -834,12 +1702,7 @@ show_bar(Bar *bar)
  		DIE("Could not create layer_surface");
  	zwlr_layer_surface_v1_add_listener(bar->layer_surface, &layer_surface_listener, bar);
  
@@ -1580,7 +1639,7 @@ index faab2d9..6720ecc 100644
  	wl_surface_commit(bar->wl_surface);
  
  	bar->hidden = false;
-@@ -848,6 +1652,7 @@ show_bar(Bar *bar)
+@@ -848,6 +1711,7 @@ show_bar(Bar *bar)
  static void
  hide_bar(Bar *bar)
  {
@@ -1588,7 +1647,7 @@ index faab2d9..6720ecc 100644
  	zwlr_layer_surface_v1_destroy(bar->layer_surface);
  	wl_surface_destroy(bar->wl_surface);
  
-@@ -953,6 +1758,8 @@ static void
+@@ -953,6 +1817,8 @@ static void
  dwl_wm_output_appid(void *data, struct zdwl_ipc_output_v2 *dwl_wm_output,
  	const char *appid)
  {
@@ -1597,7 +1656,7 @@ index faab2d9..6720ecc 100644
  }
  
  static void
-@@ -1003,9 +1810,8 @@ static const struct zdwl_ipc_output_v2_listener dwl_wm_output_listener = {
+@@ -1003,9 +1869,8 @@ static const struct zdwl_ipc_output_v2_listener dwl_wm_output_listener = {
  static void
  setup_bar(Bar *bar)
  {
@@ -1608,7 +1667,7 @@ index faab2d9..6720ecc 100644
  	bar->hidden = hidden;
  
  	bar->xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, bar->wl_output);
-@@ -1024,6 +1830,39 @@ setup_bar(Bar *bar)
+@@ -1024,6 +1889,39 @@ setup_bar(Bar *bar)
  		show_bar(bar);
  }
  
@@ -1648,7 +1707,7 @@ index faab2d9..6720ecc 100644
  static void
  handle_global(void *data, struct wl_registry *registry,
  	      uint32_t name, const char *interface, uint32_t version)
-@@ -1046,7 +1885,8 @@ handle_global(void *data, struct wl_registry *registry,
+@@ -1046,7 +1944,8 @@ handle_global(void *data, struct wl_registry *registry,
  		if (!bar)
  			EDIE("calloc");
  		bar->registry_name = name;
@@ -1658,7 +1717,7 @@ index faab2d9..6720ecc 100644
  		if (run_display)
  			setup_bar(bar);
  		wl_list_insert(&bar_list, &bar->link);
-@@ -1064,6 +1904,10 @@ handle_global(void *data, struct wl_registry *registry,
+@@ -1064,6 +1963,10 @@ handle_global(void *data, struct wl_registry *registry,
  static void
  teardown_bar(Bar *bar)
  {
@@ -1669,7 +1728,7 @@ index faab2d9..6720ecc 100644
  	if (bar->status.colors)
  		free(bar->status.colors);
  	if (bar->status.buttons)
-@@ -1072,6 +1916,10 @@ teardown_bar(Bar *bar)
+@@ -1072,6 +1975,10 @@ teardown_bar(Bar *bar)
  		free(bar->title.colors);
  	if (bar->title.buttons)
  		free(bar->title.buttons);
@@ -1680,7 +1739,7 @@ index faab2d9..6720ecc 100644
  	if (bar->window_title)
  		free(bar->window_title);
  	if (!ipc && bar->layout)
-@@ -1080,6 +1928,7 @@ teardown_bar(Bar *bar)
+@@ -1080,6 +1987,7 @@ teardown_bar(Bar *bar)
  		zdwl_ipc_output_v2_destroy(bar->dwl_wm_output);
  	if (bar->xdg_output_name)
  		free(bar->xdg_output_name);
@@ -1688,7 +1747,7 @@ index faab2d9..6720ecc 100644
  	if (!bar->hidden) {
  		zwlr_layer_surface_v1_destroy(bar->layer_surface);
  		wl_surface_destroy(bar->wl_surface);
-@@ -1108,6 +1957,7 @@ handle_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+@@ -1108,6 +2016,7 @@ handle_global_remove(void *data, struct wl_registry *registry, uint32_t name)
  		if (bar->registry_name == name) {
  			wl_list_remove(&bar->link);
  			teardown_bar(bar);
@@ -1696,7 +1755,7 @@ index faab2d9..6720ecc 100644
  			return;
  		}
  	}
-@@ -1145,17 +1995,20 @@ advance_word(char **beg, char **end)
+@@ -1145,17 +2054,20 @@ advance_word(char **beg, char **end)
  static void
  read_stdin(void)
  {
@@ -1719,7 +1778,7 @@ index faab2d9..6720ecc 100644
  		}
  
  		if ((len += rv) > stdinbuf_cap / 2)
-@@ -1219,40 +2072,54 @@ read_stdin(void)
+@@ -1219,40 +2131,54 @@ read_stdin(void)
  			if (!(bar->window_title = strdup(wordend)))
  				EDIE("strdup");
  			bar->redraw = true;
@@ -1793,7 +1852,7 @@ index faab2d9..6720ecc 100644
  }
  
  /* Color parsing logic adapted from [sway] */
-@@ -1284,145 +2151,127 @@ parse_color(const char *str, pixman_color_t *clr)
+@@ -1284,145 +2210,127 @@ parse_color(const char *str, pixman_color_t *clr)
  	return 0;
  }
  
@@ -2048,7 +2107,7 @@ index faab2d9..6720ecc 100644
  }
  
  static void
-@@ -1448,13 +2297,13 @@ static void
+@@ -1448,13 +2356,13 @@ static void
  read_socket(void)
  {
  	int cli_fd;
@@ -2066,7 +2125,7 @@ index faab2d9..6720ecc 100644
  		return;
  	sockbuf[len] = '\0';
  
-@@ -1525,6 +2374,53 @@ read_socket(void)
+@@ -1525,6 +2433,53 @@ read_socket(void)
  			parse_into_customtext(&bar->title, wordend);
  			bar->redraw = true;
  		}
@@ -2120,7 +2179,7 @@ index faab2d9..6720ecc 100644
  	} else if (!strcmp(wordbeg, "show")) {
  		if (all) {
  			wl_list_for_each(bar, &bar_list, link)
-@@ -1556,38 +2452,29 @@ read_socket(void)
+@@ -1556,38 +2511,29 @@ read_socket(void)
  			else
  				hide_bar(bar);
  		}
@@ -2182,7 +2241,7 @@ index faab2d9..6720ecc 100644
  		}
  	}
  }
-@@ -1605,9 +2492,12 @@ event_loop(void)
+@@ -1605,9 +2551,12 @@ event_loop(void)
  		if (!ipc)
  			FD_SET(STDIN_FILENO, &rfds);
  
@@ -2196,7 +2255,7 @@ index faab2d9..6720ecc 100644
  			if (errno == EINTR)
  				continue;
  			else
-@@ -1621,15 +2511,6 @@ event_loop(void)
+@@ -1621,15 +2570,6 @@ event_loop(void)
  			read_socket();
  		if (!ipc && FD_ISSET(STDIN_FILENO, &rfds))
  			read_stdin();
@@ -2212,7 +2271,7 @@ index faab2d9..6720ecc 100644
  	}
  }
  
-@@ -1673,6 +2554,117 @@ client_send_command(struct sockaddr_un *sock_address, const char *output,
+@@ -1673,6 +2613,117 @@ client_send_command(struct sockaddr_un *sock_address, const char *output,
  	closedir(dir);
  }
  
@@ -2330,7 +2389,7 @@ index faab2d9..6720ecc 100644
  void
  sig_handler(int sig)
  {
-@@ -1718,7 +2710,7 @@ main(int argc, char **argv)
+@@ -1718,7 +2769,7 @@ main(int argc, char **argv)
  				DIE("Option -status-stdin requires an argument");
  			char *status = malloc(TEXT_MAX * sizeof(char));
  			while (fgets(status, TEXT_MAX-1, stdin)) {
@@ -2339,7 +2398,7 @@ index faab2d9..6720ecc 100644
  				client_send_command(&sock_address, argv[i], "status", status, target_socket);
  			}
  			free(status);
-@@ -1728,6 +2720,25 @@ main(int argc, char **argv)
+@@ -1728,6 +2779,25 @@ main(int argc, char **argv)
  				DIE("Option -title requires two arguments");
  			client_send_command(&sock_address, argv[i], "title", argv[i + 1], target_socket);
  			return 0;
@@ -2365,7 +2424,7 @@ index faab2d9..6720ecc 100644
  		} else if (!strcmp(argv[i], "-show")) {
  			if (++i >= argc)
  				DIE("Option -show requires an argument");
-@@ -1743,6 +2754,11 @@ main(int argc, char **argv)
+@@ -1743,6 +2813,11 @@ main(int argc, char **argv)
  				DIE("Option -toggle requires an argument");
  			client_send_command(&sock_address, argv[i], "toggle-visibility", NULL, target_socket);
  			return 0;
@@ -2377,7 +2436,7 @@ index faab2d9..6720ecc 100644
  		} else if (!strcmp(argv[i], "-set-top")) {
  			if (++i >= argc)
  				DIE("Option -set-top requires an argument");
-@@ -1762,14 +2778,26 @@ main(int argc, char **argv)
+@@ -1762,14 +2837,26 @@ main(int argc, char **argv)
  			ipc = true;
  		} else if (!strcmp(argv[i], "-no-ipc")) {
  			ipc = false;
@@ -2406,7 +2465,7 @@ index faab2d9..6720ecc 100644
  		} else if (!strcmp(argv[i], "-hidden")) {
  			hidden = true;
  		} else if (!strcmp(argv[i], "-no-hidden")) {
-@@ -1848,6 +2876,67 @@ main(int argc, char **argv)
+@@ -1848,6 +2935,67 @@ main(int argc, char **argv)
  				DIE("Option -middle-bg-color requires an argument");
  			if (parse_color(argv[i], &middle_bg_color) == -1)
  				DIE("malformed color string");
@@ -2474,7 +2533,7 @@ index faab2d9..6720ecc 100644
  		} else if (!strcmp(argv[i], "-tags")) {
  			if (++i >= argc)
  				DIE("Option -tags requires at least one argument");
-@@ -1869,7 +2958,7 @@ main(int argc, char **argv)
+@@ -1869,7 +3017,7 @@ main(int argc, char **argv)
  		} else if (!strcmp(argv[i], "-scale")) {
  			if (++i >= argc)
  				DIE("Option -scale requires an argument");
@@ -2483,7 +2542,7 @@ index faab2d9..6720ecc 100644
  		} else if (!strcmp(argv[i], "-v")) {
  			fprintf(stderr, PROGRAM " " VERSION "\n");
  			return 0;
-@@ -1895,17 +2984,19 @@ main(int argc, char **argv)
+@@ -1895,17 +3043,19 @@ main(int argc, char **argv)
  	if (!compositor || !shm || !layer_shell || !output_manager || (ipc && !dwl_wm))
  		DIE("Compositor does not support all needed protocols");
  
@@ -2509,7 +2568,7 @@ index faab2d9..6720ecc 100644
  
  	/* Configure tag names */
  	if (!ipc && !tags) {
-@@ -1989,12 +3080,19 @@ main(int argc, char **argv)
+@@ -1989,12 +3139,19 @@ main(int argc, char **argv)
  	wl_list_for_each_safe(seat, seat2, &seat_list, link)
  		teardown_seat(seat);
  	

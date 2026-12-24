@@ -1,10 +1,11 @@
 /* vanta-popup calendar: "Horizonte". Cajas como las de Diagnóstico: la hora y el
- * clima, la silueta del día (la temperatura hora por hora), el calendario y la rueda
- * de días (como el tambor de un revólver).
+ * clima, la silueta del día (la temperatura hora por hora), el calendario, la rueda
+ * de días (como el tambor de un revólver) y los eventos (events.c), con su editor.
  *
  * Los datos salen de ~/.cache/vanta/widgets/horas (lo escribe vanta-weather). Solo
  * redibuja con entrada, mientras gira la rueda, al cambiar el minuto o cuando
  * llegan datos. Los días son AAAAMMDD: se comparan y se ordenan como números. */
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +14,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "desk.h"
+#include "events.h"
 #include "horizon.h"
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
@@ -22,6 +24,8 @@
 #define TURN 150		/* ms que tarda la rueda */
 #define STALE 1800		/* s: más viejo que esto, se pide de nuevo al abrir */
 #define SPREAD 8.0f		/* grados mínimos de alto: 2° no son una montaña */
+#define EV_MAX 512		/* eventos propios a la vista; los demás siguen en el archivo */
+#define SOON 40			/* próximos que se listan */
 
 #define alpha ui_alpha
 #define mix ui_mix
@@ -49,7 +53,21 @@ static struct {
 	int to;
 	double turn;				/* 0 = quieta */
 	long minute;				/* el que está dibujado */
+
+	bool builtin, mx, unread;		/* fechas incluidas, las de México, archivo ilegible */
+	int nev;
+	int scroll, scroll_day;			/* lista de eventos */
 } h;
+
+static Event mine[EV_MAX];			/* se leen al abrir y al guardar, no en cada dibujo */
+
+static struct {
+	bool open, confirm;
+	char old[EV_LINE];			/* la línea que se cambia; "" = evento nuevo */
+	int date, was, repeat;
+	uint32_t color;
+	char icon[EV_ICON], title[340], msg[160];
+} ed;
 
 static double
 now_ms(void)
@@ -157,9 +175,65 @@ data_read(void)
 	fclose(f);
 }
 
+static const char *
+events_file(void)
+{
+	static char p[600];
+	const char *c = conf_path(), *s = strrchr(c, '/');
+	snprintf(p, sizeof p, "%.*seventos.txt", s ? (int)(s - c + 1) : 0, c);
+	return p;
+}
+
+static void
+events_reload(void)
+{
+	int n = ev_load(events_file(), mine, EV_MAX);
+	h.unread = n < 0;
+	h.nev = n < 0 ? 0 : n;
+}
+
+/* las incluidas de un año. Se guardan cuatro, saliendo la menos usada: una pasada por
+ * la lista pide hasta tres años y los punteros tienen que seguir valiendo */
+static const Event *
+builtins(int year, int *n)
+{
+	static struct { int year, n; unsigned used; Event e[EV_BUILTINS]; } c[4];
+	static unsigned clock;
+	*n = 0;
+	if (!h.builtin) return c[0].e;
+	int i = 0;
+	for (int k = 0; k < 4; k++) {
+		if (c[k].year == year) { i = k; break; }
+		if (c[k].used < c[i].used) i = k;
+	}
+	if (c[i].year != year) {
+		c[i].year = year;
+		c[i].n = ev_builtins(year, h.mx, c[i].e, EV_BUILTINS);
+	}
+	c[i].used = ++clock;
+	*n = c[i].n;
+	return c[i].e;
+}
+
+/* los eventos de un día: primero los propios */
+static int
+on_day(int date, const Event **out, int max)
+{
+	int n = 0, nb;
+	for (int i = 0; i < h.nev && n < max; i++)
+		if (ev_next(&mine[i], date) == date) out[n++] = &mine[i];
+	const Event *b = builtins(date / 10000, &nb);
+	for (int i = 0; i < nb && n < max; i++)
+		if (b[i].date == date) out[n++] = &b[i];
+	return n;
+}
+
 void
 horizon_load(void)
 {
+	h.builtin = conf_get_int("CALENDAR_EVENTS", 1) != 0;
+	h.mx = ev_mx();
+	events_reload();
 	h.city = *conf_get("WEATHER_CITY", "") != 0;
 	time_t now = time(NULL);
 	struct tm t;
@@ -175,8 +249,8 @@ horizon_load(void)
 void
 horizon_size(int *w, int *hh)
 {
-	*w = h.city ? HORIZON_W : 340;
-	*hh = h.city ? HORIZON_H : 400;
+	*w = h.city ? HORIZON_W : 370;
+	*hh = HORIZON_H;
 }
 
 /* ------------------------------------------------------------------ */
@@ -257,7 +331,7 @@ month_step(int d)
 	h.cm += d;
 	if (h.cm < 0) { h.cm = 11; h.cy--; }
 	if (h.cm > 11) { h.cm = 0; h.cy++; }
-	h.cy = CLAMP(h.cy, 1971, 2200);
+	h.cy = CLAMP(h.cy, 1900, 2200);
 }
 
 /* texto suelto, sin tope: ui_text_in pide de más a lo ancho o pone "…" */
@@ -634,21 +708,41 @@ arrow(Ui *ui, Rect r, const char *s)
 	return hot && ui->clicked;
 }
 
+static uint32_t
+tint(const Ui *ui, const Event *e)
+{
+	return e->color ? e->color : ui->th.accent;
+}
+
+/* puntitos de los eventos de un día; sobre el relleno de hoy llevan un aro */
 static void
-calendar(Ui *ui, Now *n, Rect r)
+dots(Ui *ui, const Event **e, int n, int x, int y, bool down, bool ring)
+{
+	int d = down ? 3 : 4, step = d + (ring ? 3 : 2);
+	for (int i = 0; i < n; i++) {
+		int px = down ? x : x + i * step, py = down ? y + i * step : y;
+		if (ring) ui_rect(ui, R(px - 1, py - 1, d + 2, d + 2), (d + 2) / 2, ui->th.accent_fg);
+		ui_rect(ui, R(px, py, d, d), d / 2, tint(ui, e[i]));
+	}
+}
+
+/* sel: el día con marco (0 = ninguno). Devuelve el día picado, o 0 */
+static int
+calendar(Ui *ui, Now *n, Rect r, int sel)
 {
 	const Theme *t = &ui->th;
 	ui_panel(ui, r, "CALENDARIO", false, "");
 	int wh = r.h < 150 ? 14 : 18;		/* fila L M X… */
 	int rows = UI_HEAD + 4 + wh;
-	int cw = (r.w - 12) / 7, rh = CLAMP((r.h - rows - 4) / 6, 11, 26), x0 = r.x + (r.w - cw * 7) / 2;
-	int px = rh >= 20 ? 13 : rh >= 16 ? 12 : 10;
+	int cw = (r.w - 12) / 7, rh = CLAMP((r.h - rows - 4) / 6, 11, 42), x0 = r.x + (r.w - cw * 7) / 2;
+	int px = rh >= 20 ? 13 : rh >= 16 ? 12 : 10, picked = 0;
+	rows += MAX(0, r.h - rows - 4 - 6 * rh) / 3;
 	/* el mes y sus flechas, en la franja del título */
 	char s[64];
 	snprintf(s, sizeof s, "%s %d", months[h.cm], h.cy);
 	upper(s);
 	struct fcft_font *fm = font(12, 'b');
-	int mw = MIN(ui_text_width(fm, s) + 8, r.w - 156);
+	int mw = MIN(ui_text_width(fm, s) + 8, r.w - 148);
 	Rect next = R(r.x + r.w - 28, r.y + 2, 24, UI_HEAD - 4), title = R(next.x - mw, r.y, mw, UI_HEAD);
 	if (arrow(ui, R(title.x - 24, r.y + 2, 24, UI_HEAD - 4), "‹")) { month_step(-1); ui->dirty = true; }
 	if (arrow(ui, next, "›")) { month_step(1); ui->dirty = true; }
@@ -658,32 +752,384 @@ calendar(Ui *ui, Now *n, Rect r)
 	for (int i = 0; i < 7; i++) ui_text_in(ui, font(11, 'n'), R(x0 + i * cw, r.y + UI_HEAD + 4, cw, wh), wd[i], t->dim, 0);
 
 	struct tm first = tm_of(h.cy * 10000 + (h.cm + 1) * 100 + 1);
-	struct tm last = { .tm_year = h.cy - 1900, .tm_mon = h.cm + 1, .tm_mday = 0, .tm_hour = 12, .tm_isdst = -1 };
-	mktime(&last);
-	int off = (first.tm_wday + 6) % 7;
+	int off = (first.tm_wday + 6) % 7, len = ev_month_len(h.cy, h.cm + 1);
 	bool xmas = h.cm == 11 && ui_xmas();
-	for (int d = 1; d <= last.tm_mday; d++) {
+	for (int d = 1; d <= len; d++) {
 		int c = off + d - 1, date = h.cy * 10000 + (h.cm + 1) * 100 + d;
 		Rect q = R(x0 + (c % 7) * cw, r.y + rows + (c / 7) * rh, cw, rh);
-		int bw = MIN(cw - 4, rh + 8);
+		int bw = MIN(cw - 4, MIN(rh, 30) + 8);
 		Rect mark = R(q.x + (cw - bw) / 2, q.y, bw, rh - 1);
 		bool today = date == n->sys_today, hot = ui_hover(ui, q);
-		if (hot && ui->clicked) { choose(date, n); ui->dirty = true; }
+		if (hot && ui->clicked) { picked = date; ui->dirty = true; }
 		if (today) ui_rect(ui, mark, 2, t->accent);
 		else if (hot) ui_rect(ui, mark, 2, t->card);
-		if (h.sel == date) ui_border(ui, mark, 2, today ? t->fg : t->accent);
+		if (sel == date) ui_border(ui, mark, 2, today ? t->fg : t->accent);
 		snprintf(s, sizeof s, "%d", d);
 		struct fcft_font *f = font(px, today ? 'b' : 'n');
-		ui_text_in(ui, f, q, s, today ? t->accent_fg : c % 7 >= 5 ? t->dim : t->fg, 0);
+		/* el número sube un poco para dejar sitio a los puntos */
+		Rect num = R(q.x, q.y, q.w, rh >= 18 ? rh - 5 : rh);
+		ui_text_in(ui, f, num, s, today ? t->accent_fg : c % 7 >= 5 ? t->dim : t->fg, 0);
+		const Event *ev[3];
+		int ne = on_day(date, ev, 3);
+		if (ne && rh >= 18) {
+			int gap = today ? 3 : 2, dw = ne * 4 + (ne - 1) * gap;
+			dots(ui, ev, ne, q.x + (q.w - dw) / 2, q.y + MIN(num.h / 2 + 8, rh - 6), false, today);
+		} else if (ne) {	/* filas muy bajas: en columna, al costado */
+			int dh = ne * 3 + (ne - 1) * (today ? 3 : 2);
+			dots(ui, ev, ne, mark.x + 2, q.y + MAX(1, (rh - 1 - dh) / 2), true, today);
+		}
 		if (xmas && (d == 24 || d == 25)) {
 			/* junto al número, dentro del marco; si no cabe, justo afuera */
 			int tw = ui_text_width(f, s), x = q.x + (q.w - tw) / 2 + tw + 2;
 			if (x + 5 > mark.x + mark.w - 1) x = mark.x + mark.w + 1;
 			/* sobre el relleno rojo de hoy, el vidrio va dorado */
 			bool on_red = today && x < mark.x + mark.w;
-			bulb(ui, x, q.y + 2, on_red ? t->accent_fg : t->warn, on_red ? t->warn : t->accent);
+			bulb(ui, x, q.y + MAX(1, num.h / 2 - 9), on_red ? t->accent_fg : t->warn, on_red ? t->warn : t->accent);
 		}
 	}
+	return picked;
+}
+
+/* ------------------------------------------------------------------ */
+/* eventos                                                             */
+
+static const char *const rep_name[] = { "", "cada semana", "cada mes", "cada año" };
+
+static void
+relative(char *out, size_t cap, int days)
+{
+	if (days == 0) snprintf(out, cap, "hoy");
+	else if (days == 1) snprintf(out, cap, "mañana");
+	else if (days == -1) snprintf(out, cap, "ayer");
+	else snprintf(out, cap, days > 0 ? "en %d días" : "hace %d días", abs(days));
+}
+
+static void
+editor_open(const Event *e, int date)
+{
+	ed.open = true;
+	ed.confirm = false;
+	*ed.msg = 0;
+	snprintf(ed.old, sizeof ed.old, "%s", e ? e->line : "");
+	ed.date = ed.was = e ? e->date : date;
+	ed.repeat = e ? e->repeat : EV_ONCE;
+	ed.color = e ? e->color : 0;
+	snprintf(ed.icon, sizeof ed.icon, "%s", e ? e->icon : ev_icons[0][0]);
+	ui_utf8_copy(ed.title, sizeof ed.title, e ? e->title : "", false);
+	h.cy = ed.date / 10000;
+	h.cm = ed.date / 100 % 100 - 1;
+}
+
+typedef struct { const Event *e; int date; const char *head; } Item;	/* e NULL = rótulo */
+
+typedef struct { int date; const Event *e; } Soon;
+
+static int
+by_date(const void *a, const void *b)
+{
+	const Soon *x = a, *y = b;
+	if (x->date != y->date) return x->date < y->date ? -1 : 1;
+	return x->e->builtin - y->e->builtin;
+}
+
+/* lo próximo desde from, un renglón por evento, en el año que sigue */
+static int
+upcoming(int from, int skip, Soon *out, int max)
+{
+	static Soon all[EV_MAX + 2 * EV_BUILTINS];
+	int n = 0, until = ev_date(ev_days(from) + 365);
+	for (int i = 0; i < h.nev; i++) {
+		int d = ev_next(&mine[i], from);
+		if (d == skip && d) d = ev_next(&mine[i], ev_date(ev_days(d) + 1));
+		if (d && d <= until) all[n++] = (Soon){ d, &mine[i] };
+	}
+	for (int y = 0; y < 2; y++) {
+		int nb;
+		const Event *b = builtins(from / 10000 + y, &nb);
+		for (int i = 0; i < nb; i++)
+			if (b[i].date >= from && b[i].date <= until && b[i].date != skip)
+				all[n++] = (Soon){ b[i].date, &b[i] };
+	}
+	qsort(all, n, sizeof *all, by_date);
+	n = MIN(n, max);
+	memcpy(out, all, n * sizeof *out);
+	return n;
+}
+
+static void
+event_row(Ui *ui, const Now *n, Rect q, const Item *it, bool listed_day, bool inside)
+{
+	const Theme *t = &ui->th;
+	const Event *e = it->e;
+	bool hot = !e->builtin && inside && ui_hover(ui, q);
+	if (hot) {
+		ui_rect(ui, q, 4, t->card);
+		if (ui->clicked) { editor_open(e, 0); ui->dirty = true; }
+	}
+	uint32_t c = tint(ui, e);
+	int ih = MIN(q.h - 4, 26);
+	Rect ic = R(q.x + 3, q.y + (q.h - ih) / 2, 26, ih);
+	ui_rect(ui, ic, 4, alpha(c, 0x24));
+	ui_text_in(ui, font(q.h >= 32 ? 15 : 13, 'i'), ic, ev_glyph(e->icon), c, 0);
+
+	char when[96], rel[32];
+	relative(rel, sizeof rel, ev_days(it->date) - ev_days(n->today));
+	struct fcft_font *f = font(13, 'n'), *fs = font(11, 'n');
+	int x = q.x + 37, w = q.w - 37 - (hot ? 22 : 6);
+	if (hot) ui_text_in(ui, font(12, 'i'), R(q.x + q.w - 24, q.y, 20, q.h), "\U000F03EB", t->dim, 0);
+	if (q.h >= 32) {
+		const char *rep = e->builtin ? "" : rep_name[e->repeat];
+		if (listed_day)
+			snprintf(when, sizeof when, "%s%s%s", rel, *rep ? "  ·  " : "", rep);
+		else {
+			struct tm tm = tm_of(it->date);
+			snprintf(when, sizeof when, "%s %d %.3s  ·  %s", days_short[tm.tm_wday], tm.tm_mday, months[tm.tm_mon], rel);
+		}
+		ui_text(ui, f, x, q.y + q.h / 2 - f->height + 1, e->title, t->fg, w);
+		ui_text(ui, fs, x, q.y + q.h / 2 + 1, when, t->dim, w);
+	} else {
+		int rw = ui_text_width(fs, rel) + 8;
+		ui_text_in(ui, fs, R(x + w - rw, q.y, rw, q.h), rel, t->dim, 1);
+		ui_text(ui, f, x, q.y + (q.h - f->height) / 2, e->title, t->fg, w - rw - 6);
+	}
+}
+
+static void
+events_box(Ui *ui, const Now *n, Rect r)
+{
+	const Theme *t = &ui->th;
+	bool editing = ed.open;
+	ui_panel(ui, r, "EVENTOS", false, "");
+
+	struct fcft_font *fb = font(12, 'b');
+	const char *label = "+ Agregar";
+	int bw = ui_text_width(fb, label) + 22;
+	Rect add = R(r.x + r.w - bw - 4, r.y + 3, bw, UI_HEAD - 6);
+	bool hot = ui_hover(ui, add);
+	ui_rect(ui, add, 4, hot ? mix(t->accent, t->accent_fg, 0.18) : t->accent | 0xff);
+	ui_text_in(ui, fb, add, label, t->accent_fg, 0);
+	if (hot && ui->clicked) { editor_open(NULL, n->eff); ui->dirty = true; }
+	struct tm tm = tm_of(n->eff);
+	char s[64];
+	snprintf(s, sizeof s, "%s %d %.3s", days_short[tm.tm_wday], tm.tm_mday, months[tm.tm_mon]);
+	int used = 14 + ui_text_width(ui->font_small, "EVENTOS") + 8;
+	if (add.x - r.x - used > ui_text_width(ui->font_small, s) + 16)
+		ui_text_in(ui, ui->font_small, R(r.x + used, r.y, add.x - r.x - used - 8, UI_HEAD), s, t->dim, 1);
+
+	Rect body = R(r.x + 5, r.y + UI_HEAD + 5, r.w - 10, r.h - UI_HEAD - 8);
+	if (body.h < 18) return;
+
+	Item it[32 + SOON + 4];
+	const Event *day[32];
+	Soon soon[SOON];
+	int ni = 0, nd = on_day(n->eff, day, 32);
+	for (int i = 0; i < nd; i++) it[ni++] = (Item){ day[i], n->eff, NULL };
+	if (h.unread) it[ni++] = (Item){ NULL, 0, "No se pudo leer eventos.txt" };
+	else if (!nd) it[ni++] = (Item){ NULL, 0, n->eff == n->today ? "Nada para hoy" : "Nada este día" };
+	int from = n->eff > n->today ? n->today : ev_date(ev_days(n->today) + (n->eff == n->today));
+	int ns = upcoming(from, n->eff, soon, SOON);
+	if (ns) it[ni++] = (Item){ NULL, 0, "PRÓXIMOS" };
+	for (int i = 0; i < ns; i++) it[ni++] = (Item){ soon[i].e, soon[i].date, NULL };
+
+	int rh = body.h >= 104 ? 34 : 24, hh = 20;
+	/* hasta dónde se puede bajar: que lo último quede abajo */
+	int max = ni, left = body.h;
+	while (max > 0 && left >= (it[max - 1].e ? rh : hh)) left -= it[--max].e ? rh : hh;
+	if (h.scroll_day != n->eff) { h.scroll_day = n->eff; h.scroll = 0; }
+	if (ui_hover(ui, r) && ui->scroll) { h.scroll += ui->scroll; ui->dirty = true; }
+	h.scroll = CLAMP(h.scroll, 0, MIN(max, ni - 1));
+
+	int y = body.y, w = body.w - (max ? 6 : 0);
+	for (int i = h.scroll; i < ni; i++) {
+		int ih = it[i].e ? rh : hh;
+		/* un rótulo no se queda solo al fondo */
+		if (y + ih + (!it[i].e && i + 1 < ni && it[i + 1].e ? rh : 0) > body.y + body.h) break;
+		Rect q = R(body.x, y, w, ih);
+		if (it[i].e)
+			event_row(ui, n, R(q.x, q.y + 1, q.w, q.h - 2), &it[i], i < nd, true);
+		else {
+			bool head = !strcmp(it[i].head, "PRÓXIMOS");
+			ui_text_in(ui, font(11, head ? 'b' : 'n'), R(q.x + 5, q.y, q.w - 10, q.h), it[i].head,
+				   head ? t->accent : t->dim, -1);
+			if (head) {
+				int tw = ui_text_width(font(11, 'b'), it[i].head);
+				ui_rect(ui, R(q.x + tw + 14, q.y + q.h / 2, q.w - tw - 18, 1), 0, alpha(t->accent, 0x30));
+			}
+		}
+		y += ih;
+		if (ed.open && !editing) break;	/* se acaba de abrir */
+	}
+	if (max) {	/* barra de desplazamiento */
+		int bh = MAX(16, body.h * (ni - max) / ni);
+		ui_rect(ui, R(body.x + body.w - 2, body.y, 2, body.h), 1, alpha(t->accent, 0x28));
+		ui_rect(ui, R(body.x + body.w - 2, body.y + (body.h - bh) * h.scroll / max, 2, bh), 1, alpha(t->accent, 0xc0));
+	}
+}
+
+/* ------------------------------------------------------------------ */
+/* el editor                                                           */
+
+static void
+editor_close(void)
+{
+	ed.open = false;
+}
+
+static const char *
+why(void)
+{
+	return errno == EACCES || errno == EPERM || errno == EROFS ? "sin permiso para escribir"
+	     : errno == ENOSPC || errno == EDQUOT ? "disco lleno" : "error al escribir eventos.txt";
+}
+
+static void
+editor_save(const Now *n)
+{
+	Event e = { .date = ed.date, .repeat = ed.repeat, .color = ed.color };
+	char line[EV_LINE];
+	snprintf(e.icon, sizeof e.icon, "%s", ed.icon);
+	ed.confirm = false;
+	if (!ev_clean(e.title, sizeof e.title, ed.title)) { snprintf(ed.msg, sizeof ed.msg, "Escribe un título"); return; }
+	if (!ev_format(line, sizeof line, &e)) { snprintf(ed.msg, sizeof ed.msg, "El título es demasiado largo"); return; }
+	int rc = ev_save(events_file(), *ed.old ? ed.old : NULL, line);
+	if (rc == EV_GONE) {
+		events_reload();
+		*ed.old = 0;
+		snprintf(ed.msg, sizeof ed.msg, "Cambió en el archivo: Guardar lo agrega de nuevo");
+	} else if (rc) {
+		snprintf(ed.msg, sizeof ed.msg, "No se pudo guardar: %s", why());
+	} else {
+		events_reload();
+		editor_close();
+		if (!*ed.old || ed.date != ed.was) choose(ed.date, n);
+		else { h.cy = n->eff / 10000; h.cm = n->eff / 100 % 100 - 1; }
+		h.scroll = 0;
+	}
+}
+
+static void
+editor_delete(const Now *n)
+{
+	if (!ed.confirm) { ed.confirm = true; return; }
+	int rc = ev_save(events_file(), ed.old, NULL);
+	if (rc && rc != EV_GONE) {
+		ed.confirm = false;
+		snprintf(ed.msg, sizeof ed.msg, "No se pudo eliminar: %s", why());
+		return;
+	}
+	events_reload();
+	editor_close();
+	h.cy = n->eff / 10000;
+	h.cm = n->eff / 100 % 100 - 1;
+}
+
+/* botón de ui con su propio color de fondo */
+static bool
+paint_button(Ui *ui, Rect r, const char *label, uint32_t bg, uint32_t fg)
+{
+	bool hot = ui_hover(ui, r);
+	ui_rect(ui, r, 8, bg);
+	if (hot) ui_rect(ui, r, 8, 0xffffff18);
+	ui_text_in(ui, ui->font, r, label, fg, 0);
+	return hot && ui->clicked;
+}
+
+static void
+editor_box(Ui *ui, const Now *n, Rect r)
+{
+	const Theme *t = &ui->th;
+	static const uint32_t colors[] = { 0, 0xe5484dff, 0xf08c3aff, 0xe5c04bff, 0x5fbf77ff,
+					   0x3fb8c9ff, 0x5b8defff, 0xa77bf3ff, 0xec6fb0ff };
+	ui_panel(ui, r, *ed.old ? "EDITAR EVENTO" : "NUEVO EVENTO", false, NULL);
+	int x = r.x + 12, w = r.w - 24;
+	int cell = MIN(34, w / 10);
+	/* título, fecha, iconos, colores, repetición, aviso y botones */
+	int fixed = 34 + 28 + 2 * cell + 22 + 38 + 16 + 32;
+	int gap = CLAMP((r.h - UI_HEAD - 4 - fixed) / 7, 1, 20);
+	int y = r.y + UI_HEAD + 2 + gap;
+	uint32_t c = ed.color ? ed.color : t->accent;
+
+	Rect icon = R(x, y, 34, 34);
+	ui_rect(ui, icon, 8, alpha(c, 0x30));
+	ui_text_in(ui, font(18, 'i'), icon, ev_glyph(ed.icon), c, 0);
+	ui->focus = 1;		/* el único campo: siempre se puede escribir */
+	if (ui_input(ui, R(x + 42, y, w - 42, 34), ed.title, sizeof ed.title, "Título") && ui->key != XKB_KEY_Return && ui->key != XKB_KEY_KP_Enter)
+		*ed.msg = 0;
+	y += 34 + gap;
+
+	/* fecha: flechas, rueda del ratón o un clic en el calendario */
+	Rect date = R(x, y, w, 28);
+	ui_rect(ui, date, 8, t->card);
+	int step = ui_hover(ui, date) ? ui->scroll : 0;
+	if (arrow(ui, R(x + 2, y + 2, 28, 24), "‹")) step = -1;
+	if (arrow(ui, R(x + w - 30, y + 2, 28, 24), "›")) step = 1;
+	if (step) {
+		ed.date = ev_date(CLAMP(ev_days(ed.date) + step, ev_days(19000101), ev_days(22001231)));
+		h.cy = ed.date / 10000;
+		h.cm = ed.date / 100 % 100 - 1;
+		ui->dirty = true;
+	}
+	struct tm tm = tm_of(ed.date);
+	char s[96];
+	struct fcft_font *f = font(13, 'n');
+	const char *pre = ed.repeat == EV_ONCE ? "" : "Desde el ";
+	snprintf(s, sizeof s, "%s%s %d de %s %d", pre, days_short[tm.tm_wday], tm.tm_mday, months[tm.tm_mon], tm.tm_year + 1900);
+	if (ui_text_width(f, s) > w - 76)
+		snprintf(s, sizeof s, "%s%d %.3s %d", pre, tm.tm_mday, months[tm.tm_mon], tm.tm_year + 1900);
+	ui_text_in(ui, f, R(x + 32, y, w - 64, 28), s, t->fg, 0);
+	y += 28 + gap;
+
+	int gx = x + (w - 10 * cell) / 2;
+	for (int i = 0; i < EV_ICONS; i++) {
+		Rect q = R(gx + i % 10 * cell + 1, y + i / 10 * cell + 1, cell - 2, cell - 2);
+		bool sel = !strcmp(ed.icon, ev_icons[i][0]), hot = ui_hover(ui, q);
+		if (sel) ui_rect(ui, q, 6, alpha(c, 0x30));
+		else if (hot) ui_rect(ui, q, 6, t->card);
+		if (sel) ui_border(ui, q, 6, c);
+		ui_text_in(ui, font(cell >= 30 ? 16 : 14, 'i'), q, ev_icons[i][1], sel ? c : hot ? t->fg : t->dim, 0);
+		if (hot && ui->clicked) { snprintf(ed.icon, sizeof ed.icon, "%s", ev_icons[i][0]); ui->dirty = true; }
+	}
+	y += 2 * cell + gap;
+
+	int nc = sizeof colors / sizeof *colors, pitch = MIN(34, w / nc), sx = x + (w - nc * pitch) / 2;
+	for (int i = 0; i < nc; i++) {
+		Rect q = R(sx + i * pitch + (pitch - 20) / 2, y + 1, 20, 20);
+		if (ui_swatch(ui, q, colors[i] ? colors[i] : t->accent, ed.color == colors[i])) { ed.color = colors[i]; ui->dirty = true; }
+		if (!colors[i]) ui_text_in(ui, font(11, 'b'), q, "T", t->accent_fg, 0);	/* la del tema */
+	}
+	y += 22 + gap;
+
+	static const char *longer[] = { "Una vez", "Semanal", "Mensual", "Anual" };
+	static const char *shorter[] = { "Una", "Semana", "Mes", "Año" };
+	const char **opts = longer;
+	int total = 0;
+	for (int pass = 0; pass < 2; pass++) {
+		total = 3 * 4;
+		for (int i = 0; i < 4; i++) total += ui_text_width(ui->font, opts[i]) + 24;
+		if (total + 8 <= w) break;
+		opts = shorter;
+	}
+	if (ui_choice(ui, R(x, y, (w + total) / 2, 38), opts, 4, &ed.repeat)) ui->dirty = true;
+	y += 38 + gap;
+
+	if (*ed.msg) ui_text_in(ui, font(12, 'n'), R(x, y, w, 16), ed.msg, t->warn, 0);
+	y += 16 + gap;
+
+	if (*ed.old && paint_button(ui, R(x, y, 90, 32), ed.confirm ? "¿Seguro?" : "Eliminar",
+				    ed.confirm ? t->warn | 0xff : t->card, ed.confirm ? t->bg | 0xff : t->warn)) {
+		editor_delete(n);
+		ui->dirty = true;
+	}
+	bool save = ui_button(ui, R(x + w - 94, y, 94, 32), "Guardar", true);
+	if (ui_button(ui, R(x + w - 94 - 8 - 90, y, 90, 32), "Cancelar", false)) {
+		editor_close();
+		h.cy = n->eff / 10000;
+		h.cm = n->eff / 100 % 100 - 1;
+		ui->dirty = true;
+		return;
+	}
+	if (ui->key == XKB_KEY_Return || ui->key == XKB_KEY_KP_Enter) save = true;
+	if (save && ed.open) { editor_save(n); ui->dirty = true; }
 }
 
 /* ------------------------------------------------------------------ */
@@ -778,41 +1224,99 @@ wheel(Ui *ui, Now *n, Rect r)
 
 /* ------------------------------------------------------------------ */
 
+/* el calendario y lo que se pica en él: elige el día, o la fecha del que se edita */
+static void
+calendar_pick(Ui *ui, Now *n, Rect r)
+{
+	bool editing = ed.open;
+	int d = calendar(ui, n, r, editing ? ed.date : h.sel);
+	if (d && editing) ed.date = d;
+	else if (d) choose(d, n);
+	*n = now_read(ui);	/* el clic ya cuenta en lo demás */
+}
+
+/* sin ciudad no hay clima ni rueda: hora, calendario y eventos en una columna */
+static void
+frame_narrow(Ui *ui, Now n, int m, int g, int w)
+{
+	if (ed.open) {
+		/* el editor abajo; arriba el calendario si queda sitio */
+		int cal = ui->h - 2 * m - g - 330;
+		if (cal >= 160) {
+			cal = MIN(cal, 300);
+			calendar_pick(ui, &n, R(m, m, w, cal));
+			editor_box(ui, &n, R(m, m + cal + g, w, ui->h - 2 * m - g - cal));
+		} else editor_box(ui, &n, R(m, m, w, ui->h - 2 * m));
+		return;
+	}
+	int top = ui->h >= 560 ? 128 : 100, y = m + top + g, avail = ui->h - y - 34;
+	int cal = CLAMP(avail * 54 / 100, MIN(190, avail - g - 60), 300);
+	calendar_pick(ui, &n, R(m, y, w, cal));
+	events_box(ui, &n, R(m, y + cal + g, w, avail - cal - g));
+	clock_box(ui, &n, R(m, m, w, top));
+	ui_text_in(ui, font(11, 'n'), R(10, ui->h - 28, ui->w - 20, 18), "Clima: elige tu ciudad en Ajustes > Complementos", ui->th.dim, 0);
+}
+
 void
 horizon_frame(Ui *ui)
 {
-	const Theme *t = &ui->th;
 	h.drawn = true;
 	h.minute = time(NULL) / 60;
-	if (ui->key == XKB_KEY_Escape) { ui_quit(ui); return; }
+	/* Esc cierra primero el editor; escribiendo, las flechas no mueven nada */
+	if (ui->key == XKB_KEY_Escape) {
+		if (!ed.open) { ui_quit(ui); return; }
+		editor_close();
+		ui->key = 0;
+		Now was = now_read(ui);
+		h.cy = was.eff / 10000;
+		h.cm = was.eff / 100 % 100 - 1;
+	}
+	if (!ed.open) ui->focus = 0;
 	Now n = now_read(ui);
-	if (ui->key == XKB_KEY_Home) go_today(&n);
-	if (ui->key == XKB_KEY_Left) month_step(-1);
-	if (ui->key == XKB_KEY_Right) month_step(1);
-	int step = ui->key == XKB_KEY_Up ? -1 : ui->key == XKB_KEY_Down ? 1 : 0;
+	int step = 0;
+	if (!ed.open) {
+		if (ui->key == XKB_KEY_Home) go_today(&n);
+		if (ui->key == XKB_KEY_Left) month_step(-1);
+		if (ui->key == XKB_KEY_Right) month_step(1);
+		step = ui->key == XKB_KEY_Up ? -1 : ui->key == XKB_KEY_Down ? 1 : 0;
+	}
 
 	/* en pantallas chicas los márgenes se juntan y las cajas se reparten lo que hay */
 	int m = ui->h >= 500 ? 14 : 8, g = ui->h >= 500 ? 10 : 6, w = ui->w - 2 * m;
 	int top = ui->h >= 560 ? 142 : ui->h >= 480 ? 126 : 104;
-	n = now_read(ui);
+	n = now_read(ui);	/* con el mes ya movido */
 
 	if (!h.city) {
-		top = ui->h >= 360 ? 128 : 100;
-		int y = m + top + g;
-		calendar(ui, &n, R(m, y, w, ui->h - y - 34));
-		n = now_read(ui);
-		clock_box(ui, &n, R(m, m, w, top));
-		ui_text_in(ui, font(11, 'n'), R(10, ui->h - 28, ui->w - 20, 18), "Clima: elige tu ciudad en Ajustes > Complementos", t->dim, 0);
+		frame_narrow(ui, n, m, g, w);
 		return;
 	}
 
 	int rest = ui->h - 2 * m - 2 * g - top;
-	int sh = CLAMP(rest * 44 / 100, 82, 190);
+	int sh = CLAMP(rest * 33 / 100, 100, 180);
 	Rect s = R(m, m + top + g, w, sh);
 	Rect low = R(m, s.y + s.h + g, w, ui->h - s.y - s.h - g - m);
+
+	if (ed.open) {
+		/* la franja y la rueda ceden su sitio: calendario a un lado, editor al otro */
+		int ew = MIN(366, (w - g) * 57 / 100), cw = w - g - ew, all = ui->h - s.y - m;
+		int cal = all >= 300 + g + 100 ? 300 : all;
+		calendar_pick(ui, &n, R(m, s.y, cw, cal));
+		if (ed.open && cal < all) {	/* abajo, lo que ya hay en la fecha que se está poniendo */
+			Now at = n;
+			at.eff = ed.date;
+			events_box(ui, &at, R(m, s.y + cal + g, cw, all - cal - g));
+		}
+		weather_box(ui, &n, R(m + MIN(260, (w - g) * 40 / 100) + g, m, w - MIN(260, (w - g) * 40 / 100) - g, top));
+		clock_box(ui, &n, R(m, m, MIN(260, (w - g) * 40 / 100), top));
+		if (ed.open) editor_box(ui, &n, R(m + cw + g, s.y, ew, all));
+		return;
+	}
+
 	int calw = MIN(300, (w - g) * 47 / 100), aw = MIN(260, (w - g) * 40 / 100);
-	Rect days = R(low.x + calw + g, low.y, w - calw - g, low.h);
-	Rect wh = R(days.x + 8, days.y + UI_HEAD + 6, days.w - 16, days.h - UI_HEAD - 12);
+	int dh = CLAMP(low.h * 40 / 100, MIN(100, low.h), 150);
+	Rect days = R(low.x + calw + g, low.y, w - calw - g, dh);
+	Rect evs = R(days.x, days.y + dh + g, days.w, low.h - dh - g);
+	Rect wh = R(days.x + 8, days.y + UI_HEAD + 4, days.w - 16, days.h - UI_HEAD - 8);
 
 	/* rueda del ratón, touchpad (ui->scroll ya junta sus pasos) y flechas */
 	if (ui_hover(ui, days)) step += ui->scroll;
@@ -823,13 +1327,13 @@ horizon_frame(Ui *ui)
 		choose(h.day[i].date, &n);
 		n = now_read(ui);
 	}
-	calendar(ui, &n, R(low.x, low.y, calw, low.h));
-	n = now_read(ui);	/* el clic del calendario ya cuenta en lo demás */
+	calendar_pick(ui, &n, R(low.x, low.y, calw, low.h));
 	ui_panel(ui, days, "DÍAS", false, NULL);
 	wheel_aim(&n);
 	wheel(ui, &n, wh);
 	n = now_read(ui);
 	wheel_aim(&n);
+	events_box(ui, &n, evs);
 	clock_box(ui, &n, R(m, m, aw, top));
 	weather_box(ui, &n, R(m + aw + g, m, w - aw - g, top));
 	ui_panel(ui, s, "EL DÍA", false, NULL);

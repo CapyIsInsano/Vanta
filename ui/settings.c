@@ -691,6 +691,7 @@ page_widgets(Ui *ui)
 	}
 	if (conf_toggle(ui, "Aviso de lluvia", "Junto a la hora, si va a llover pronto", "RAIN_ALERT", 0))
 		ui_spawn("vanta-status -r");
+	conf_toggle(ui, "Fechas incluidas", "Festivos y fechas en el calendario", "CALENDAR_EVENTS", 1);
 }
 
 /* swayidle relee la config al reiniciarse. La orden espera medio segundo: los
