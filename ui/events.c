@@ -387,6 +387,7 @@ static const Fixed fixed[] = {
 	{ 214, false, "corazon", RED, "San Valentín" },
 	{ 308, false, "\U000F029C", VIOLET, "Día de la Mujer" },
 	{ 314, false, "\U000F03FF", CYAN, "Día de Pi" },
+	{ 316, false, "\U000F019A", GREEN, "Cumpleaños de Richard Stallman" },	/* vaca: por el ñu de GNU */
 	{ 422, false, "\U000F01E7", GREEN, "Día de la Tierra" },
 	{ 501, false, "\U000F08EA", ORANGE, "Día del Trabajo" },
 	{ 825, false, "\U000F033D", YELLOW, "Cumpleaños de Linux" },
@@ -394,6 +395,7 @@ static const Fixed fixed[] = {
 	{ 1102, false, "\U000F068C", PINK, "Día de Muertos" },
 	{ 1224, false, "\U000F05E2", YELLOW, "Nochebuena" },
 	{ 1225, false, "arbol", GREEN, "Navidad" },
+	{ 1228, false, "pastel", ORANGE, "Cumpleaños de Linus Torvalds" },
 	{ 1231, false, "\U000F0876", VIOLET, "Nochevieja" },
 	{ 205, true, "\U000F029B", BLUE, "Día de la Constitución" },
 	{ 224, true, "bandera", GREEN, "Día de la Bandera" },

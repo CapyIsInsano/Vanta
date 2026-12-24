@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -160,6 +161,66 @@ ui_load_image(const char *path, int tw, int th)
 	stbi_image_free(px);
 	pixman_image_t *img = pixman_image_create_bits(PIXMAN_a8r8g8b8, tw, th, out, tw * 4);
 	pixman_image_set_destroy_function(img, free_bits, out);
+	return img;
+}
+
+/* recorta en círculo: alfa con antialiasing (4x4 muestras por píxel en el
+ * borde), premultiplicado como lo espera pixman */
+static void
+round_mask(pixman_image_t *img)
+{
+	int w = pixman_image_get_width(img), h = pixman_image_get_height(img);
+	int stride = pixman_image_get_stride(img) / 4;
+	uint32_t *px = pixman_image_get_data(img);
+	double cx = w / 2.0, cy = h / 2.0, r = (w < h ? w : h) / 2.0;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			int in = 0;
+			for (int sy = 0; sy < 4; sy++)
+				for (int sx = 0; sx < 4; sx++) {
+					double dx = x + (sx + 0.5) / 4 - cx, dy = y + (sy + 0.5) / 4 - cy;
+					in += dx * dx + dy * dy <= r * r;
+				}
+			if (in == 16) continue;
+			uint32_t c = px[y * stride + x];
+			uint32_t a = (c >> 24) * in / 16, rr = ((c >> 16) & 0xff) * in / 16,
+				 g = ((c >> 8) & 0xff) * in / 16, b = (c & 0xff) * in / 16;
+			px[y * stride + x] = a << 24 | rr << 16 | g << 8 | b;
+		}
+}
+
+void
+ui_face_dir(char *out, size_t cap)
+{
+	snprintf(out, cap, "%s", conf_path());
+	char *sl = strrchr(out, '/');
+	if (sl) snprintf(sl + 1, cap - (sl + 1 - out), "face");
+}
+
+void
+ui_face_path(char *out, size_t cap)
+{
+	char dir[512], best[256] = "";
+	ui_face_dir(dir, sizeof dir);
+	DIR *d = opendir(dir);
+	struct dirent *e;
+	while (d && (e = readdir(d))) {
+		const char *x = strrchr(e->d_name, '.');
+		if (e->d_name[0] == '.' || !x) continue;
+		if (strcasecmp(x, ".png") && strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg")) continue;
+		if (!*best || strcmp(e->d_name, best) < 0) snprintf(best, sizeof best, "%s", e->d_name);
+	}
+	if (d) closedir(d);
+	const char *home = getenv("HOME");
+	if (*best) snprintf(out, cap, "%s/%s", dir, best);
+	else snprintf(out, cap, "%s/.face", home ? home : "");
+}
+
+pixman_image_t *
+ui_load_face(const char *path, int px)
+{
+	pixman_image_t *img = access(path, R_OK) ? NULL : ui_load_image(path, px, px);
+	if (img) round_mask(img);
 	return img;
 }
 

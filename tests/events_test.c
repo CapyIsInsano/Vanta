@@ -128,14 +128,16 @@ main(int argc, char **argv)
 	CHECK(ev_easter(2026) == 20260405 && ev_easter(2027) == 20270328 && ev_easter(2038) == 20380425);
 	Event b[EV_BUILTINS];
 	int world = ev_builtins(2026, false, b, EV_BUILTINS), mx = ev_builtins(2026, true, b, EV_BUILTINS);
-	CHECK(world == 16 && mx == 25);
+	CHECK(world == 18 && mx == 27);
 	int found = 0;
 	for (int i = 0; i < mx; i++) {
 		CHECK(b[i].builtin && b[i].color && *b[i].title && *b[i].icon);
 		if (!strcmp(b[i].title, "Día del Programador")) found += b[i].date == 20260913;
 		if (!strcmp(b[i].title, "Viernes Santo")) found += b[i].date == 20260403;
+		if (!strcmp(b[i].title, "Cumpleaños de Richard Stallman")) found += b[i].date == 20260316;
+		if (!strcmp(b[i].title, "Cumpleaños de Linus Torvalds")) found += b[i].date == 20261228;
 	}
-	CHECK(found == 2);
+	CHECK(found == 4);
 	ev_builtins(2024, false, b, EV_BUILTINS);
 	CHECK(b[world - 3].date == 20240912);
 	unsetenv("LC_ALL");

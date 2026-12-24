@@ -52,6 +52,8 @@ static struct {
 	bool hold, hold_row;	/* "No apagar la pantalla": puesto, y si la fila se ve */
 	char user[48], host[64];
 	int uptime;		/* segundos */
+	pixman_image_t *face;	/* foto de perfil, NULL = no hay */
+	int face_px;		/* tamaño al que se intentó cargar, 0 = aún no */
 	Sink sinks[12];
 	int nsinks;
 
@@ -947,6 +949,8 @@ ink(const Theme *t, uint32_t c)
 	return (abs(LUM(c) - LUM(t->bg)) > abs(LUM(c) - LUM(t->fg)) ? t->bg : t->fg) | 0xff;
 }
 
+#define FACE 38
+
 /* usuario, equipo y cuánto lleva encendido (h:mm) */
 static void
 session_box(Ui *ui)
@@ -970,10 +974,22 @@ session_box(Ui *ui)
 		ui_text_in(ui, ui->font_small, R(right - 100, top + 39, 100, 16), "encendido", t->dim, 1);
 		right = at < right - 80 ? at : right - 80;
 	}
-	int tx = r.x + 54, tw = right - 12 - tx;
+	int tx = r.x + 58, tw = right - 12 - tx;
 	char host[80] = "";
 	if (*s.host) snprintf(host, sizeof host, "en %s", s.host);
-	ui_text_in(ui, ui_font(30, 'i'), R(r.x + 12, top + 2, 34, r.h - UI_HEAD - 2), "\U000f0004", t->accent, 0);
+	/* aquí y no en load(): la escala HiDPI no se sabe hasta que hay ventana */
+	if (s.face_px != ui_px(FACE)) {
+		char p[600];
+		ui_face_path(p, sizeof p);
+		if (s.face) pixman_image_unref(s.face);
+		s.face = ui_load_face(p, s.face_px = ui_px(FACE));
+	}
+	if (s.face) {
+		int fy = top + (r.h - UI_HEAD - FACE) / 2;
+		ui_image(ui, s.face, R(r.x + 11, fy, FACE, FACE));
+		ui_border(ui, R(r.x + 10, fy - 1, FACE + 2, FACE + 2), FACE / 2 + 1, t->accent);
+	} else
+		ui_text_in(ui, ui_font(30, 'i'), R(r.x + 12, top + 2, 34, r.h - UI_HEAD - 2), "\U000f0004", t->accent, 0);
 	ui_text_in(ui, ui->font_big, R(tx, top + 10, tw, 26), s.user, t->fg, -1);
 	ui_text_in(ui, ui->font_small, R(tx, top + 36, tw, 18), host, t->dim, -1);
 }

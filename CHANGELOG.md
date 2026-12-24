@@ -16,8 +16,8 @@ Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 - **Logo de Vanta** en Ajustes > Créditos y como icono de Ajustes en el lanzador.
 - El tema navidad de diciembre **trae su fondo**, y luego vuelve el tuyo.
 - **Eventos en Horizonte:** agrega los tuyos con título, icono, color y repetición (semanal, mensual o anual). Se guardan en `~/.config/vanta/eventos.txt`, que también puedes editar a mano.
-- **Más fechas en el calendario:** festivos y días especiales, y los de México si tu sistema está en español de México. Se quitan en Ajustes > Complementos.
-- **Menú de apagado nuevo**, con botones grandes. Sonido, Wi-Fi, Bluetooth y Notificaciones llevan ahora las mismas cajas que Diagnóstico.
+- **Más fechas en el calendario:** festivos y días especiales, y los de México si tu sistema está en español de México, además de los cumpleaños de Linus Torvalds y Richard Stallman. Se quitan en Ajustes > Complementos.
+- **Menú de apagado nuevo**, con botones grandes y tu foto de perfil (`~/.config/vanta/face`). Sonido, Wi-Fi, Bluetooth y Notificaciones llevan ahora las mismas cajas que Diagnóstico.
 - Con el tema navidad, el escritorio activo se marca con un **copo de nieve**.
 - El puntero del ratón ya no desaparece al cerrar un menú de la barra.
 

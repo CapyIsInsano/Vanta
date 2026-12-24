@@ -103,39 +103,6 @@ in_terminal(const char *cmd)
 	ui_spawn(c);
 }
 
-/* recorta la foto en círculo una sola vez: alfa con antialiasing (4x4 muestras
- * por píxel en el borde), premultiplicado como lo espera pixman */
-static void
-round_mask(pixman_image_t *img)
-{
-	int w = pixman_image_get_width(img), h = pixman_image_get_height(img);
-	int stride = pixman_image_get_stride(img) / 4;
-	uint32_t *px = pixman_image_get_data(img);
-	double cx = w / 2.0, cy2 = h / 2.0, r = (w < h ? w : h) / 2.0;
-	for (int y = 0; y < h; y++)
-		for (int x = 0; x < w; x++) {
-			int in = 0;
-			for (int sy = 0; sy < 4; sy++)
-				for (int sx = 0; sx < 4; sx++) {
-					double dx = x + (sx + 0.5) / 4 - cx, dy = y + (sy + 0.5) / 4 - cy2;
-					in += dx * dx + dy * dy <= r * r;
-				}
-			if (in == 16) continue;
-			uint32_t c = px[y * stride + x];
-			uint32_t a = (c >> 24) * in / 16, rr = ((c >> 16) & 0xff) * in / 16,
-				 g = ((c >> 8) & 0xff) * in / 16, b = (c & 0xff) * in / 16;
-			px[y * stride + x] = a << 24 | rr << 16 | g << 8 | b;
-		}
-}
-
-static void
-face_dir(char *out, size_t cap)
-{
-	snprintf(out, cap, "%s", conf_path());
-	char *sl = strrchr(out, '/');
-	if (sl) snprintf(sl + 1, cap - (sl + 1 - out), "face");
-}
-
 static void
 load_user(void)
 {
@@ -193,29 +160,17 @@ load_user(void)
 		snprintf(s.disk, sizeof s.disk, "%.0f GB libres de %.0f GB",
 			 (double)sv.f_bavail * sv.f_frsize / 1e9, (double)sv.f_blocks * sv.f_frsize / 1e9);
 
-	/* foto: la primera imagen de ~/.config/vanta/face/ (se crea sola), si no ~/.face */
-	char face[600] = "", dir[512];
-	face_dir(dir, sizeof dir);
+	/* foto: ver ui_face_path(); aquí la carpeta se crea sola */
+	char face[600], dir[512];
+	ui_face_dir(dir, sizeof dir);
 	mkdir(dir, 0755);
-	DIR *d = opendir(dir);
-	struct dirent *e;
-	char best[256] = "";
-	while (d && (e = readdir(d))) {
-		const char *x = strrchr(e->d_name, '.');
-		if (e->d_name[0] == '.' || !x) continue;
-		if (strcasecmp(x, ".png") && strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg")) continue;
-		if (!*best || strcmp(e->d_name, best) < 0) snprintf(best, sizeof best, "%s", e->d_name);
-	}
-	if (d) closedir(d);
-	if (*best) snprintf(face, sizeof face, "%s/%s", dir, best);
-	else snprintf(face, sizeof face, "%s/.face", home ? home : "");
+	ui_face_path(face, sizeof face);
 	if (strcmp(face, s.face_path)) {
 		if (s.avatar) pixman_image_unref(s.avatar);
 		s.avatar = NULL;
 		snprintf(s.face_path, sizeof s.face_path, "%s", face);
 	}
-	if (!s.avatar && access(face, R_OK) == 0 && (s.avatar = ui_load_image(face, 96, 96)))
-		round_mask(s.avatar);
+	if (!s.avatar) s.avatar = ui_load_face(face, 96);
 }
 
 /* nombre completo de la ciudad que encontró vanta-weather (línea 4 de "lugar") */
@@ -382,7 +337,7 @@ page_user(Ui *ui)
 		   "Foto de perfil: pon una imagen (png o jpg) en ~/.config/vanta/face", ui->th.dim, -1);
 	if (ui_button(ui, R(CX + CW - 170, cy, 170, 34), "Abrir carpeta", false)) {
 		char dir[512], q[2100], cmd[2200];
-		face_dir(dir, sizeof dir);
+		ui_face_dir(dir, sizeof dir);
 		ui_shq(q, sizeof q, dir);
 		snprintf(cmd, sizeof cmd, "vanta-open files %s", q);
 		ui_spawn(cmd);

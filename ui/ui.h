@@ -129,6 +129,10 @@ bool ui_slider(Ui *ui, Rect r, int *v, int min, int max);
 /* helpers */
 uint32_t ui_hex(const char *s, uint32_t def);	/* "RRGGBB[AA]" -> 0xRRGGBBAA */
 pixman_image_t *ui_load_image(const char *path, int w, int h); /* cover-crop + area downscale */
+/* foto de perfil: la primera imagen de ~/.config/vanta/face/, si no ~/.face */
+void ui_face_dir(char *out, size_t cap);
+void ui_face_path(char *out, size_t cap);	/* puede no existir; no crea nada */
+pixman_image_t *ui_load_face(const char *path, int px);	/* px x px recortada en círculo, o NULL */
 typedef struct {
 	bool present, charging, full, plugged;
 	int pct;
