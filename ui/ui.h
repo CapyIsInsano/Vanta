@@ -106,6 +106,12 @@ uint32_t ui_mix(uint32_t a, uint32_t b, double t);	/* opaque blend */
 struct fcft_font *ui_font(int px, char kind);	/* cached: n normal, l light, b bold, i icons only */
 typedef struct { int pct; uint32_t color; } BlockSeg;	/* up to pct; color 0 = shades of the accent */
 void ui_blocks(Ui *ui, Rect r, const BlockSeg *seg, int n);	/* meter made of slanted blocks */
+/* cajas y números de Diagnóstico */
+#define UI_HEAD 28		/* franja del título de ui_panel */
+#define UI_SLANT 0.16f		/* inclinación "\\": arriba a la izquierda, la base a la derecha */
+/* side, a la derecha del título: NULL = rombo, "" = nada, otra cosa = ese texto */
+void ui_panel(Ui *ui, Rect r, const char *title, bool hot, const char *side);
+void ui_digit(Ui *ui, Rect r, int v, uint32_t on, uint32_t off);	/* 7 segmentos; v < 0 = apagado */
 bool ui_draw_to(Ui *ui, pixman_image_t *img, UiFrameFn draw, void *data);	/* a8r8g8b8, stride = 4 w */
 void ui_clip(Ui *ui, Rect *r);	/* NULL = no clip */
 
@@ -146,6 +152,7 @@ int  conf_get_int(const char *key, int def);
 void conf_set(const char *key, const char *val);
 void conf_load(void);
 const char *conf_path(void);
+bool ui_xmas(void);		/* está puesto el tema navideño */
 
 #define R(x, y, w, h) ((Rect){ (x), (y), (w), (h) })
 

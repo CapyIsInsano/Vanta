@@ -270,8 +270,8 @@ load_all(void)
 	load_icon_themes();
 	load_themes();
 	load_cursors();
-	const char *bins[] = { "nmcli", "bluetoothctl", "wlsunset", "mako", "swayidle", "swaylock", "wl-paste", "git", "wlr-randr", "grim", "slurp" };
-	for (int i = 0; i < 11; i++) s.has[i] = have(bins[i]);
+	const char *bins[] = { "nmcli", "bluetoothctl", "wlsunset", "mako", "swayidle", "swaylock", "wl-paste", "git", "wlr-randr", "grim", "slurp", "vanta-tray" };
+	for (int i = 0; i < 12; i++) s.has[i] = have(bins[i]);
 }
 
 void
@@ -730,6 +730,8 @@ page_system(Ui *ui)
 		}
 	}
 	section(ui, "ESCRITORIO");
+	sys_row(ui, "Bandeja del sistema", "Programas en segundo plano, en la barra (Steam, Discord…)", s.has[H_TRAY],
+		NULL, "vanta-tray start </dev/null >/dev/null 2>&1", "vanta-tray quit", "TRAY", 1);
 	sys_row(ui, "Historial del portapapeles", "vanta-clip (sh, solo texto)", s.has[H_WLPASTE],
 		NULL, "vanta-clip daemon", "pkill -f 'wl-paste --type text --watch vanta-clip'", "CLIP_HISTORY", 1);
 	sys_row(ui, "Luz nocturna", *s.city_found ? "Según el sol de tu ciudad" : "De 20:00 a 7:00; con tu ciudad en Ubicación, según el sol", s.has[H_SUNSET],
@@ -761,6 +763,7 @@ page_system(Ui *ui)
 		static const char *bv[] = { "0", "10", "15", "20", "30" }, *bn[] = { "No", "10%", "15%", "20%", "30%" };
 		conf_choice(ui, "Aviso de batería baja", "Notificación al bajar de ese nivel y otra crítica al 5% (esa sale aunque estés en no molestar)", "BAT_LOW", bv, bn, 5);
 	}
+	conf_toggle(ui, "Perfiles de energía", "Botones en el menú de batería", "POWER_PROFILES", 1);
 	ui_text(ui, ui->font_small, CX, cy + 6, "Lo que actives aquí arranca solo con la sesión (vanta-autostart).", ui->th.dim, 0);
 	cy += 30;
 }

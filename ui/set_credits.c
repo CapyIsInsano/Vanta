@@ -4,7 +4,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "image.h"
 #include "set.h"
+
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
 
 /* texto en varios renglones, cortado por palabras; devuelve la altura */
 static int
@@ -87,12 +91,56 @@ changelog(Ui *ui)
 	cy += 8;
 }
 
+static int
+lum(uint32_t c)
+{
+	return (int)(c >> 24) * 3 + (int)(c >> 16 & 0xff) * 6 + (int)(c >> 8 & 0xff);
+}
+
+/* el logo recortado a su dibujo, a w de ancho; se carga de nuevo solo si
+ * cambia la escala o se pasa de tema claro a oscuro. NULL si no está */
+static pixman_image_t *
+logo(const Ui *ui, int w)
+{
+	static pixman_image_t *img;
+	static int key;
+	bool light = lum(ui->th.fg) < lum(ui->th.bg);
+	int k = ui_px(2) + light;
+	if (k == key) return img;
+	key = k;
+	if (img) pixman_image_unref(img);
+	img = NULL;
+	char p[600];
+	int px = ui_px(w) * 1024 / 836;	/* el dibujo ocupa 836 de los 1024 */
+	pixman_image_t *all = image_load(ui_share(p, sizeof p, light ? "logo/vanta-negro.png" : "logo/vanta.png"), px);
+	if (!all) return NULL;
+	const uint32_t *d = pixman_image_get_data(all);
+	int x0 = px, y0 = px, x1 = 0, y1 = 0;
+	for (int y = 0; y < px; y++)
+		for (int x = 0; x < px; x++)
+			if (d[y * px + x] >> 24 > 8) {
+				x0 = MIN(x0, x), x1 = MAX(x1, x + 1);
+				y0 = MIN(y0, y), y1 = MAX(y1, y + 1);
+			}
+	if (x1 > x0 && (img = pixman_image_create_bits(PIXMAN_a8r8g8b8, x1 - x0, y1 - y0, NULL, 0)))
+		pixman_image_composite32(PIXMAN_OP_SRC, all, NULL, img, x0, y0, 0, 0, 0, 0, x1 - x0, y1 - y0);
+	pixman_image_unref(all);
+	return img;
+}
+
 void
 page_credits(Ui *ui)
 {
 	cy += 6;
-	ui_text(ui, ui->font_big, CX, cy, "Vanta " VERSION "  ·  " VERSION_NAME, ui->th.fg, 0);
-	ui_text(ui, ui->font, CX, cy + 32, "Escritorio ligerísimo para dwl, hecho para Gentoo.", ui->th.dim, 0);
+	int x = CX;
+	pixman_image_t *img = logo(ui, 112);
+	if (img) {
+		int w = pixman_image_get_width(img) / ui_px(1), h = pixman_image_get_height(img) / ui_px(1);
+		ui_image(ui, img, R(x, cy + (54 - h) / 2, w, h));
+		x += w + 18;
+	}
+	ui_text(ui, ui->font_big, x, cy, "Vanta " VERSION "  ·  " VERSION_NAME, ui->th.fg, 0);
+	ui_text(ui, ui->font, x, cy + 32, "Escritorio ligerísimo para dwl, hecho para Gentoo.", ui->th.dim, 0);
 	cy += 74;
 	section(ui, "ACTUALIZACIONES");
 	{
@@ -108,7 +156,7 @@ page_credits(Ui *ui)
 	cy += 8;
 	changelog(ui);
 	section(ui, "HECHO POR");
-	ui_text(ui, ui->font, CX + 4, cy, "Capy  ·  github.com/CapyIsInsano/Vanta", ui->th.fg, 0);
+	ui_text(ui, ui->font, CX + 4, cy, "Capy  ·  código, logo y fondos vanta-*  ·  github.com/CapyIsInsano/Vanta", ui->th.fg, 0);
 	cy += 34;
 	section(ui, "GRACIAS A");
 	const char *credits[] = {

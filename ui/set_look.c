@@ -144,10 +144,16 @@ page_look(Ui *ui)
 			ui_border(ui, r, 12, sel ? ui->th.accent : (ui_hover(ui, r) ? ui->th.dim : ui->th.line));
 			if (sel) ui_border(ui, R(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 11, ui->th.accent);
 			ui_text(ui, ui->font, r.x + 14, r.y + 10, s.themes[i].name, c[1], w - 20);
+			if (!strcmp(s.themes[i].name, "navidad")) {	/* sus foquitos */
+				static const uint32_t bulb[4] = { 0xe5484dff, 0xf2c14eff, 0x4cc274ff, 0xf5ecd9ff };
+				ui_rect(ui, R(r.x + r.w - 74, r.y + 10, 62, 1), 0, c[2]);
+				for (int k = 0; k < 6; k++) ui_rect(ui, R(r.x + r.w - 72 + k * 11, r.y + 11 + k % 2, 5, 7), 2, bulb[k % 4]);
+			}
 			int dx = r.x + 14;
 			const int dots[4] = { 3, 1, 2, 5 };
 			for (int k = 0; k < 4; k++, dx += 20) ui_rect(ui, R(dx, r.y + 38, 14, 14), 7, c[dots[k]]);
-			if (ui_hover(ui, r) && ui->clicked && !sel) {
+			/* navidad puesta sola: un clic la deja puesta */
+			if (ui_hover(ui, r) && ui->clicked && (!sel || !strcmp(s.themes[i].name, "navidad"))) {
 				char q[128], cmd[180];
 				ui_shq(q, sizeof q, s.themes[i].name);
 				snprintf(cmd, sizeof cmd, "vanta-theme set %s >/dev/null 2>&1", q);
@@ -161,6 +167,14 @@ page_look(Ui *ui)
 		}
 		cy += ((s.nthemes + cols - 1) / cols) * (h + gap) + 4;
 	}
+	if (conf_toggle(ui, "Navidad automática", "En diciembre se pone sola, con su fondo; luego vuelve lo tuyo", "NAVIDAD_AUTO", 1) &&
+	    system("vanta-theme season >/dev/null 2>&1") == 0) {
+		conf_load();
+		ui_theme_reload(ui);
+		load_themes();
+	}
+	if (conf_toggle(ui, "Nieve en el escritorio", "Solo con el tema navidad; se detiene con batería", "NAVIDAD_SNOW", 1))
+		ui_spawn("exec vanta-snow >/dev/null 2>&1");
 	section(ui, "PERSONALIZADO");
 	{
 		static const char *labels[6] = { "Fondo", "Texto", "Tenue", "Acento", "Texto sobre acento", "Avisos" };

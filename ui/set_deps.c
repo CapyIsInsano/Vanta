@@ -44,6 +44,7 @@ static const Dep deps[] = {
 	{ D_OPT, "brightnessctl", "Brillo del portátil", "bin:brightnessctl", "app-misc/brightnessctl (GURU)" },
 	{ D_OPT, "ddcutil", "Brillo de monitores externos", "bin:ddcutil", "app-misc/ddcutil" },
 	{ D_OPT, "power-profiles-daemon", "Perfil de energía", "bin:powerprofilesctl", "sys-power/power-profiles-daemon" },
+	{ D_OPT, "D-Bus (libdbus)", "Bandeja del sistema (se compila si está)", "pc:dbus-1", "sys-apps/dbus" },
 	{ D_OPT, "wlr-randr", "Pestaña Pantallas", "bin:wlr-randr", "gui-apps/wlr-randr (GURU)" },
 	{ D_OPT, "wlsunset", "Luz nocturna", "bin:wlsunset", "gui-apps/wlsunset (GURU)" },
 	{ D_OPT, "swayidle", "Bloqueo automático y apagado de pantalla", "bin:swayidle", "gui-apps/swayidle" },

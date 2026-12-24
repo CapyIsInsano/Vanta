@@ -10,7 +10,7 @@ BAR_CENTER=clock CLOCK_FMT='%H:%M' DATE_FMT='%a, %d %b'
 STATUS_INTERVAL=5 WIFI_SSID=0 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_WARN=f2a65a BAR_ACCENT=d9303a
 BAT_LOW=15 BAT_CRITICAL=5 BAR_POSITION= BAR_BOTTOM=0
 MODULE_CLOCK=1 MODULE_CALENDAR=1 MODULE_BATTERY=1 MODULE_NETWORK=1 MODULE_VOLUME=1 MODULE_BLUETOOTH=1 MODULE_TIMER=1
-AUTO_LOCK=0 SCREEN_OFF=0 RAIN_ALERT=0 WEATHER_CITY=
+AUTO_LOCK=0 SCREEN_OFF=0 RAIN_ALERT=0 WEATHER_CITY= TRAY=1
 [ -r "$CONF" ] && . "$CONF"
 case $STATUS_INTERVAL in ''|0|*[!0-9]*) STATUS_INTERVAL=5 ;; esac
 
@@ -174,6 +174,25 @@ timer() {
 	if [ "$left" -ge 60 ]; then TIMER="$i$GAP$(( (left + 59) / 60 ))m"; else TIMER="$i$GAP${left}s"; fi
 }
 
+# programas en segundo plano (vanta-tray deja "número glifo estado título"). El título
+# y los ids los elige cualquier programa y dwlb ejecuta ^lm(orden): aquí solo pasan
+# números y el glifo, y lo que no tenga esa forma se salta
+tray() {
+	TRAYS= k=0
+	[ "$TRAY" = 0 ] && return
+	while read -r num g ts _; do
+		case $num in ''|*[!0-9]*|??????????*) continue ;; esac
+		case $g in ''|*[\(\)^\\]*|?????????*) continue ;; esac
+		if [ $k -ge 5 ]; then
+			TRAYS="$TRAYS^lm(vanta-tray menu 0)󰇘^lm()$SP"
+			break
+		fi
+		k=$(( k + 1 ))
+		[ "$ts" = NeedsAttention ] && g="^fg($BAR_WARN)$g^fg($BAR_FG)"
+		TRAYS="$TRAYS^lm(vanta-tray activate $num)^mm(vanta-tray secondary $num)^rm(vanta-tray menu $num)$g^rm()^mm()^lm()$SP"
+	done 2>/dev/null < "$RUN/vanta-tray"
+}
+
 # --- aviso de lluvia (lo escribe `vanta-weather update`) ---
 # solo builtins; lo que viene del archivo se comprueba antes de hacer cuentas
 digits() { case $1 in ''|*[!0-9]*|????????????*) return 1 ;; esac; }
@@ -226,13 +245,16 @@ rain() {
 	RAIN=$rain_found
 }
 
-last_s= last_c= n=0 bat_warned=
+last_s= last_c= n=0 bat_warned= last_day=
 while [ -z "$sock" ] || [ -e "$sock" ]; do
 	# barra vertical (izquierda o derecha): cada cosa en su línea
 	side= GAP=' ' SP='   '
 	case $BAR_POSITION in left|right) side=1 GAP=$NL SP=$NL ;; esac
-	if [ -n "$side" ]; then dt=$(date "+%s|$CLOCK_FMT|%a$NL%d")
-	else dt=$(date "+%s|$CLOCK_FMT|$DATE_FMT"); fi
+	if [ -n "$side" ]; then dt=$(date "+%Y%m%d|%s|$CLOCK_FMT|%a$NL%d")
+	else dt=$(date "+%Y%m%d|%s|$CLOCK_FMT|$DATE_FMT"); fi
+	# cambió el día (o se acaba de entrar): tema de Navidad (vanta-theme season)
+	[ "${dt%%|*}" = "$last_day" ] || { last_day=${dt%%|*}; vanta-theme season </dev/null >/dev/null 2>&1 & }
+	dt=${dt#*|}
 	now=${dt%%|*} dt=${dt#*|}
 	clock=${dt%%|*} day=${dt#*|}
 	if [ -n "$side" ]; then	# 14:28 -> 14 / 28
@@ -241,7 +263,7 @@ while [ -z "$sock" ] || [ -e "$sock" ]; do
 			case $t in *[:\ ]*) clock=$clock${t%%[: ]*}$NL t=${t#*[: ]} ;; *) clock=$clock$t; break ;; esac
 		done
 	fi
-	battery; bluetooth; timer
+	battery; bluetooth; timer; tray
 	[ "$MODULE_VOLUME" = 0 ] || volume
 	[ "$MODULE_NETWORK" = 0 ] || network
 	# aviso de batería baja: una vez por nivel en cada descarga
@@ -285,10 +307,10 @@ while [ -z "$sock" ] || [ -e "$sock" ]; do
 	fi
 
 	P=vanta-popup
-	s=""
+	s=$TRAYS
 	# "No apagar la pantalla" puesto: se ve y se quita con un clic
 	[ -e "$RUN/vanta-hold" ] && { [ "$AUTO_LOCK" = 1 ] || [ "$SCREEN_OFF" = 1 ]; } &&
-		s="^lm(vanta-idle hold off)^fg($BAR_ACCENT)󰅶^fg($BAR_FG)^lm()$SP"
+		s="$s^lm(vanta-idle hold off)^fg($BAR_ACCENT)󰅶^fg($BAR_FG)^lm()$SP"
 	if [ "${NOTIFICATIONS:-1}" = 1 ]; then
 		if [ "$NOTIFY_MUTE" = 1 ]; then b="^fg($BAR_DIM)󰂛^fg($BAR_FG)"
 		elif [ -e "$HIST" ] && { [ ! -e "$HIST.seen" ] || [ "$HIST" -nt "$HIST.seen" ]; }; then b="^fg($BAR_ACCENT)󰂞^fg($BAR_FG)"   # hay nuevas sin ver

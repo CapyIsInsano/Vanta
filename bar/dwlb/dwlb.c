@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <wayland-cursor.h>
@@ -27,6 +28,7 @@
 #include "xdg-output-unstable-v1-protocol.h"
 #include "wlr-layer-shell-unstable-v1-protocol.h"
 #include "dwl-ipc-unstable-v2-protocol.h"
+#include "../../ui/glyphs.h"
 
 #define DIE(fmt, ...)						\
 	do {							\
@@ -118,12 +120,14 @@
 	"	-middle-bg-color [COLOR]	specify background color of the color in the middle of the bar\n" \
 	"	-middle-bg-color-selected [COLOR]	specify background color of the color in the middle of the bar, when selected\n" \
 	"	-scale [BUFFER_SCALE]		fix the integer buffer scale (default 0: the biggest output scale)\n" \
+	"	-xmas-lights			start with the Christmas lights on\n" \
 	"Commands\n"							\
 	"	-target-socket [SOCKET-NAME]	set the socket to send command to. Sockets can be found in `$XDG_RUNTIME_DIR/dwlb/`\n"\
 	"	-status	[OUTPUT] [TEXT]		set status text\n"	\
 	"	-center	[OUTPUT] [TEXT]		set the big centered text (clock, distro...)\n"	\
 	"	-color	[OUTPUT] [NAME] [HEX]	change a color live (bar-bg, fg, status-fg, center-fg, occupied-fg,\n"	\
 	"					inactive-fg, line, active-bg, active-fg, urgent-bg, urgent-fg)\n"	\
+	"	-lights	[OUTPUT] on|off		Christmas lights along the inner edge\n" \
 	"	-status-stdin	[OUTPUT]		set status text from stdin\n"	\
 	"	-title	[OUTPUT] [TEXT]		set title text, if -custom-title is enabled\n"	\
 	"	-show [OUTPUT]			show bar\n"		\
@@ -192,6 +196,8 @@ typedef struct {
 	bool hidden;
 	enum position pos;
 	bool redraw;
+	struct wl_callback *lights_cb;	/* pending: the bar is not on screen */
+	bool lights_step;		/* only the lights changed */
 
 	struct wl_list link;
 } Bar;
@@ -240,6 +246,12 @@ static uint32_t height, textpadding, buffer_scale;
 static bool scale_fixed, scale_dirty;
 
 static bool run_display;
+
+/* Vanta, tema navidad: foquitos que cambian de grupo cada LIGHTS_MS */
+#define LIGHTS_MS 1500
+static bool lights, lights_still;	/* still: on battery, all lit and no blinking */
+static uint32_t lights_phase;
+static uint64_t lights_at, lights_bat_at;
 
 #include "config.h"
 
@@ -592,28 +604,6 @@ conf_get(const char *key, const char *def)
 	return !strcmp(key, "ICON_THEME") && icon_theme ? icon_theme : def;
 }
 
-static const char *
-app_glyph(const char *id, const char *icon)
-{
-	static const struct { const char *key, *glyph; } map[] = {
-		{ "firefox", "\U000f0239" }, { "librewolf", "\U000f0239" }, { "zen", "\U000f0239" },
-		{ "floorp", "\U000f0239" }, { "waterfox", "\U000f0239" }, { "chrom", "\U000f02af" },
-		{ "brave", "\U000f059f" }, { "kitty", "\U000f018d" }, { "foot", "\U000f018d" },
-		{ "alacritty", "\U000f018d" }, { "term", "\U000f018d" }, { "code", "\U000f0a1e" },
-		{ "discord", "\U000f066f" }, { "vesktop", "\U000f066f" }, { "spotify", "\U000f04c7" },
-		{ "steam", "\U000f04d3" }, { "telegram", "\U000f0501" }, { "mpv", "\U000f040a" },
-		{ "vlc", "\U000f040a" }, { "thunar", "\U000f024b" }, { "pcmanfm", "\U000f024b" },
-		{ "nautilus", "\U000f024b" }, { "dolphin", "\U000f024b" }, { "nemo", "\U000f024b" },
-		{ "gimp", "\U000f03d8" }, { "obs", "\U000f0567" }, { "libreoffice", "\U000f0219" },
-	};
-	char low[300];
-	snprintf(low, sizeof low, "%s %s", id, icon ? icon : "");
-	for (char *p = low; *p; p++) *p = tolower((unsigned char)*p);
-	for (size_t i = 0; i < LENGTH(map); i++)
-		if (strstr(low, map[i].key)) return map[i].glyph;
-	return "\U000f05af";	/* generic window */
-}
-
 /* Resolve name, glyph and icon (at the current font height) into a cache slot */
 static void
 app_fill(AppInfo *a, const char *id)
@@ -649,8 +639,9 @@ app_fill(AppInfo *a, const char *id)
 		probed = true;
 	}
 	a->icon = path ? NULL : icon_load(icon, font->height);
+	const char *glyph = vanta_app_glyph(id, icon);
 	if (a->icon) snprintf(a->text, sizeof a->text, "%s", name);
-	else snprintf(a->text, sizeof a->text, "%s  %s", app_glyph(id, icon), name);
+	else snprintf(a->text, sizeof a->text, "%s  %s", glyph ? glyph : "\U000f05af" /* generic window */, name);
 }
 
 static AppInfo *
@@ -920,6 +911,163 @@ draw_vertical(Bar *bar, uint32_t *data, int W, int H, pixman_image_t *fg, pixman
 	}
 }
 
+/* Guirnalda en el borde que mira a la pantalla. Va antes que el texto y las
+ * pastillas, así nunca los tapa */
+static void
+draw_lights(Bar *bar, uint32_t *data, int W, int H)
+{
+	static const pixman_color_t bulb[] = {
+		{ 0xf0f0, 0x4040, 0x4a4a, 0xffff }, { 0xf2f2, 0xc1c1, 0x4e4e, 0xffff },
+		{ 0x4c4c, 0xc2c2, 0x7474, 0xffff }, { 0xf5f5, 0xecec, 0xd9d9, 0xffff },
+	};
+	static const pixman_color_t wire = { 0x2a2a, 0x6e6e, 0x4444, 0xffff };
+	const int s = buffer_scale, v = is_vertical(bar);
+	const int len = v ? H : W, end = corner_radius * s + 4 * s;
+	const int n = (len - 2 * end) / (22 * s);
+	if (n < 1)
+		return;
+	const int gap = (len - 2 * end) / n;
+	/* barra vertical: junto a un texto que la llena (100%) no van foquitos */
+	VItem it[MAX_VITEMS];
+	const int ni = v ? vertical_layout(bar, it) : 0;
+
+	/* (u, d): u a lo largo de la barra, d hacia dentro desde el borde interior */
+#define LBOX(u, d, lu, ld, rad, c) do {						\
+	int d_ = bar->pos == PosTop ? H - (d) - (ld) : bar->pos == PosLeft ? W - (d) - (ld) : (d); \
+	if (v) blend_rrect(data, W, H, d_, (u), (ld), (lu), (rad), (c));		\
+	else blend_rrect(data, W, H, (u), d_, (lu), (ld), (rad), (c));		\
+} while (0)
+
+	for (int i = 0; i <= n; i++) {
+		int u = end + i * gap;
+		bool wide = false;
+		for (int k = 0; k < ni && !wide; k++)
+			wide = (it[k].kind == VStatus || it[k].kind == VCenter) && u + 4 * s > it[k].y
+				&& u - 4 * s < it[k].y + it[k].h && line_width(it[k].font, it[k].text) > (uint32_t)(W - 16 * s);
+		if (wide)
+			continue;
+		/* el cable cuelga un poco entre foco y foco */
+		if (i < n)
+			for (int k = 0; k < 4; k++)
+				LBOX(u + k * gap / 4, k == 0 || k == 3 ? 6 * s : 5 * s, (k + 1) * gap / 4 - k * gap / 4, s, 0, &wire);
+		const pixman_color_t *c = &bulb[i % 4];
+		bool lit = lights_still || i % 3 != (int)(lights_phase % 3);
+		pixman_color_t body = *c, glow = *c;
+		if (!lit) {
+			body.red /= 2; body.green /= 2; body.blue /= 2;
+		} else {
+			glow.alpha = 0x3000;
+			LBOX(u - 5 * s, 0, 10 * s, 8 * s, 4 * s, &glow);
+		}
+		LBOX(u - 1 * s, 5 * s, 3 * s, 2 * s, 0, &wire);		/* casquillo */
+		LBOX(u - 2 * s, s, 5 * s, 5 * s, 5 * s / 2, &body);
+	}
+#undef LBOX
+}
+
+static void
+lights_frame_done(void *data, struct wl_callback *cb, uint32_t time)
+{
+	wl_callback_destroy(cb);
+	((Bar *)data)->lights_cb = NULL;
+}
+
+static const struct wl_callback_listener lights_frame_listener = {
+	.done = lights_frame_done,
+};
+
+static void
+lights_drop(Bar *bar)
+{
+	if (bar->lights_cb)
+		wl_callback_destroy(bar->lights_cb);
+	bar->lights_cb = NULL;
+}
+
+static uint64_t
+now_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000ull + t.tv_nsec / 1000000;
+}
+
+/* A battery of the machine is discharging (mice and headsets do not count) */
+static bool
+on_battery(void)
+{
+	const char *root = getenv("VANTA_SYSROOT");	/* tests */
+	char base[300], path[600], v[32];
+	DIR *dir;
+	struct dirent *e;
+	bool yes = false;
+	snprintf(base, sizeof base, "%s/sys/class/power_supply", root ? root : "");
+	if (!(dir = opendir(base)))
+		return false;
+	while (!yes && (e = readdir(dir))) {
+		static const char *file[] = { "scope", "status" };
+		for (int i = 0; i < 2; i++) {
+			snprintf(path, sizeof path, "%s/%s/%s", base, e->d_name, file[i]);
+			FILE *f = fopen(path, "r");
+			if (!f)
+				continue;
+			if (!fgets(v, sizeof v, f))
+				*v = '\0';
+			fclose(f);
+			if (i == 0 && !strncmp(v, "Device", 6))
+				break;
+			if (i == 1 && !strncmp(v, "Discharging", 11))
+				yes = true;
+		}
+	}
+	closedir(dir);
+	return yes;
+}
+
+/* How long the loop may sleep; NULL = until something happens (lights off).
+ * Advances the blink when it is due. */
+static struct timeval *
+lights_tick(struct timeval *tv)
+{
+	if (!lights)
+		return NULL;
+	const uint64_t now = now_ms();
+	Bar *bar;
+	if (now >= lights_bat_at) {
+		lights_bat_at = now + 10000;
+		bool still = on_battery();
+		if (still != lights_still) {
+			lights_still = still;
+			wl_list_for_each(bar, &bar_list, link)
+				bar->redraw = true;
+		}
+	}
+	uint64_t wake = lights_bat_at;
+	if (!lights_still) {
+		bool seen = false;
+		wl_list_for_each(bar, &bar_list, link)
+			if (!bar->hidden && bar->configured && !bar->lights_cb)
+				seen = true;
+		if (seen && now >= lights_at) {
+			lights_phase++;
+			lights_at = now + LIGHTS_MS;
+			wl_list_for_each(bar, &bar_list, link) {
+				if (bar->hidden || !bar->configured || bar->lights_cb)
+					continue;
+				bar->lights_cb = wl_surface_frame(bar->wl_surface);
+				wl_callback_add_listener(bar->lights_cb, &lights_frame_listener, bar);
+				bar->lights_step = !bar->redraw;
+				bar->redraw = true;
+			}
+		}
+		if (seen && lights_at < wake)
+			wake = lights_at;
+	}
+	const uint64_t ms = wake > now ? wake - now : 0;
+	*tv = (struct timeval){ .tv_sec = ms / 1000, .tv_usec = ms % 1000 * 1000 };
+	return tv;
+}
+
 static int
 draw_frame(Bar *bar)
 {
@@ -946,6 +1094,8 @@ draw_frame(Bar *bar)
 	/* Bar body: one rounded, translucent rectangle */
 	memset(data, 0, bar->bufsize);
 	blend_rrect(data, W, H, 0, 0, W, H, corner_radius * s, &bar_bg_color);
+	if (lights)
+		draw_lights(bar, data, W, H);
 
 	pixman_image_t *final = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, data, W * 4);
 	pixman_image_t *foreground = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
@@ -1040,7 +1190,15 @@ compose:
 
 	wl_surface_set_buffer_scale(bar->wl_surface, buffer_scale);
 	wl_surface_attach(bar->wl_surface, buffer, 0, 0);
-	wl_surface_damage_buffer(bar->wl_surface, 0, 0, W, H);
+	if (bar->lights_step) {	/* solo la franja de los foquitos */
+		const int t = 9 * s;
+		if (is_vertical(bar))
+			wl_surface_damage_buffer(bar->wl_surface, bar->pos == PosLeft ? W - t : 0, 0, t, H);
+		else
+			wl_surface_damage_buffer(bar->wl_surface, 0, bar->pos == PosTop ? H - t : 0, W, t);
+		bar->lights_step = false;
+	} else
+		wl_surface_damage_buffer(bar->wl_surface, 0, 0, W, H);
 	wl_surface_commit(bar->wl_surface);
 
 	return 0;
@@ -1494,6 +1652,7 @@ show_bar(Bar *bar)
 static void
 hide_bar(Bar *bar)
 {
+	lights_drop(bar);
 	zwlr_layer_surface_v1_destroy(bar->layer_surface);
 	wl_surface_destroy(bar->wl_surface);
 
@@ -1769,6 +1928,7 @@ teardown_bar(Bar *bar)
 		zdwl_ipc_output_v2_destroy(bar->dwl_wm_output);
 	if (bar->xdg_output_name)
 		free(bar->xdg_output_name);
+	lights_drop(bar);
 	if (!bar->hidden) {
 		zwlr_layer_surface_v1_destroy(bar->layer_surface);
 		wl_surface_destroy(bar->wl_surface);
@@ -2250,6 +2410,17 @@ read_socket(void)
 			if (!strcmp(name, map[i].n) && parse_color(val, map[i].c) == 0)
 				wl_list_for_each(bar, &bar_list, link)
 					bar->redraw = true;
+	} else if (!strcmp(wordbeg, "lights")) {
+		bool on = !strncmp(wordend, "on", 2);
+		if (on != lights) {
+			lights = on;
+			lights_at = lights_bat_at = 0;
+			lights_still = false;
+			wl_list_for_each(bar, &bar_list, link) {
+				lights_drop(bar);
+				bar->redraw = true;
+			}
+		}
 	} else if (!strcmp(wordbeg, "show")) {
 		if (all) {
 			wl_list_for_each(bar, &bar_list, link)
@@ -2296,6 +2467,19 @@ read_socket(void)
 static void apply_scale(void);
 
 static void
+redraw_bars(void)
+{
+	Bar *bar;
+	wl_list_for_each(bar, &bar_list, link) {
+		if (bar->redraw) {
+			if (!bar->hidden && bar->configured)
+				draw_frame(bar);
+			bar->redraw = false;
+		}
+	}
+}
+
+static void
 event_loop(void)
 {
 	int wl_fd = wl_display_get_fd(display);
@@ -2309,9 +2493,11 @@ event_loop(void)
 			FD_SET(STDIN_FILENO, &rfds);
 
 		apply_scale();
+		struct timeval tv, *wait = lights_tick(&tv);
+		redraw_bars();
 		wl_display_flush(display);
 
-		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, NULL) == -1) {
+		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, wait) == -1) {
 			if (errno == EINTR)
 				continue;
 			else
@@ -2325,15 +2511,6 @@ event_loop(void)
 			read_socket();
 		if (!ipc && FD_ISSET(STDIN_FILENO, &rfds))
 			read_stdin();
-		
-		Bar *bar;
-		wl_list_for_each(bar, &bar_list, link) {
-			if (bar->redraw) {
-				if (!bar->hidden && bar->configured)
-					draw_frame(bar);
-				bar->redraw = false;
-			}
-		}
 	}
 }
 
@@ -2550,6 +2727,13 @@ main(int argc, char **argv)
 			snprintf(data, sizeof data, "%s %s", argv[i + 2], argv[i + 3]);
 			client_send_command(&sock_address, argv[i + 1], "color", data, target_socket);
 			return 0;
+		} else if (!strcmp(argv[i], "-lights")) {
+			if (i + 2 >= argc)
+				DIE("Option -lights requires an output and on or off");
+			client_send_command(&sock_address, argv[i + 1], "lights", argv[i + 2], target_socket);
+			return 0;
+		} else if (!strcmp(argv[i], "-xmas-lights")) {
+			lights = true;
 		} else if (!strcmp(argv[i], "-center")) {
 			if (++i + 1 >= argc)
 				DIE("Option -center requires two arguments");

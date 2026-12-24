@@ -17,8 +17,8 @@
 #define CW (WIN_W - CX - 36)
 #define TOP 92
 #define ROW 56
-#define VERSION "0.9"
-#define VERSION_NAME "Horizonte"
+#define VERSION "0.9.1"
+#define VERSION_NAME "Nochebuena"
 
 enum { T_USER, T_GENERAL, T_APPS, T_KEYS, T_LOOK, T_SCREENS, T_SYSTEM, T_DEPS, T_CREDITS, T_COUNT };
 
@@ -100,7 +100,7 @@ extern S s;
 extern int cy;		/* running y inside the scrolled content */
 
 /* s.has[] */
-enum { H_NMCLI, H_BT, H_SUNSET, H_MAKO, H_IDLE, H_LOCK, H_WLPASTE, H_GIT, H_RANDR, H_GRIM, H_SLURP };
+enum { H_NMCLI, H_BT, H_SUNSET, H_MAKO, H_IDLE, H_LOCK, H_WLPASTE, H_GIT, H_RANDR, H_GRIM, H_SLURP, H_TRAY };
 
 /* Guardar sin dejar a medias: temporal junto al destino y rename. Si el destino
  * es un enlace (dotfiles) se escribe el archivo al que apunta, sin romperlo.

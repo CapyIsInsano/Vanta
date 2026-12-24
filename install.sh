@@ -18,7 +18,7 @@ writable() {
 	[ -w "$d" ]
 }
 SUDO=
-if ! writable "$PREFIX/bin" || ! writable "$PREFIX/share/vanta"; then
+if ! writable "$PREFIX/bin" || ! writable "$PREFIX/share/vanta" || ! writable "$PREFIX/share/icons"; then
 	if command -v sudo >/dev/null; then SUDO=sudo
 	elif command -v doas >/dev/null; then SUDO=doas
 	else
@@ -67,6 +67,9 @@ if [ -n "$opt" ]; then
 	fi
 fi
 
+pkg-config --exists dbus-1 2>/dev/null ||
+	say "Opcional: sin D-Bus (sys-apps/dbus; en otras distros, DEPENDENCIAS.md) no se compila la bandeja del sistema."
+
 # --- barra (dwlb parcheado) --------------------------------------------
 say "Compilando la barra (dwlb + parche Vanta)"
 make -C "$REPO_DIR/bar/dwlb" clean >/dev/null
@@ -92,6 +95,9 @@ done
 
 $SUDO install -D -m 0644 "$REPO_DIR/share/emoji.txt" "$PREFIX/share/vanta/emoji.txt"
 $SUDO install -D -m 0644 -t "$PREFIX/share/vanta" "$REPO_DIR/CHANGELOG.md"
+$SUDO install -D -m 0644 -t "$PREFIX/share/vanta/logo" "$REPO_DIR"/share/logo/*.png
+# icono «vanta» del lanzador (hicolor: lo ve cualquier tema de iconos)
+$SUDO install -D -m 0644 "$REPO_DIR/share/logo/icono.png" "$PREFIX/share/icons/hicolor/512x512/apps/vanta.png"
 # hasta la 0.8.1 los logos iban sueltos aquí; ahora los instala ui/Makefile en distros/logos
 $SUDO rm -f "$PREFIX"/share/vanta/distros/*.png
 # nombre viejo de vanta-dwl (0.2)

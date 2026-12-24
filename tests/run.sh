@@ -463,6 +463,7 @@ res "vanta-idle: en pausa no bloquea ni apaga, pero sí antes de suspender" "$m"
 
 # vanta-bright, con un monitor DDC de mentira
 falso ddcutil "case \"\$*\" in
+	detect*) cat '$T/detect' 2>/dev/null ;;
 	*getvcp*) [ -e '$T/sin_ddc' ] && exit 1; echo \"VCP 10 C \$(cat '$T/cur') \$(cat '$T/max')\" ;;
 	*setvcp*) echo \"ddcutil \$*\" >> '$REG' ;;
 esac"
@@ -506,6 +507,27 @@ if hay flock; then
 else
 	omitida "vanta-bright: teclas a la vez" "no hay flock"
 fi
+
+# la salida real de un portátil con un monitor: el panel sale como "Invalid display"
+monitor 40 100
+printf '%s\n' 'Display 1' '   I2C bus:          /dev/i2c-12' '   DRM connector:    card0-HDMI-A-1' \
+	'   drm_connector_id: 614' '   Monitor:          MSI:MAG 274F:CE4H045401137' '' 'Invalid display' \
+	'   I2C bus:          /dev/i2c-16' '   DRM connector:    card0-eDP-1' '   drm_connector_id: 592' \
+	'   Monitor:          BOE::' > "$T/detect"
+tab=$(printf '\t') bueno="1${tab}HDMI-A-1${tab}MAG 274F"
+m=
+brillo detect > "$T/out" 2> "$T/err"
+[ "$(cat "$T/out")" = "$bueno" ] || m="detect dio: $(una "$T/out") $(una "$T/err")"
+# la caché mala de antes, con un valor guardado de cuando apuntaba a otro monitor
+printf '1\teDP-1\tBOE::\n' > "$XDG_RUNTIME_DIR/vanta-ddc"
+printf '1\t90\t100\n' > "$XDG_RUNTIME_DIR/vanta-ddc-values"
+brillo list 2>/dev/null | grep '^ddc:' > "$T/out"
+[ "$(cat "$T/out")" = "ddc:1${tab}MAG 274F${tab}40${tab}HDMI-A-1" ] || m="$m; list con la caché vieja dio: $(una "$T/out")"
+echo HDMI-A-1 > "$XDG_RUNTIME_DIR/vanta-selmon"
+brillo up > /dev/null 2>&1; sleep 0.3
+[ "$(guardado)" = 45 ] || m="$m; la tecla no fue al monitor enfocado"
+rm -f "$XDG_RUNTIME_DIR/vanta-selmon" "$T/detect"
+res "vanta-bright: el panel inválido no le quita el sitio al monitor externo" "$m"
 
 # vanta-launcher
 P="$T/pre fijo"
@@ -730,7 +752,150 @@ for x in 'exit 1' ':'; do	# falla tar; falla cp (tar no sacó nada)
 done
 res "install.sh: si falla la fuente de iconos, avisa y sigue" "$m"
 
-# --- i) monitores ----------------------------------------------------------
+# --- i) bandeja ------------------------------------------------------------
+sh "$ROOT/tests/tray.sh" || falla "tests/tray.sh" "terminó con error"
+
+# vanta-theme season: el tema navidad en diciembre (fecha de mentira)
+for x in dwlb vanta-status vanta-snow makoctl; do falso "$x" ':'; done
+falso pgrep 'exit 1'
+falso sleep ':'		# el aviso espera a mako
+SF=$XDG_STATE_HOME/vanta/navidad
+tema() { PATH="$F:$ROOT/bin:$PATH" sh "$ROOT/bin/vanta-theme" "$@" > "$T/out" 2>&1; }
+dia() { VANTA_DATE=$1 tema season || m="$m [$1: $(una "$T/out")]"; }
+es() { [ "$(lee THEME)" = "$1" ] || m="$m [$2: THEME=$(lee THEME)]"; }
+colores() { for k in THEME BAR_BG BAR_FG BAR_DIM BAR_ACCENT BAR_ACCENT_FG BAR_WARN BAR_LINE; do printf '%s ' "$(lee $k)"; done; }
+de_cero() { # un tema propio, con alfa y línea
+	nueva; limpio; rm -f "$SF"
+	echo "THEME=custom BAR_BG=11223344 BAR_FG=aabbcc BAR_DIM=778899 BAR_ACCENT=ff8800 BAR_ACCENT_FG=000000 BAR_WARN=ffee00 BAR_LINE=334455" | tr ' ' '\n' >> "$C"
+	antes=$(colores)
+}
+
+m=; de_cero
+dia 2026-11-30; es custom noviembre
+dia 2026-12-01; es navidad diciembre
+dia 2026-12-02; dia 2026-12-31; es navidad "segunda entrada"
+command sleep 1
+[ "$(grep -c '^vanta-notify ' "$REG")" = 1 ] || m="$m [avisos: $(grep -c '^vanta-notify ' "$REG")]"
+grep -q '^# mi config' "$C" && grep -q '^COLOR=rojo          # el color' "$C" || m="$m [se perdió algo del conf]"
+dia 2027-01-01
+[ "$(colores)" = "$antes" ] || m="$m [enero: $(colores)]"
+res "navidad: se pone una vez en diciembre y en enero vuelve tu tema tal cual" "$m"
+
+m=; de_cero
+dia 2026-12-10
+tema set nord || m="$m [set: $(una "$T/out")]"
+dia 2026-12-11; es nord "no se repone"
+dia 2027-01-02; es nord enero
+dia 2027-12-01; es navidad "al año siguiente"
+dia 2028-01-01; es nord "vuelve al elegido"
+res "navidad: si eliges otro en diciembre se respeta ese año" "$m"
+
+m=; de_cero
+dia 2026-12-10; tema set navidad; dia 2027-01-01; es navidad "puesto a mano"
+tema set navidad; dia 2027-06-01; es navidad junio
+de_cero; VANTA_DATE=2026-12-05 tema set bosque; dia 2026-12-06; es bosque "elegido antes de ponerse"
+res "navidad: elegido a mano no se quita" "$m"
+
+m=; de_cero; echo NAVIDAD_AUTO=0 >> "$C"
+dia 2026-12-01; es custom apagado
+[ "$(colores)" = "$antes" ] || m="$m [cambió colores]"
+dicho '^vanta-notify ' && m="$m [avisó]"
+vconf set NAVIDAD_AUTO 1; dia 2026-12-02; es navidad "encendido después"
+vconf set NAVIDAD_AUTO 0; dia 2026-12-03; es navidad "apagar no cambia el puesto"
+dia 2027-01-01; es custom "vuelve aunque esté apagado"
+res "navidad: con el interruptor apagado no se pone" "$m"
+
+m=; de_cero
+dia 2026-12-15; dia 2027-03-10
+[ "$(colores)" = "$antes" ] || m="$m [marzo: $(colores)]"
+dia 2027-12-01; es navidad "dic 2027"
+de_cero; dia 2026-12-15; dia 2027-12-20; es navidad "apagado todo un año"
+dia 2028-01-05
+[ "$(colores)" = "$antes" ] || m="$m [tras un año: $(colores)]"
+res "navidad: equipo apagado al cambiar de mes o de año" "$m"
+
+m=; de_cero
+dia 2026-12-15; vconf set BAR_ACCENT 123456; dia 2027-01-01
+es navidad "colores tocados a mano"; [ "$(lee BAR_ACCENT)" = 123456 ] || m="$m [se perdió el acento]"
+de_cero; dia 2026-12-15; vconf set BAR_BG 0b1a1299; dia 2027-01-01; es custom "solo la opacidad"
+res "navidad: lo editado a mano no se pierde" "$m"
+
+# el fondo de navidad, con el vanta-wallpaper de verdad y un swaybg de mentira
+cp "$F/vanta-wallpaper" "$T/wallpaper.falso"
+falso vanta-wallpaper "echo \"vanta-wallpaper \$*\" >> '$REG'; exec sh '$ROOT/bin/vanta-wallpaper' \"\$@\""
+falso swaybg ':'
+falso mpvpaper ':'
+W="$HOME/Pictures/Wallpapers"
+NAV="$W/vanta-navidad2.png" MIO="$W/mi \"fondo\" de it's  .png"
+con_fondo() { # tema propio y un fondo tuyo
+	de_cero; rm -rf "$W"; mkdir -p "$W"
+	: > "$NAV"; : > "$MIO"; : > "$W/otro.png"; : > "$W/vanta-rojo.png"
+	vconf set WALLPAPER "$MIO" WALL_MODE fit; limpio
+}
+vivo() { WAYLAND_DISPLAY=prueba tema "$@" || m="$m [$*: $(una "$T/out")]"; }
+vdia() { VANTA_DATE=$1 vivo season; }
+fondo() { [ "$(leer WALLPAPER)" = "${1}x" ] || m="$m [$2: WALLPAPER=$(lee WALLPAPER)]"; }
+puestos() { grep -c '^vanta-wallpaper set ' "$REG"; }
+
+m=; con_fondo
+vdia 2026-12-01; fondo "$NAV" diciembre
+vdia 2026-12-02; [ "$(puestos)" = 1 ] || m="$m [se puso $(puestos) veces]"
+vdia 2027-01-01; fondo "$MIO" enero
+[ "$(lee WALL_MODE)" = fit ] || m="$m [cambió el modo: $(lee WALL_MODE)]"
+res "navidad: pone su fondo y en enero vuelve el tuyo (ruta con espacios y comillas)" "$m"
+
+m=; con_fondo
+VANTA_DATE=2026-12-01 vivo season start; fondo "$NAV" "al entrar"
+VANTA_DATE=2027-01-01 vivo season start; fondo "$MIO" "al entrar en enero"
+[ "$(puestos)" = 0 ] || m="$m [al entrar lo pintó, y luego restore otra vez]"
+res "navidad: al entrar solo anota el fondo (lo pinta restore)" "$m"
+
+m=; con_fondo
+vdia 2026-12-01; vconf set WALLPAPER "$W/otro.png"; vdia 2027-01-01; fondo "$W/otro.png" enero
+es custom enero
+res "navidad: si cambiaste el fondo se respeta" "$m"
+
+m=; con_fondo; rm "$NAV"
+vdia 2026-12-01; es navidad "sin archivo"; fondo "$MIO" "sin archivo"
+vdia 2027-01-01; fondo "$MIO" "sin archivo, enero"
+con_fondo; : > "$W/vanta-vanta-navidad2.png"
+vdia 2026-12-01; fondo "$W/vanta-vanta-navidad2.png" "choque de nombre"
+res "navidad: sin su archivo no toca el fondo" "$m"
+
+m=; con_fondo
+vdia 2026-12-01; VANTA_DATE=2026-12-10 vivo set nord; fondo "$MIO" "otro tema"
+con_fondo; vdia 2026-12-01; VANTA_DATE=2026-12-10 vivo custom 111111 eeeeee 888888 ff0000; fondo "$MIO" personalizado
+con_fondo; vdia 2026-12-01; vconf set THEME nord; vdia 2026-12-02; fondo "$MIO" "tema a mano en el conf"
+res "navidad: al elegir otro tema en diciembre vuelve tu fondo" "$m"
+
+m=; con_fondo
+VANTA_DATE=2026-12-10 vivo set navidad; fondo "$MIO" "elegido a mano"
+con_fondo; vdia 2026-12-01; VANTA_DATE=2026-12-10 vivo set navidad; fondo "$NAV" fijada
+vdia 2027-01-01; fondo "$NAV" "fijada, enero"; es navidad enero
+res "navidad: a mano no cambia el fondo; fijarla lo deja puesto" "$m"
+
+m=; con_fondo
+vdia 2026-12-01; rm "$MIO"; vdia 2027-01-01; fondo "$W/vanta-rojo.png" "el tuyo ya no existe"
+con_fondo; rm "$W/vanta-rojo.png"; vdia 2026-12-01; rm "$MIO"; vdia 2027-01-01; fondo "$NAV" "no hay a cuál volver"
+con_fondo; vconf set WALLPAPER ""; vdia 2026-12-01; fondo "$NAV" "sin fondo antes"
+vdia 2027-01-01; fondo "" "vuelve a vacío"
+res "navidad: fondo anterior borrado o vacío" "$m"
+
+m=; con_fondo
+vdia 2026-12-01; head -n 11 "$SF" > "$SF.v" && mv "$SF.v" "$SF"	# estado sin los campos del fondo
+vdia 2027-01-01; es custom "estado viejo"; fondo "$NAV" "estado viejo"
+[ "$(colores)" = "$antes" ] || m="$m [colores: $(colores)]"
+res "navidad: un estado sin los campos del fondo no rompe nada" "$m"
+cp "$T/wallpaper.falso" "$F/vanta-wallpaper"
+rm -f "$F/swaybg" "$F/mpvpaper"
+
+m=; rm -rf "$W"; mkdir -p "$W"; nueva
+sh -c 'PATH="$1:$PATH" exec sh "$1/vanta-wallpaper" install "$2"' x "$ROOT/bin" "$ROOT/wallpapers" > "$T/out" 2>&1 || m="$(una "$T/out")"
+[ "$(lee WALLPAPER)" = "$W/vanta-rojo.png" ] || m="$m [WALLPAPER=$(lee WALLPAPER)]"
+res "fondos: el de fábrica es vanta-rojo.png" "$m"
+rm -f "$F/sleep" "$F/pgrep" "$F/dwlb" "$F/vanta-status" "$F/vanta-snow" "$F/makoctl"
+
+# --- j) monitores ----------------------------------------------------------
 if [ -f "$ROOT/tests/monitors.sh" ]; then
 	sh "$ROOT/tests/monitors.sh" || falla "tests/monitors.sh" "terminó con error"
 fi

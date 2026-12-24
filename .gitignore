@@ -16,6 +16,9 @@ ui/vanta-overview
 ui/vanta-distros
 ui/vanta-outputs
 ui/vanta-dpms
+ui/vanta-tray
+ui/vanta-tray-menu
+ui/vanta-snow
 ui/distros.txt
 ui/*.o
 ui/*-protocol.[ch]

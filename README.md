@@ -1,10 +1,12 @@
 <div align="center">
 
+<img src="share/logo/icono.png" alt="Logo de Vanta" width="180">
+
 # Vanta
 
 **Escritorio ultraligero para dwl. Todo en C y sh, sin GTK ni Qt.**
 
-Versión 0.9 · *Horizonte* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
+Versión 0.9.1 · *Nochebuena* · [Cambios](CHANGELOG.md) · [Dependencias](DEPENDENCIAS.md)
 
 ![escritorio](docs/escritorio.png)
 
@@ -42,6 +44,7 @@ Flotante y redondeada, con tus tags, la app enfocada, la hora o tu distro al cen
 | Dónde | Clic | Clic derecho o rueda |
 |---|---|---|
 | Centro | Horizonte (día, calendario y clima), o el menú del sistema si está tu distro | Cambia entre hora y distro |
+| Programas en segundo plano (Steam, Discord…) | Abre el programa; con más de 5, el icono de más abre la lista | Su menú · rueda (clic medio): acción secundaria |
 | Campana | Historial, no molestar | |
 | Temporizador | Vanta Modules | |
 | Batería | Brillo de cada monitor, perfil de energía | |
@@ -136,9 +139,10 @@ Nueve pestañas: usuario, general, apps por defecto, atajos, apariencia, pantall
 
 ### Y además
 
-- **Temas:** vanta, violeta, noche, catppuccin, nord, gruvbox, rosa, bosque y claro, o los colores que quieras. Cambian todo al instante.
+- **Temas:** vanta, violeta, noche, catppuccin, nord, gruvbox, rosa, bosque, claro y navidad, o los colores que quieras. Cambian todo al instante.
+- **Navidad:** el tema navidad pone foquitos en la barra, nieve en el escritorio (se detiene con batería) y en el lanzador. En diciembre se pone solo, con su propio fondo, y en enero vuelven tu tema y tu fondo; si eliges otro, se respeta. Se apaga en Ajustes > Apariencia.
 - **Notificaciones** con historial y no molestar, y avisos de batería baja.
-- **Fondos** de imagen y de video, con diez incluidos.
+- **Fondos** de imagen y de video, con once incluidos.
 - **Capturas** de un área o de toda la pantalla, **bloqueo** y **brillo** también en monitores externos.
 - **Temporizador:** `vanta-timer 25`, o desde Vanta Modules.
 
@@ -182,9 +186,10 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 | `vanta-distros` | Mapa de distros |
 | `vanta-timer MINUTOS\|toggle\|stop\|status` | Temporizador (`90s` para segundos) |
 | `vanta-popup wifi\|volume\|battery\|bluetooth\|calendar\|power\|notif\|system` | Menús de la barra |
+| `vanta-tray [start\|quit\|activate N\|secondary N\|menu N]` | Bandeja del sistema: los programas en segundo plano, en la barra |
 | `vanta-widgets [edit\|stop\|restart]` | Widgets y su editor |
 | `vanta-weather set "Ciudad"\|update` | Clima |
-| `vanta-theme list\|set TEMA\|custom …\|apply` | Temas |
+| `vanta-theme list\|set TEMA\|custom …\|apply\|season` | Temas (`season`: el de Navidad en diciembre) |
 | `vanta-wallpaper set RUTA\|random\|pick\|restore\|install DIR` | Fondos |
 | `vanta-notify [-u nivel] TÍTULO [TEXTO]` · `mute toggle` · `history` · `clear` | Notificaciones |
 | `vanta-bright list\|set ID %\|up\|down` | Brillo por monitor |
@@ -212,7 +217,7 @@ Todo está en `~/.config/vanta/vanta.conf`, con un comentario en cada línea. Aj
 - `ui/`: las ventanas. Comparten una biblioteca pequeña (`ui.h`) sobre wlr-layer-shell, pixman, fcft y xkbcommon. Solo se redibuja cuando mueves el mouse, tecleas o cambia un dato.
 - `bin/`: scripts de sh POSIX.
 - `tests/run.sh`: pruebas rápidas en una carpeta temporal. No tocan tu config ni tu sesión.
-- Los menús, el lanzador y los ajustes no dejan procesos al cerrarse. Siempre abiertos quedan la barra, su script y, si los usas, los widgets.
+- Los menús, el lanzador y los ajustes no dejan procesos al cerrarse. Siempre abiertos quedan la barra, su script y, si los usas, la bandeja (`vanta-tray`, dormida en el bus) y los widgets.
 - Las ventanas de dwl no llevan esquinas redondeadas a propósito: haría falta SceneFX, que cambia el motor de dibujo y pesa más.
 
 </details>
@@ -226,4 +231,4 @@ GPL-3.0, igual que dwlb. Lo que viene de otros:
 - Logos: [Font Logos](https://github.com/Lukas-W/font-logos) y Nerd Fonts, [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme) (GPL-3.0), [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0), [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons), [Quickemu Icons](https://github.com/quickemu-project/quickemu-icons), [distro-grub-themes](https://github.com/AdisonCavani/distro-grub-themes), [Numix Circle](https://github.com/numixproject/numix-icon-theme-circle) (GPL-3.0), [Kora](https://github.com/bikass/kora), [homelab-svg-assets](https://github.com/loganmarchione/homelab-svg-assets), el arte ASCII de [fastfetch](https://github.com/fastfetch-cli/fastfetch) (MIT) y los repositorios de Bazzite, Edubuntu, GoboLinux, Grml, Rhino, Slax, SliTaz, Whonix y Clear Linux. Cada logo y nombre es de su proyecto; el detalle está en [`distros/FUENTES.md`](distros/FUENTES.md).
 - El árbol de distros sale en su mayoría de [Linux Distribution Timeline](https://github.com/FabioLolix/LinuxTimeline). El estado, de [Distroware](https://gitlab.com/distroware/distroware.gitlab.io), Wikipedia, DistroWatch y la fecha del último cambio en cada proyecto.
 - Nombres de GPU: base pci.ids (BSD-3-Clause o GPL-2.0+). Clima: Open-Meteo.com (CC BY 4.0).
-- Las imágenes de `wallpapers/` son de sus autores y no están bajo la GPL.
+- Logo y fondos: el logo de Vanta y los `vanta-*` de `wallpapers/` los hizo [Capy](https://github.com/CapyIsInsano), el autor de Vanta. Los otros tres salieron de [wallhaven.cc](https://wallhaven.cc), son de sus autores y no están bajo la GPL.

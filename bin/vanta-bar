@@ -6,7 +6,7 @@ BAR_FONT='sans:size=11,Symbols Nerd Font:size=11'
 BAR_CENTER_FONT='sans:size=14:weight=bold,Symbols Nerd Font:size=14'
 BAR_MARGIN_TOP=8 BAR_MARGIN_SIDE=10 BAR_RADIUS=12 BAR_CENTER_LINES=140
 BAR_HIDE_VACANT=1 BAR_POSITION= BAR_BOTTOM=0 BAR_TITLE=app ICON_THEME=
-BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff BAR_WARN=f2a65a BAR_LINE=
+BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff BAR_WARN=f2a65a BAR_LINE= THEME=
 [ -r "$CONF" ] && . "$CONF"
 [ -n "${XDG_RUNTIME_DIR:-}" ] || { echo "vanta-bar: falta XDG_RUNTIME_DIR (lo pone elogind, systemd o tu sesión)" >&2; exit 1; }
 
@@ -22,6 +22,7 @@ case $BAR_POSITION in
 	top|bottom|left|right) set -- "$@" -position "$BAR_POSITION" ;;
 	*) [ "$BAR_BOTTOM" = 1 ] && set -- "$@" -position bottom ;;   # configs de antes de la 0.8
 esac
+[ "$THEME" = navidad ] && set -- "$@" -xmas-lights	# foquitos de Navidad
 # app = icono + nombre de la app (Zen Browser); title = título completo de la ventana
 [ "$BAR_TITLE" = app ] && set -- "$@" -app-title
 [ -n "$ICON_THEME" ] && set -- "$@" -icon-theme "$ICON_THEME"

@@ -410,6 +410,45 @@ ui_blocks(Ui *ui, Rect r, const BlockSeg *seg, int nseg)
 }
 
 void
+ui_panel(Ui *ui, Rect r, const char *title, bool hot, const char *side)
+{
+	const Theme *t = &ui->th;
+	ui_rect(ui, r, 0, ui_alpha(t->accent, hot ? 0x14 : 0x08));
+	ui_rect(ui, R(r.x, r.y, r.w, UI_HEAD), 0, ui_alpha(t->accent, hot ? 0x30 : 0x1a));
+	ui_rect(ui, R(r.x, r.y, 1, r.h), 0, ui_alpha(t->accent, 0x30));
+	ui_rect(ui, R(r.x + r.w - 1, r.y, 1, r.h), 0, ui_alpha(t->accent, 0x30));
+	ui_rect(ui, R(r.x, r.y + UI_HEAD, r.w, 2), 0, ui_alpha(t->accent, 0xa0));
+	ui_rect(ui, R(r.x, r.y + r.h - 1, r.w, 1), 0, ui_alpha(t->accent, 0xa0));
+	ui_text_in(ui, ui->font_small, R(r.x + 14, r.y, r.w - 40, UI_HEAD), title, t->accent, -1);
+	if (side) {
+		int used = 14 + ui_text_width(ui->font_small, title) + 12;
+		if (*side) ui_text_in(ui, ui->font_small, R(r.x + used, r.y, r.w - used - 12, UI_HEAD), side, t->dim, 1);
+		return;
+	}
+	float cx = r.x + r.w - 16, cy = r.y + UI_HEAD / 2.0f;
+	ui_poly(ui, (float[]){ cx - 4, cy, cx, cy - 4, cx + 4, cy, cx, cy + 4 }, 4, ui_alpha(t->accent, 0xc0));
+}
+
+/* número de 7 segmentos inclinado; apagados se adivinan, como en un display de verdad */
+void
+ui_digit(Ui *ui, Rect r, int v, uint32_t on, uint32_t off)
+{
+	static const unsigned char seg[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
+	unsigned bits = v < 0 ? 0 : seg[v % 10];
+	float t = r.w * 0.17f, h = t / 2, x0 = r.x + h, x1 = r.x + r.w - h, y0 = r.y + h, y1 = r.y + r.h / 2.0f, y2 = r.y + r.h - h;
+	const float s[7][4] = { { x0, y0, x1, y0 }, { x1, y0, x1, y1 }, { x1, y1, x1, y2 }, { x0, y2, x1, y2 },
+				{ x0, y1, x0, y2 }, { x0, y0, x0, y1 }, { x0, y1, x1, y1 } };
+	for (int i = 0; i < 7; i++) {
+		float ax = s[i][0], ay = s[i][1], bx = s[i][2], by = s[i][3], g = 1.2f;	/* hueco entre segmentos */
+		float flat[] = { ax + g, ay, ax + g + h, ay - h, bx - g - h, ay - h, bx - g, ay, bx - g - h, ay + h, ax + g + h, ay + h };
+		float tall[] = { ax, ay + g, ax + h, ay + g + h, ax + h, by - g - h, ax, by - g, ax - h, by - g - h, ax - h, ay + g + h };
+		float *p = ay == by ? flat : tall;
+		for (int j = 0; j < 12; j += 2) p[j] += (p[j + 1] - y1) * UI_SLANT;
+		ui_poly(ui, p, 6, bits >> i & 1 ? on : off);
+	}
+}
+
+void
 ui_image(Ui *ui, pixman_image_t *src, Rect r)
 {
 	if (!src)

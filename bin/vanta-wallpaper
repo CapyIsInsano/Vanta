@@ -176,7 +176,11 @@ install_walls() { # DIR
 		else echo "Tu selector sigue en $WALL_DIR (WALL_DIR en vanta.conf)."; fi
 	fi
 	# sin fondo elegido todavía: el de Vanta
-	if [ -z "$WALLPAPER" ] && [ -r "$dst/wallhaven-k81k16.png" ]; then vanta-conf set WALLPAPER "$dst/wallhaven-k81k16.png"; fi
+	if [ -z "$WALLPAPER" ]; then
+		for f in "$dst/vanta-vanta-rojo.png" "$dst/vanta-rojo.png"; do	# el primero, si hubo choque de nombre
+			[ -r "$f" ] && { vanta-conf set WALLPAPER "$f"; break; }
+		done
+	fi
 }
 
 case $1 in

@@ -55,11 +55,15 @@ static struct {
 	bool has_bat;
 	int bright, bright_max;
 	char bl_dir[256];
-	struct { char id[16], name[64]; int pct; bool pending; } mons[6];	/* vanta-bright list */
+	/* filas de brillo: la del panel sale ya; las demás, con vanta-bright list */
+	struct { char id[16], name[64], out[32]; int pct; bool pending, held; } mons[6];
 	int nmons;
 	UiJob mon_job;		/* vanta-bright list: buscar monitores puede tardar segundos */
 	int mon_state;		/* 0 nada, 1 leyendo, 2 leído y sin poner */
-	int profile;		/* -1 none */
+	bool mon_asked;		/* se busca una vez: recargar la página no repite */
+	bool prof_on, prof_has[3];	/* POWER_PROFILES y los que tiene el equipo */
+	int profile;		/* el activo, -1 ninguno */
+	const char *prof_note;	/* qué falta para mostrar los botones */
 
 	/* bluetooth */
 	bool bt_on;
@@ -74,6 +78,7 @@ static struct {
 
 static const char *profiles[] = { "power-saver", "balanced", "performance" };
 static const char *profile_names[] = { "Ahorro", "Normal", "Rendimiento" };
+static const char *profile_icons[] = { "\U000f032a", "\U000f05d1", "\U000f04c5" };
 
 static bool
 have(const char *bin)
@@ -217,6 +222,30 @@ load_volume(void)
 	free(buf);
 }
 
+/* solo los perfiles que este equipo ofrece: muchos no traen "performance" */
+static void
+load_profiles(void)
+{
+	s.profile = -1;
+	s.prof_note = NULL;
+	memset(s.prof_has, 0, sizeof s.prof_has);
+	s.prof_on = conf_get_int("POWER_PROFILES", 1);
+	if (!s.prof_on) return;
+	if (!have("powerprofilesctl")) { s.prof_note = "Falta powerprofilesctl (power-profiles-daemon)"; return; }
+	char out[2048];
+	bool any = false;
+	ui_run_cmd("timeout 2 powerprofilesctl list 2>/dev/null", out, sizeof out);
+	/* "* balanced:" o "  power-saver:"; lo demás va más adentro */
+	for (char *line = strtok(out, "\n"); line; line = strtok(NULL, "\n"))
+		for (int i = 0; i < 3 && strlen(line) > 2; i++) {
+			size_t l = strlen(profiles[i]);
+			if (strncmp(line + 2, profiles[i], l) || strcmp(line + 2 + l, ":")) continue;
+			s.prof_has[i] = any = true;
+			if (*line == '*') s.profile = i;
+		}
+	if (!any) s.prof_note = "power-profiles-daemon no contesta";
+}
+
 static void
 load_battery(void)
 {
@@ -277,34 +306,40 @@ load_battery(void)
 	}
 	if (d) closedir(d);
 
+	if (!s.nmons && s.bright_max > 0) {	/* la fila del panel no espera a la lista */
+		snprintf(s.mons[0].id, sizeof s.mons[0].id, "panel");
+		snprintf(s.mons[0].name, sizeof s.mons[0].name, "Pantalla del portátil");
+		s.nmons = 1;
+	}
+	for (int i = 0; i < s.nmons; i++)
+		if (!strcmp(s.mons[i].id, "panel") && !s.mons[i].held) s.mons[i].pct = s.bright;
+
 	/* monitores externos (DDC/CI con ddcutil): uno por fila; sin ddcutil, solo el panel.
 	 * En segundo plano: las filas salen cuando llega la lista (idle) */
-	if (!s.mon_state && have("ddcutil") && ui_job_start(&s.mon_job, "exec vanta-bright list 2>/dev/null", NULL))
+	if (!s.mon_asked && have("ddcutil") && ui_job_start(&s.mon_job, "exec vanta-bright list 2>/dev/null", NULL)) {
+		s.mon_asked = true;
 		s.mon_state = 1;
-
-	s.profile = -1;
-	if (have("powerprofilesctl")) {
-		char out[64];
-		ui_run_cmd("powerprofilesctl get 2>/dev/null", out, sizeof out);
-		for (int i = 0; i < 3; i++) if (!strncmp(out, profiles[i], strlen(profiles[i]))) s.profile = i;
 	}
+
+	load_profiles();
 }
 
+/* sustituye las filas; si no llegó nada, se queda la del panel */
 static void
 read_mons(char *out)
 {
-	s.nmons = 0;
-	for (char *line = strtok(out, "\n"); line && s.nmons < 6; line = strtok(NULL, "\n")) {
+	int n = 0;
+	for (char *line = strtok(out, "\n"); line && n < 6; line = strtok(NULL, "\n")) {
 		char *f[4] = { line, NULL, NULL, NULL };
 		for (int k = 1; k < 4; k++) { char *t = f[k - 1] ? strchr(f[k - 1], '\t') : NULL; if (t) { *t = 0; f[k] = t + 1; } }
 		if (!f[2]) continue;
-		snprintf(s.mons[s.nmons].id, sizeof s.mons[0].id, "%s", f[0]);
-		if (f[3] && *f[3] && strcmp(f[0], "panel")) snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s  ·  %s", f[1], f[3]);
-		else snprintf(s.mons[s.nmons].name, sizeof s.mons[0].name, "%s", f[1]);
+		snprintf(s.mons[n].id, sizeof s.mons[0].id, "%s", f[0]);
+		snprintf(s.mons[n].name, sizeof s.mons[0].name, "%s", f[1]);
+		snprintf(s.mons[n].out, sizeof s.mons[0].out, "%s", f[3] ? f[3] : "");
 		/* el panel pudo moverse con el deslizador mientras tanto */
-		s.mons[s.nmons].pct = !strcmp(f[0], "panel") && s.bright_max > 0 ? s.bright : atoi(f[2]);
-		s.mons[s.nmons].pending = false;
-		s.nmons++;
+		s.mons[n].pct = !strcmp(f[0], "panel") && s.bright_max > 0 ? s.bright : atoi(f[2]);
+		s.mons[n].pending = s.mons[n].held = false;
+		s.nmons = ++n;
 	}
 }
 
@@ -590,26 +625,27 @@ page_wifi(Ui *ui)
 	y += 44;
 }
 
-/* bloques inclinados que se arrastran, como en modules.c; true mientras cambia */
+/* bloques inclinados que se arrastran, como en modules.c, desde x y con el
+ * porcentaje pegado a right; true mientras cambia */
 static bool
-meter(Ui *ui, int *v, bool muted, bool *held)
+meter(Ui *ui, int x, int w, int right, int *v, int min, bool muted, bool *held)
 {
-	Rect b = R(PAD + 50, y + 2, (ui->w - 2 * PAD - 100) / 9 * 9, 26);	/* bloques enteros: el final es 100 */
+	Rect b = R(x, y + 2, w / 9 * 9, 26);	/* bloques enteros: el final es 100 */
 	Rect hit = R(b.x - 8, y - 4, b.w + 16, 38);
 	int old = *v;
 	if (ui->pressed && ui_hover(ui, hit)) *held = true;
 	if (*held && (ui->mdown || ui->clicked)) {
 		int n = (ui->mx - b.x) * 100 / b.w;
-		*v = n < 0 ? 0 : n > 100 ? 100 : n;
+		*v = n < min ? min : n > 100 ? 100 : n;
 	} else if (ui_hover(ui, hit) && ui->scroll) {
 		int n = *v - 5 * ui->scroll;
-		*v = n < 0 ? 0 : n > 100 ? 100 : n;
+		*v = n < min ? min : n > 100 ? 100 : n;
 	}
 	if (!ui->mdown) *held = false;
 	ui_blocks(ui, R(b.x, y + 10, b.w, 10), &(BlockSeg){ *v, muted ? ui_alpha(ui->th.dim, 0x90) : 0 }, 1);
 	char t[8];
 	snprintf(t, sizeof t, "%d%%", *v);
-	ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), t, muted ? ui->th.dim : ui->th.fg, 1);
+	ui_text_in(ui, ui->font_small, R(right - 40, y, 40, 30), t, muted ? ui->th.dim : ui->th.fg, 1);
 	return *v != old;
 }
 
@@ -624,7 +660,7 @@ page_volume(Ui *ui)
 		ui_spawn("vanta-action mute");
 		s.vol_mute = !s.vol_mute;
 	}
-	if (meter(ui, &s.vol, s.vol_mute, &s.vol_drag)) {
+	if (meter(ui, PAD + 50, ui->w - 2 * PAD - 100, ui->w - PAD, &s.vol, 0, s.vol_mute, &s.vol_drag)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% && vanta-status -r", s.vol);
 		ui_spawn_last(0, c);
 	}
@@ -635,7 +671,7 @@ page_volume(Ui *ui)
 		ui_spawn("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle");
 		s.mic_mute = !s.mic_mute;
 	}
-	if (meter(ui, &s.mic, s.mic_mute, &s.mic_drag)) {
+	if (meter(ui, PAD + 50, ui->w - 2 * PAD - 100, ui->w - PAD, &s.mic, 0, s.mic_mute, &s.mic_drag)) {
 		snprintf(c, sizeof c, "wpctl set-volume @DEFAULT_AUDIO_SOURCE@ %d%%", s.mic);
 		ui_spawn_last(1, c);
 	}
@@ -652,75 +688,127 @@ page_volume(Ui *ui)
 	y += 4;
 }
 
+/* Energía: cajas como las de Diagnóstico. Los altos sirven también para main() */
+#define BOX 14			/* margen de las cajas */
+#define BAT_H 116
+#define BRI_ROW 50
+
+static int
+bright_h(void)
+{
+	int n = s.nmons ? s.nmons : s.mon_state ? 1 : 0;	/* 1: "Buscando monitores…" */
+	return n ? UI_HEAD + 12 + n * BRI_ROW : 0;
+}
+
+static int
+profile_h(void)
+{
+	return !s.prof_on ? 0 : s.prof_note ? UI_HEAD + 44 : UI_HEAD + 78;
+}
+
+static void
+battery_box(Ui *ui, Rect r)
+{
+	const Theme *t = &ui->th;
+	ui_panel(ui, r, "BATERÍA", false, NULL);
+	bool low = s.bat >= 0 && s.bat < 15;
+	uint32_t on = low ? t->warn : t->accent, off = ui_alpha(t->accent, 0x14);
+	int v = s.bat > 100 ? 100 : s.bat, dw = 22, gap = 8, x = r.x + 16, top = r.y + UI_HEAD + 12;
+	int d[3] = { v >= 100 ? 1 : -1, v >= 10 ? v / 10 % 10 : -1, v < 0 ? -1 : v % 10 };
+	for (int i = 0; i < 3; i++) ui_digit(ui, R(x + i * (dw + gap), top, dw, 40), d[i], on, off);
+	x += 3 * (dw + gap);
+	ui_text(ui, ui_font(20, 'n'), x, top + 40 - ui_font(20, 'n')->height, "%", on, 0);
+	int tx = x + 32, tw = r.x + r.w - 12 - tx;
+	ui_text_in(ui, ui->font, R(tx, top, tw, *s.bat_time ? 22 : 40), s.bat_state, t->fg, 1);
+	if (*s.bat_time) ui_text_in(ui, ui->font_small, R(tx, top + 22, tw, 18), s.bat_time, t->dim, 1);
+	ui_blocks(ui, R(r.x + 14, top + 52, (r.w - 28) / 9 * 9, 10), &(BlockSeg){ v, low ? t->warn : 0 }, 1);
+}
+
+static void
+bright_box(Ui *ui, Rect r)
+{
+	const Theme *t = &ui->th;
+	ui_panel(ui, r, "BRILLO", false, NULL);
+	y = r.y + UI_HEAD + 8;
+	if (!s.nmons) {
+		ui_text_in(ui, ui->font_small, R(r.x, y, r.w, BRI_ROW), "Buscando monitores…", t->dim, 0);
+		return;
+	}
+	for (int i = 0; i < s.nmons; i++) {
+		int ry = r.y + UI_HEAD + 8 + i * BRI_ROW, x = r.x + 38, w = r.w - 48;
+		bool panel = !strcmp(s.mons[i].id, "panel");
+		ui_text_in(ui, ui->font_icon, R(r.x + 10, ry, 22, 18), panel ? "\U000f0322" : "\U000f0379", t->accent, 0);
+		/* el nombre cede sitio a la salida */
+		int ow = *s.mons[i].out ? ui_text_width(ui->font_small, s.mons[i].out) + 10 : 0;
+		int nw = ui_text(ui, ui->font_small, x, ry + (18 - ui->font_small->height) / 2, s.mons[i].name, t->fg, w - ow);
+		ui_text(ui, ui->font_small, x + nw + 10, ry + (18 - ui->font_small->height) / 2, s.mons[i].out, t->dim, 0);
+		y = ry + 14;
+		if (meter(ui, x, r.w - 94, r.x + r.w - 10, &s.mons[i].pct, 1, false, &s.mons[i].held))
+			s.mons[i].pending = true;
+		/* el panel es instantáneo; DDC es lento: se manda al soltar */
+		if (s.mons[i].pending && (panel || !ui->mdown)) {
+			char c[96], q[80];
+			if (panel) {
+				s.bright = s.mons[i].pct;
+				snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.mons[i].pct);
+			} else {
+				ui_shq(q, sizeof q, s.mons[i].id);
+				snprintf(c, sizeof c, "vanta-bright set %s %d", q, s.mons[i].pct);
+			}
+			ui_spawn_last(i & 3, c);	/* una fila, un turno: gana lo último */
+			s.mons[i].pending = false;
+		}
+	}
+}
+
+static void
+profile_box(Ui *ui, Rect r)
+{
+	const Theme *t = &ui->th;
+	ui_panel(ui, r, "PERFIL", false, NULL);
+	if (s.prof_note) {
+		ui_text_in(ui, ui->font_small, R(r.x + 10, r.y + UI_HEAD + 2, r.w - 20, r.h - UI_HEAD - 2), s.prof_note, t->dim, 0);
+		return;
+	}
+	int n = s.prof_has[0] + s.prof_has[1] + s.prof_has[2], bw = (r.w - 24 - (n - 1) * 8) / n;
+	for (int i = 0, x = r.x + 12; i < 3; i++) {
+		if (!s.prof_has[i]) continue;
+		Rect b = R(x, r.y + UI_HEAD + 12, bw, 56);
+		bool act = s.profile == i, hot = ui_hover(ui, b);
+		ui_rect(ui, b, 0, act ? t->accent : ui_alpha(t->accent, hot ? 0x30 : 0x10));
+		ui_border(ui, b, 0, ui_alpha(t->accent, act || hot ? 0xc0 : 0x60));
+		ui_text_in(ui, ui_font(22, 'i'), R(b.x, b.y + 6, b.w, 26), profile_icons[i], act ? t->accent_fg : t->accent, 0);
+		ui_text_in(ui, ui->font_small, R(b.x, b.y + 32, b.w, 18), profile_names[i], act ? t->accent_fg : t->fg, 0);
+		if (hot && ui->clicked && !act) {
+			char c[96];
+			snprintf(c, sizeof c, "powerprofilesctl set %s", profiles[i]);
+			/* se marca ya; al terminar se vuelve a leer y queda el que de verdad esté */
+			if (run_later(c, "Cambiando perfil…")) { s.profile = i; ui->dirty = true; }
+		}
+		x += bw + 8;
+	}
+}
+
 static void
 page_battery(Ui *ui)
 {
 	header(ui, "\U000f0079", "Energía", NULL);
+	int w = ui->w - 2 * BOX, top = y, h;
 	if (s.has_bat) {
-		char b[32];
-		snprintf(b, sizeof b, "%d%%", s.bat);
-		ui_text(ui, ui->font_big, PAD, y, b, ui->th.fg, 0);
-		ui_text(ui, ui->font, PAD + 80, y + 2, s.bat_state, ui->th.fg, 0);
-		y += 30;
-		Rect bar = R(PAD, y, ui->w - 2 * PAD, 8);
-		ui_rect(ui, bar, 4, ui->th.line);
-		ui_rect(ui, R(bar.x, bar.y, bar.w * (s.bat < 0 ? 0 : s.bat) / 100, 8), 4, s.bat < 15 ? ui->th.warn : ui->th.accent);
-		y += 18;
-		if (*s.bat_time) { ui_text(ui, ui->font_small, PAD, y, s.bat_time, ui->th.dim, 0); y += 22; }
-		y += 8;
+		battery_box(ui, R(BOX, top, w, BAT_H));
+		top += BAT_H + 10;
 	}
-	if (s.nmons > 0) {
-		ui_text(ui, ui->font_small, PAD, y, "BRILLO", ui->th.accent, 0);
-		y += 20;
-		for (int i = 0; i < s.nmons; i++) {
-			if (s.nmons > 1) { ui_text(ui, ui->font_small, PAD + 44, y, s.mons[i].name, ui->th.dim, ui->w - 2 * PAD - 60); y += 20; }
-			ui_text_in(ui, ui->font_icon, R(PAD, y, 30, 30), strcmp(s.mons[i].id, "panel") ? "\U000f0379" : "\U000f00df", ui->th.dim, 0);
-			if (ui_slider(ui, R(PAD + 44, y + 2, ui->w - 2 * PAD - 94, 26), &s.mons[i].pct, 1, 100)) {
-				if (!strcmp(s.mons[i].id, "panel")) {
-					char c[96];
-					snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.mons[i].pct);
-					ui_spawn_last(2, c);
-				} else s.mons[i].pending = true;	/* DDC es lento: se manda al soltar */
-			}
-			if (s.mons[i].pending && !ui->mdown) {
-				char c[96];
-				char q[80];
-				ui_shq(q, sizeof q, s.mons[i].id);
-				snprintf(c, sizeof c, "vanta-bright set %s %d", q, s.mons[i].pct);
-				ui_spawn(c);
-				s.mons[i].pending = false;
-			}
-			char b[16];
-			snprintf(b, sizeof b, "%d%%", s.mons[i].pct);
-			ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), b, ui->th.dim, 1);
-			y += 44;
-		}
-	} else if (s.bright_max > 0) {
-		ui_text(ui, ui->font_small, PAD, y, "BRILLO", ui->th.accent, 0);
-		y += 20;
-		ui_text_in(ui, ui->font_icon, R(PAD, y, 30, 30), "\U000f00df", ui->th.dim, 0);
-		if (ui_slider(ui, R(PAD + 44, y + 2, ui->w - 2 * PAD - 94, 26), &s.bright, 1, 100)) {
-			char c[96];
-			snprintf(c, sizeof c, "brightnessctl -q set %d%%", s.bright);
-			ui_spawn_last(2, c);
-		}
-		char b[16];
-		snprintf(b, sizeof b, "%d%%", s.bright);
-		ui_text_in(ui, ui->font_small, R(ui->w - PAD - 40, y, 40, 30), b, ui->th.dim, 1);
-		y += 44;
+	if ((h = bright_h())) {
+		bright_box(ui, R(BOX, top, w, h));
+		top += h + 10;
 	}
-	if (s.profile >= 0) {
-		ui_text(ui, ui->font_small, PAD, y, "PERFIL", ui->th.accent, 0);
-		y += 18;
-		if (ui_choice(ui, R(PAD, y, ui->w - 2 * PAD, 40), profile_names, 3, &s.profile)) {
-			char c[96];
-			snprintf(c, sizeof c, "powerprofilesctl set %s", profiles[s.profile]);
-			ui_spawn(c);
-		}
-		y += 50;
+	if ((h = profile_h())) {
+		profile_box(ui, R(BOX, top, w, h));
+		top += h + 10;
 	}
-	if (!s.has_bat && s.bright_max <= 0 && !s.nmons && s.profile < 0) {
-		ui_text(ui, ui->font, PAD, y, s.mon_state ? "Buscando monitores…" : "Sin batería ni brillo que controlar", ui->th.dim, 0);
+	y = top;
+	if (!s.has_bat && !bright_h() && !s.prof_on) {
+		ui_text(ui, ui->font, PAD, y, "Sin batería ni brillo que controlar", ui->th.dim, 0);
 		y += 30;
 	}
 }
@@ -884,14 +972,16 @@ frame(Ui *ui, void *data)
 	case M_BT: page_bt(ui); break;
 	case M_NOTIF: page_notif(ui); break;
 	}
-	if (*s.pending_msg) {
+	/* en Energía no: el botón ya queda marcado y así la ventana no salta */
+	bool toast = *s.pending_msg && s.mode != M_BATTERY;
+	if (toast) {
 		Rect r = R(10, ui->h - 44, ui->w - 20, 34);
 		ui_rect(ui, r, 10, ui->th.fg | 0xff);
 		ui_text_in(ui, ui->font_small, r, s.pending_msg, ui->th.bg | 0xff, 0);
 	} else if (*s.msg) {
 		ui_text_in(ui, ui->font_small, R(PAD, ui->h - 30, ui->w - 2 * PAD, 20), s.msg, ui->th.dim, 0);
 	}
-	content_h = y + (*s.msg ? 30 : 0) + (*s.pending_msg ? 44 : 0) + 6;
+	content_h = y + (*s.msg ? 30 : 0) + (toast ? 44 : 0) + 6;
 	if (content_h < 90) content_h = 90;
 }
 
@@ -953,7 +1043,11 @@ main(int argc, char **argv)
 	switch (s.mode) {
 	case M_WIFI: { int n = s.wifi_on ? (s.nnets < 7 ? s.nnets : 7) : 0; h = 62 + (n ? n * 40 : 30) + 50 + 44 + 40; break; }
 	case M_VOLUME: h = 62 + 64 + 66 + (s.nsinks > 1 ? 22 + (s.nsinks < 5 ? s.nsinks : 5) * 40 : 0) + 50; break;
-	case M_BATTERY: h = 62 + (s.has_bat ? 86 : 0) + (s.nmons ? 20 + s.nmons * (s.nmons > 1 ? 64 : 44) : s.bright_max > 0 ? 64 : 0) + (s.profile >= 0 ? 68 : 0) + 44; break;
+	case M_BATTERY:	/* 64 de cabecera, cada caja con su separación y 6 al final */
+		w = 380;
+		h = 64 + (s.has_bat ? BAT_H + 10 : 0) + (bright_h() ? bright_h() + 10 : 0) + (profile_h() ? profile_h() + 10 : 0) + 6;
+		if (!s.has_bat && !bright_h() && !s.prof_on) h += 30;
+		break;
 	case M_CALENDAR: horizon_size(&w, &h); break;
 	case M_SYSTEM: w = SYSMENU_W; h = SYSMENU_H; break;
 	case M_POWER: w = s.hold_row ? 280 : 240; h = 5 * 40 + 24 + (s.hold_row ? 49 : 0); break;

@@ -3,8 +3,8 @@
 #ifndef VANTA_HORIZON_H
 #define VANTA_HORIZON_H
 #include "ui.h"
-#define HORIZON_W 640
-#define HORIZON_H 470
+#define HORIZON_W 680
+#define HORIZON_H 590
 void horizon_load(void);
 void horizon_size(int *w, int *h);	/* sin ciudad es más chico */
 void horizon_frame(Ui *ui);

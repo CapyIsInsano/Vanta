@@ -9,8 +9,18 @@ LDLIBS += $(shell pkg-config --libs $(PKGS)) -lm
 WAYLAND_PROTOCOLS = $(shell pkg-config --variable=pkgdatadir wayland-protocols)
 WAYLAND_SCANNER = $(shell pkg-config --variable=wayland_scanner wayland-scanner)
 
-BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros vanta-outputs vanta-dpms
-all: $(BINS) distros.txt
+BINS = vanta-wall vanta-settings vanta-popup vanta-osd vanta-snip vanta-widgets vanta-menu vanta-modules vanta-clipboard vanta-calc vanta-overview vanta-distros vanta-outputs vanta-dpms vanta-snow
+# la bandeja del sistema necesita libdbus-1; sin ella se omite
+ifeq ($(shell pkg-config --exists dbus-1 && echo si),si)
+BINS += vanta-tray vanta-tray-menu
+DBUS_CFLAGS = $(shell pkg-config --cflags dbus-1)
+DBUS_LIBS = $(shell pkg-config --libs dbus-1)
+else
+AVISO = aviso-dbus
+endif
+all: $(AVISO) $(BINS) distros.txt
+aviso-dbus:
+	@echo "aviso: falta dbus-1; se omite la bandeja del sistema (vanta-tray)" >&2
 
 xdg-shell-protocol.h:
 	$(WAYLAND_SCANNER) client-header $(WAYLAND_PROTOCOLS)/stable/xdg-shell/xdg-shell.xml $@
@@ -44,10 +54,11 @@ util.o: stb_image.h
 wall.o: wall.c ui.h
 SET_O = settings.o set_screens.o set_keys.o set_look.o set_deps.o set_credits.o
 $(SET_O): set.h ui.h
+set_credits.o: image.h
 
 vanta-wall: wall.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-vanta-settings: $(SET_O) $(UI_O) $(PROTO_O)
+vanta-settings: $(SET_O) image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 vanta-popup: popup.o sysmenu.o horizon.o desk.o distromap.o png.o sysinfo.o image.o $(UI_O) $(PROTO_O)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -110,12 +121,28 @@ vanta-dpms: dpms.o wlr-output-power-management-unstable-v1-protocol.o
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 dpms.o: dpms.c wlr-output-power-management-unstable-v1-protocol.h
 
+# vanta-tray: demonio sin ui.c ni Wayland; su menú usa la biblioteca de ventanas
+tray.o traymenu.o: CFLAGS += $(DBUS_CFLAGS)
+tray.o: tray.c tray.h glyphs.h
+traymenu.o: traymenu.c tray.h ui.h
+vanta-tray: LDLIBS = $(DBUS_LIBS)
+vanta-tray: tray.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+vanta-tray-menu: LDLIBS += $(DBUS_LIBS)
+vanta-tray-menu: traymenu.o $(UI_O) $(PROTO_O)
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+# nieve del tema navidad: sin ui.c (util.o solo por ui_shq, que usa conf.c)
+vanta-snow: snow.o conf.o util.o xdg-shell-protocol.o wlr-layer-shell-unstable-v1-protocol.o viewporter-protocol.o
+	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+snow.o: snow.c ui.h wlr-layer-shell-unstable-v1-protocol.h viewporter-protocol.h
+
 install: all
 	install -D -m0755 -t "$(DESTDIR)$(PREFIX)/bin" $(BINS)
 	install -D -m0644 distros.txt "$(DESTDIR)$(PREFIX)/share/vanta/distros/info.txt"
 	install -D -m0644 -t "$(DESTDIR)$(PREFIX)/share/vanta/distros/logos" ../distros/logos/*.png
 
 clean:
-	rm -f $(BINS) distros.txt *.o *-protocol.[ch]
+	rm -f $(BINS) vanta-tray vanta-tray-menu distros.txt *.o *-protocol.[ch]
 
 .PHONY: all install clean

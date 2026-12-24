@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 52d2f2d..9702a60 100644
+index 52d2f2d..be43abf 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -6,15 +6,15 @@ CFLAGS += -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -g
@@ -22,7 +22,7 @@ index 52d2f2d..9702a60 100644
  
  WAYLAND_PROTOCOLS=$(shell pkg-config --variable=pkgdatadir wayland-protocols)
  WAYLAND_SCANNER=$(shell pkg-config --variable=wayland_scanner wayland-scanner)
-@@ -45,11 +45,21 @@ dwl-ipc-unstable-v2-protocol.o: dwl-ipc-unstable-v2-protocol.h
+@@ -45,11 +45,22 @@ dwl-ipc-unstable-v2-protocol.o: dwl-ipc-unstable-v2-protocol.h
  
  dwlb.o: utf8.h config.h xdg-shell-protocol.h xdg-output-unstable-v1-protocol.h wlr-layer-shell-unstable-v1-protocol.h dwl-ipc-unstable-v2-protocol.h
  
@@ -35,6 +35,7 @@ index 52d2f2d..9702a60 100644
 +stb.o: $(UI)/stb_image.h
 +	$(CC) $(CFLAGS) -DSTB_IMAGE_IMPLEMENTATION -DSTBI_ONLY_PNG -Wno-unused-function -x c -c -o $@ $<
 +dwlb: apps.o image.o stb.o
++dwlb.o: $(UI)/glyphs.h
 +
  # Protocol dependencies
  dwlb: xdg-shell-protocol.o xdg-output-unstable-v1-protocol.o wlr-layer-shell-unstable-v1-protocol.o dwl-ipc-unstable-v2-protocol.o
@@ -132,7 +133,7 @@ index 131a857..49607f4 100644
 +static pixman_color_t center_fg_color    = HEX_COLOR(0xf2eefcff);
 +static pixman_color_t line_color         = HEX_COLOR(0x8f89a866);
 diff --git a/dwlb.c b/dwlb.c
-index faab2d9..defa137 100644
+index faab2d9..6720ecc 100644
 --- a/dwlb.c
 +++ b/dwlb.c
 @@ -5,6 +5,7 @@
@@ -143,7 +144,23 @@ index faab2d9..defa137 100644
  #include <pixman-1/pixman.h>
  #include <signal.h>
  #include <stdbool.h>
-@@ -76,10 +77,27 @@
+@@ -16,6 +17,7 @@
+ #include <sys/socket.h>
+ #include <sys/stat.h>
+ #include <sys/un.h>
++#include <time.h>
+ #include <unistd.h>
+ #include <wayland-client.h>
+ #include <wayland-cursor.h>
+@@ -26,6 +28,7 @@
+ #include "xdg-output-unstable-v1-protocol.h"
+ #include "wlr-layer-shell-unstable-v1-protocol.h"
+ #include "dwl-ipc-unstable-v2-protocol.h"
++#include "../../ui/glyphs.h"
+ 
+ #define DIE(fmt, ...)						\
+ 	do {							\
+@@ -76,10 +79,27 @@
  	"	-no-hidden			bars will not initially be hidden\n" \
  	"	-bottom				bars will initially be drawn at the bottom\n" \
  	"	-no-bottom			bars will initially be drawn at the top\n" \
@@ -171,18 +188,20 @@ index faab2d9..defa137 100644
  	"	-center-title			center title text on bar\n" \
  	"	-no-center-title		do not center title text on bar\n" \
  	"	-custom-title			do not display window title and treat the area as another status text element; see -title command\n" \
-@@ -99,15 +117,19 @@
+@@ -99,15 +119,21 @@
  	"	-urgent-bg-color [COLOR]	specify background color of urgent tags\n" \
  	"	-middle-bg-color [COLOR]	specify background color of the color in the middle of the bar\n" \
  	"	-middle-bg-color-selected [COLOR]	specify background color of the color in the middle of the bar, when selected\n" \
 -	"	-scale [BUFFER_SCALE]		specify buffer scale value for integer scaling\n" \
 +	"	-scale [BUFFER_SCALE]		fix the integer buffer scale (default 0: the biggest output scale)\n" \
++	"	-xmas-lights			start with the Christmas lights on\n" \
  	"Commands\n"							\
  	"	-target-socket [SOCKET-NAME]	set the socket to send command to. Sockets can be found in `$XDG_RUNTIME_DIR/dwlb/`\n"\
  	"	-status	[OUTPUT] [TEXT]		set status text\n"	\
 +	"	-center	[OUTPUT] [TEXT]		set the big centered text (clock, distro...)\n"	\
 +	"	-color	[OUTPUT] [NAME] [HEX]	change a color live (bar-bg, fg, status-fg, center-fg, occupied-fg,\n"	\
 +	"					inactive-fg, line, active-bg, active-fg, urgent-bg, urgent-fg)\n"	\
++	"	-lights	[OUTPUT] on|off		Christmas lights along the inner edge\n" \
  	"	-status-stdin	[OUTPUT]		set status text from stdin\n"	\
  	"	-title	[OUTPUT] [TEXT]		set title text, if -custom-title is enabled\n"	\
  	"	-show [OUTPUT]			show bar\n"		\
@@ -192,7 +211,7 @@ index faab2d9..defa137 100644
  	"	-set-top [OUTPUT]		draw bar at the top\n"	\
  	"	-set-bottom [OUTPUT]		draw bar at the bottom\n" \
  	"	-toggle-location [OUTPUT]	toggle bar location\n"	\
-@@ -129,6 +151,8 @@ typedef struct {
+@@ -129,6 +155,8 @@ typedef struct {
  	uint32_t btn;
  	uint32_t x1;
  	uint32_t x2;
@@ -201,7 +220,7 @@ index faab2d9..defa137 100644
  	char command[128];
  } Button;
  
-@@ -140,6 +164,9 @@ typedef struct {
+@@ -140,6 +168,9 @@ typedef struct {
  	uint32_t buttons_l, buttons_c;
  } CustomText;
  
@@ -211,7 +230,7 @@ index faab2d9..defa137 100644
  typedef struct {
  	struct wl_output *wl_output;
  	struct wl_surface *wl_surface;
-@@ -148,6 +175,7 @@ typedef struct {
+@@ -148,6 +179,7 @@ typedef struct {
  	struct zdwl_ipc_output_v2 *dwl_wm_output;
  
  	uint32_t registry_name;
@@ -219,7 +238,7 @@ index faab2d9..defa137 100644
  	char *xdg_output_name;
  
  	bool configured;
-@@ -157,10 +185,12 @@ typedef struct {
+@@ -157,11 +189,15 @@ typedef struct {
  	
  	uint32_t mtags, ctags, urg, sel;
  	char *layout, *window_title;
@@ -232,9 +251,12 @@ index faab2d9..defa137 100644
 +	bool hidden;
 +	enum position pos;
  	bool redraw;
++	struct wl_callback *lights_cb;	/* pending: the bar is not on screen */
++	bool lights_step;		/* only the lights changed */
  
  	struct wl_list link;
-@@ -193,6 +223,7 @@ static struct zwlr_layer_shell_v1 *layer_shell;
+ } Bar;
+@@ -193,6 +229,7 @@ static struct zwlr_layer_shell_v1 *layer_shell;
  static struct zxdg_output_manager_v1 *output_manager;
  
  static struct zdwl_ipc_manager_v2 *dwl_wm;
@@ -242,7 +264,7 @@ index faab2d9..defa137 100644
  static struct wl_cursor_image *cursor_image;
  static struct wl_surface *cursor_surface;
  
-@@ -203,8 +234,10 @@ static uint32_t tags_l, tags_c;
+@@ -203,11 +240,19 @@ static uint32_t tags_l, tags_c;
  static char **layouts;
  static uint32_t layouts_l, layouts_c;
  
@@ -254,7 +276,16 @@ index faab2d9..defa137 100644
  
  static bool run_display;
  
-@@ -239,8 +272,29 @@ allocate_shm_file(size_t size)
++/* Vanta, tema navidad: foquitos que cambian de grupo cada LIGHTS_MS */
++#define LIGHTS_MS 1500
++static bool lights, lights_still;	/* still: on battery, all lit and no blinking */
++static uint32_t lights_phase;
++static uint64_t lights_at, lights_bat_at;
++
+ #include "config.h"
+ 
+ static void
+@@ -239,8 +284,29 @@ allocate_shm_file(size_t size)
  	return fd;
  }
  
@@ -285,7 +316,7 @@ index faab2d9..defa137 100644
  	  uint32_t x,
  	  uint32_t y,
  	  pixman_image_t *foreground,
-@@ -279,8 +333,9 @@ draw_text(char *text,
+@@ -279,8 +345,9 @@ draw_text(char *text,
  	uint32_t color_ind = 0, codepoint, state = UTF8_ACCEPT, last_cp = 0;
  	for (char *p = text; *p; p++) {
  		/* Check for new colors */
@@ -296,7 +327,7 @@ index faab2d9..defa137 100644
  				if (colors[color_ind].bg) {
  					if (draw_bg)
  						cur_bg_color = &colors[color_ind].color;
-@@ -291,20 +346,26 @@ draw_text(char *text,
+@@ -291,20 +358,26 @@ draw_text(char *text,
  			}
  		}
  		
@@ -326,7 +357,7 @@ index faab2d9..defa137 100644
  		if ((nx = x + kern + glyph->advance.x) + padding > max_x)
  			break;
  		last_cp = codepoint;
-@@ -320,7 +381,7 @@ draw_text(char *text,
+@@ -320,7 +393,7 @@ draw_text(char *text,
  				pixman_image_fill_boxes(PIXMAN_OP_OVER, foreground,
  					cur_fg_color, 1, &(pixman_box32_t){
  						.x1 = x, .x2 = nx,
@@ -335,7 +366,7 @@ index faab2d9..defa137 100644
  					});
  			}
  			pixman_image_composite32(
-@@ -363,14 +424,507 @@ draw_text(char *text,
+@@ -363,14 +436,643 @@ draw_text(char *text,
  	return nx;
  }
  
@@ -508,28 +539,6 @@ index faab2d9..defa137 100644
 +	return !strcmp(key, "ICON_THEME") && icon_theme ? icon_theme : def;
 +}
 +
-+static const char *
-+app_glyph(const char *id, const char *icon)
-+{
-+	static const struct { const char *key, *glyph; } map[] = {
-+		{ "firefox", "\U000f0239" }, { "librewolf", "\U000f0239" }, { "zen", "\U000f0239" },
-+		{ "floorp", "\U000f0239" }, { "waterfox", "\U000f0239" }, { "chrom", "\U000f02af" },
-+		{ "brave", "\U000f059f" }, { "kitty", "\U000f018d" }, { "foot", "\U000f018d" },
-+		{ "alacritty", "\U000f018d" }, { "term", "\U000f018d" }, { "code", "\U000f0a1e" },
-+		{ "discord", "\U000f066f" }, { "vesktop", "\U000f066f" }, { "spotify", "\U000f04c7" },
-+		{ "steam", "\U000f04d3" }, { "telegram", "\U000f0501" }, { "mpv", "\U000f040a" },
-+		{ "vlc", "\U000f040a" }, { "thunar", "\U000f024b" }, { "pcmanfm", "\U000f024b" },
-+		{ "nautilus", "\U000f024b" }, { "dolphin", "\U000f024b" }, { "nemo", "\U000f024b" },
-+		{ "gimp", "\U000f03d8" }, { "obs", "\U000f0567" }, { "libreoffice", "\U000f0219" },
-+	};
-+	char low[300];
-+	snprintf(low, sizeof low, "%s %s", id, icon ? icon : "");
-+	for (char *p = low; *p; p++) *p = tolower((unsigned char)*p);
-+	for (size_t i = 0; i < LENGTH(map); i++)
-+		if (strstr(low, map[i].key)) return map[i].glyph;
-+	return "\U000f05af";	/* generic window */
-+}
-+
 +/* Resolve name, glyph and icon (at the current font height) into a cache slot */
 +static void
 +app_fill(AppInfo *a, const char *id)
@@ -565,8 +574,9 @@ index faab2d9..defa137 100644
 +		probed = true;
 +	}
 +	a->icon = path ? NULL : icon_load(icon, font->height);
++	const char *glyph = vanta_app_glyph(id, icon);
 +	if (a->icon) snprintf(a->text, sizeof a->text, "%s", name);
-+	else snprintf(a->text, sizeof a->text, "%s  %s", app_glyph(id, icon), name);
++	else snprintf(a->text, sizeof a->text, "%s  %s", glyph ? glyph : "\U000f05af" /* generic window */, name);
 +}
 +
 +static AppInfo *
@@ -835,6 +845,163 @@ index faab2d9..defa137 100644
 +		}
 +	}
 +}
++
++/* Guirnalda en el borde que mira a la pantalla. Va antes que el texto y las
++ * pastillas, así nunca los tapa */
++static void
++draw_lights(Bar *bar, uint32_t *data, int W, int H)
++{
++	static const pixman_color_t bulb[] = {
++		{ 0xf0f0, 0x4040, 0x4a4a, 0xffff }, { 0xf2f2, 0xc1c1, 0x4e4e, 0xffff },
++		{ 0x4c4c, 0xc2c2, 0x7474, 0xffff }, { 0xf5f5, 0xecec, 0xd9d9, 0xffff },
++	};
++	static const pixman_color_t wire = { 0x2a2a, 0x6e6e, 0x4444, 0xffff };
++	const int s = buffer_scale, v = is_vertical(bar);
++	const int len = v ? H : W, end = corner_radius * s + 4 * s;
++	const int n = (len - 2 * end) / (22 * s);
++	if (n < 1)
++		return;
++	const int gap = (len - 2 * end) / n;
++	/* barra vertical: junto a un texto que la llena (100%) no van foquitos */
++	VItem it[MAX_VITEMS];
++	const int ni = v ? vertical_layout(bar, it) : 0;
++
++	/* (u, d): u a lo largo de la barra, d hacia dentro desde el borde interior */
++#define LBOX(u, d, lu, ld, rad, c) do {						\
++	int d_ = bar->pos == PosTop ? H - (d) - (ld) : bar->pos == PosLeft ? W - (d) - (ld) : (d); \
++	if (v) blend_rrect(data, W, H, d_, (u), (ld), (lu), (rad), (c));		\
++	else blend_rrect(data, W, H, (u), d_, (lu), (ld), (rad), (c));		\
++} while (0)
++
++	for (int i = 0; i <= n; i++) {
++		int u = end + i * gap;
++		bool wide = false;
++		for (int k = 0; k < ni && !wide; k++)
++			wide = (it[k].kind == VStatus || it[k].kind == VCenter) && u + 4 * s > it[k].y
++				&& u - 4 * s < it[k].y + it[k].h && line_width(it[k].font, it[k].text) > (uint32_t)(W - 16 * s);
++		if (wide)
++			continue;
++		/* el cable cuelga un poco entre foco y foco */
++		if (i < n)
++			for (int k = 0; k < 4; k++)
++				LBOX(u + k * gap / 4, k == 0 || k == 3 ? 6 * s : 5 * s, (k + 1) * gap / 4 - k * gap / 4, s, 0, &wire);
++		const pixman_color_t *c = &bulb[i % 4];
++		bool lit = lights_still || i % 3 != (int)(lights_phase % 3);
++		pixman_color_t body = *c, glow = *c;
++		if (!lit) {
++			body.red /= 2; body.green /= 2; body.blue /= 2;
++		} else {
++			glow.alpha = 0x3000;
++			LBOX(u - 5 * s, 0, 10 * s, 8 * s, 4 * s, &glow);
++		}
++		LBOX(u - 1 * s, 5 * s, 3 * s, 2 * s, 0, &wire);		/* casquillo */
++		LBOX(u - 2 * s, s, 5 * s, 5 * s, 5 * s / 2, &body);
++	}
++#undef LBOX
++}
++
++static void
++lights_frame_done(void *data, struct wl_callback *cb, uint32_t time)
++{
++	wl_callback_destroy(cb);
++	((Bar *)data)->lights_cb = NULL;
++}
++
++static const struct wl_callback_listener lights_frame_listener = {
++	.done = lights_frame_done,
++};
++
++static void
++lights_drop(Bar *bar)
++{
++	if (bar->lights_cb)
++		wl_callback_destroy(bar->lights_cb);
++	bar->lights_cb = NULL;
++}
++
++static uint64_t
++now_ms(void)
++{
++	struct timespec t;
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return t.tv_sec * 1000ull + t.tv_nsec / 1000000;
++}
++
++/* A battery of the machine is discharging (mice and headsets do not count) */
++static bool
++on_battery(void)
++{
++	const char *root = getenv("VANTA_SYSROOT");	/* tests */
++	char base[300], path[600], v[32];
++	DIR *dir;
++	struct dirent *e;
++	bool yes = false;
++	snprintf(base, sizeof base, "%s/sys/class/power_supply", root ? root : "");
++	if (!(dir = opendir(base)))
++		return false;
++	while (!yes && (e = readdir(dir))) {
++		static const char *file[] = { "scope", "status" };
++		for (int i = 0; i < 2; i++) {
++			snprintf(path, sizeof path, "%s/%s/%s", base, e->d_name, file[i]);
++			FILE *f = fopen(path, "r");
++			if (!f)
++				continue;
++			if (!fgets(v, sizeof v, f))
++				*v = '\0';
++			fclose(f);
++			if (i == 0 && !strncmp(v, "Device", 6))
++				break;
++			if (i == 1 && !strncmp(v, "Discharging", 11))
++				yes = true;
++		}
++	}
++	closedir(dir);
++	return yes;
++}
++
++/* How long the loop may sleep; NULL = until something happens (lights off).
++ * Advances the blink when it is due. */
++static struct timeval *
++lights_tick(struct timeval *tv)
++{
++	if (!lights)
++		return NULL;
++	const uint64_t now = now_ms();
++	Bar *bar;
++	if (now >= lights_bat_at) {
++		lights_bat_at = now + 10000;
++		bool still = on_battery();
++		if (still != lights_still) {
++			lights_still = still;
++			wl_list_for_each(bar, &bar_list, link)
++				bar->redraw = true;
++		}
++	}
++	uint64_t wake = lights_bat_at;
++	if (!lights_still) {
++		bool seen = false;
++		wl_list_for_each(bar, &bar_list, link)
++			if (!bar->hidden && bar->configured && !bar->lights_cb)
++				seen = true;
++		if (seen && now >= lights_at) {
++			lights_phase++;
++			lights_at = now + LIGHTS_MS;
++			wl_list_for_each(bar, &bar_list, link) {
++				if (bar->hidden || !bar->configured || bar->lights_cb)
++					continue;
++				bar->lights_cb = wl_surface_frame(bar->wl_surface);
++				wl_callback_add_listener(bar->lights_cb, &lights_frame_listener, bar);
++				bar->lights_step = !bar->redraw;
++				bar->redraw = true;
++			}
++		}
++		if (seen && lights_at < wake)
++			wake = lights_at;
++	}
++	const uint64_t ms = wake > now ? wake - now : 0;
++	*tv = (struct timeval){ .tv_sec = ms / 1000, .tv_usec = ms % 1000 * 1000 };
++	return tv;
++}
  
  static int
  draw_frame(Bar *bar)
@@ -845,7 +1012,7 @@ index faab2d9..defa137 100644
  	if (fd == -1)
  		return -1;
  
-@@ -386,119 +940,107 @@ draw_frame(Bar *bar)
+@@ -386,119 +1088,117 @@ draw_frame(Bar *bar)
  	wl_shm_pool_destroy(pool);
  	close(fd);
  
@@ -868,18 +1035,20 @@ index faab2d9..defa137 100644
 +	/* Bar body: one rounded, translucent rectangle */
 +	memset(data, 0, bar->bufsize);
 +	blend_rrect(data, W, H, 0, 0, W, H, corner_radius * s, &bar_bg_color);
++	if (lights)
++		draw_lights(bar, data, W, H);
 +
 +	pixman_image_t *final = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, data, W * 4);
 +	pixman_image_t *foreground = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
 +	pixman_image_t *foreground_mask = pixman_image_create_bits(PIXMAN_a8, W, H, NULL, W * 4);
 +	pixman_image_t *background = pixman_image_create_bits(PIXMAN_a8r8g8b8, W, H, NULL, W * 4);
-+
+ 
+-	for (uint32_t i = 0; i < tags_l; i++) {
 +	if (is_vertical(bar)) {
 +		draw_vertical(bar, data, W, H, foreground, foreground_mask, background);
 +		goto compose;
 +	}
- 
--	for (uint32_t i = 0; i < tags_l; i++) {
++
 +	Layout L;
 +	compute_layout(bar, &L);
 +
@@ -1043,11 +1212,19 @@ index faab2d9..defa137 100644
  	wl_surface_set_buffer_scale(bar->wl_surface, buffer_scale);
  	wl_surface_attach(bar->wl_surface, buffer, 0, 0);
 -	wl_surface_damage_buffer(bar->wl_surface, 0, 0, bar->width, bar->height);
-+	wl_surface_damage_buffer(bar->wl_surface, 0, 0, W, H);
++	if (bar->lights_step) {	/* solo la franja de los foquitos */
++		const int t = 9 * s;
++		if (is_vertical(bar))
++			wl_surface_damage_buffer(bar->wl_surface, bar->pos == PosLeft ? W - t : 0, 0, t, H);
++		else
++			wl_surface_damage_buffer(bar->wl_surface, 0, bar->pos == PosTop ? H - t : 0, W, t);
++		bar->lights_step = false;
++	} else
++		wl_surface_damage_buffer(bar->wl_surface, 0, 0, W, H);
  	wl_surface_commit(bar->wl_surface);
  
  	return 0;
-@@ -587,13 +1129,39 @@ static const struct zxdg_output_v1_listener output_listener = {
+@@ -587,13 +1287,39 @@ static const struct zxdg_output_v1_listener output_listener = {
  	.description = output_description
  };
  
@@ -1088,7 +1265,7 @@ index faab2d9..defa137 100644
  	}
  }
  
-@@ -612,22 +1180,44 @@ pointer_enter(void *data, struct wl_pointer *pointer,
+@@ -612,22 +1338,44 @@ pointer_enter(void *data, struct wl_pointer *pointer,
  			break;
  		}
  	}
@@ -1138,7 +1315,7 @@ index faab2d9..defa137 100644
  }
  
  static void
-@@ -658,6 +1248,122 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
+@@ -658,6 +1406,122 @@ pointer_motion(void *data, struct wl_pointer *pointer, uint32_t time,
  	seat->pointer_y = wl_fixed_to_int(surface_y);
  }
  
@@ -1261,7 +1438,7 @@ index faab2d9..defa137 100644
  static void
  pointer_frame(void *data, struct wl_pointer *pointer)
  {
-@@ -666,70 +1372,7 @@ pointer_frame(void *data, struct wl_pointer *pointer)
+@@ -666,70 +1530,7 @@ pointer_frame(void *data, struct wl_pointer *pointer)
  	if (!seat->pointer_button || !seat->bar)
  		return;
  
@@ -1333,7 +1510,7 @@ index faab2d9..defa137 100644
  	seat->pointer_button = 0;
  }
  
-@@ -743,25 +1386,12 @@ static void
+@@ -743,25 +1544,12 @@ static void
  pointer_axis_discrete(void *data, struct wl_pointer *pointer,
  		      uint32_t axis, int32_t discrete)
  {
@@ -1361,7 +1538,7 @@ index faab2d9..defa137 100644
  }
  
  static void
-@@ -821,6 +1451,27 @@ static const struct wl_seat_listener seat_listener = {
+@@ -821,6 +1609,27 @@ static const struct wl_seat_listener seat_listener = {
  	.name = seat_name,
  };
  
@@ -1389,7 +1566,7 @@ index faab2d9..defa137 100644
  static void
  show_bar(Bar *bar)
  {
-@@ -834,12 +1485,7 @@ show_bar(Bar *bar)
+@@ -834,12 +1643,7 @@ show_bar(Bar *bar)
  		DIE("Could not create layer_surface");
  	zwlr_layer_surface_v1_add_listener(bar->layer_surface, &layer_surface_listener, bar);
  
@@ -1403,7 +1580,15 @@ index faab2d9..defa137 100644
  	wl_surface_commit(bar->wl_surface);
  
  	bar->hidden = false;
-@@ -953,6 +1599,8 @@ static void
+@@ -848,6 +1652,7 @@ show_bar(Bar *bar)
+ static void
+ hide_bar(Bar *bar)
+ {
++	lights_drop(bar);
+ 	zwlr_layer_surface_v1_destroy(bar->layer_surface);
+ 	wl_surface_destroy(bar->wl_surface);
+ 
+@@ -953,6 +1758,8 @@ static void
  dwl_wm_output_appid(void *data, struct zdwl_ipc_output_v2 *dwl_wm_output,
  	const char *appid)
  {
@@ -1412,7 +1597,7 @@ index faab2d9..defa137 100644
  }
  
  static void
-@@ -1003,9 +1651,8 @@ static const struct zdwl_ipc_output_v2_listener dwl_wm_output_listener = {
+@@ -1003,9 +1810,8 @@ static const struct zdwl_ipc_output_v2_listener dwl_wm_output_listener = {
  static void
  setup_bar(Bar *bar)
  {
@@ -1423,7 +1608,7 @@ index faab2d9..defa137 100644
  	bar->hidden = hidden;
  
  	bar->xdg_output = zxdg_output_manager_v1_get_xdg_output(output_manager, bar->wl_output);
-@@ -1024,6 +1671,39 @@ setup_bar(Bar *bar)
+@@ -1024,6 +1830,39 @@ setup_bar(Bar *bar)
  		show_bar(bar);
  }
  
@@ -1463,7 +1648,7 @@ index faab2d9..defa137 100644
  static void
  handle_global(void *data, struct wl_registry *registry,
  	      uint32_t name, const char *interface, uint32_t version)
-@@ -1046,7 +1726,8 @@ handle_global(void *data, struct wl_registry *registry,
+@@ -1046,7 +1885,8 @@ handle_global(void *data, struct wl_registry *registry,
  		if (!bar)
  			EDIE("calloc");
  		bar->registry_name = name;
@@ -1473,7 +1658,7 @@ index faab2d9..defa137 100644
  		if (run_display)
  			setup_bar(bar);
  		wl_list_insert(&bar_list, &bar->link);
-@@ -1064,6 +1745,10 @@ handle_global(void *data, struct wl_registry *registry,
+@@ -1064,6 +1904,10 @@ handle_global(void *data, struct wl_registry *registry,
  static void
  teardown_bar(Bar *bar)
  {
@@ -1484,7 +1669,7 @@ index faab2d9..defa137 100644
  	if (bar->status.colors)
  		free(bar->status.colors);
  	if (bar->status.buttons)
-@@ -1072,6 +1757,10 @@ teardown_bar(Bar *bar)
+@@ -1072,6 +1916,10 @@ teardown_bar(Bar *bar)
  		free(bar->title.colors);
  	if (bar->title.buttons)
  		free(bar->title.buttons);
@@ -1495,7 +1680,15 @@ index faab2d9..defa137 100644
  	if (bar->window_title)
  		free(bar->window_title);
  	if (!ipc && bar->layout)
-@@ -1108,6 +1797,7 @@ handle_global_remove(void *data, struct wl_registry *registry, uint32_t name)
+@@ -1080,6 +1928,7 @@ teardown_bar(Bar *bar)
+ 		zdwl_ipc_output_v2_destroy(bar->dwl_wm_output);
+ 	if (bar->xdg_output_name)
+ 		free(bar->xdg_output_name);
++	lights_drop(bar);
+ 	if (!bar->hidden) {
+ 		zwlr_layer_surface_v1_destroy(bar->layer_surface);
+ 		wl_surface_destroy(bar->wl_surface);
+@@ -1108,6 +1957,7 @@ handle_global_remove(void *data, struct wl_registry *registry, uint32_t name)
  		if (bar->registry_name == name) {
  			wl_list_remove(&bar->link);
  			teardown_bar(bar);
@@ -1503,7 +1696,7 @@ index faab2d9..defa137 100644
  			return;
  		}
  	}
-@@ -1145,17 +1835,20 @@ advance_word(char **beg, char **end)
+@@ -1145,17 +1995,20 @@ advance_word(char **beg, char **end)
  static void
  read_stdin(void)
  {
@@ -1526,7 +1719,7 @@ index faab2d9..defa137 100644
  		}
  
  		if ((len += rv) > stdinbuf_cap / 2)
-@@ -1219,40 +1912,54 @@ read_stdin(void)
+@@ -1219,40 +2072,54 @@ read_stdin(void)
  			if (!(bar->window_title = strdup(wordend)))
  				EDIE("strdup");
  			bar->redraw = true;
@@ -1600,7 +1793,7 @@ index faab2d9..defa137 100644
  }
  
  /* Color parsing logic adapted from [sway] */
-@@ -1284,145 +1991,127 @@ parse_color(const char *str, pixman_color_t *clr)
+@@ -1284,145 +2151,127 @@ parse_color(const char *str, pixman_color_t *clr)
  	return 0;
  }
  
@@ -1855,7 +2048,7 @@ index faab2d9..defa137 100644
  }
  
  static void
-@@ -1448,13 +2137,13 @@ static void
+@@ -1448,13 +2297,13 @@ static void
  read_socket(void)
  {
  	int cli_fd;
@@ -1873,7 +2066,7 @@ index faab2d9..defa137 100644
  		return;
  	sockbuf[len] = '\0';
  
-@@ -1525,6 +2214,42 @@ read_socket(void)
+@@ -1525,6 +2374,53 @@ read_socket(void)
  			parse_into_customtext(&bar->title, wordend);
  			bar->redraw = true;
  		}
@@ -1913,10 +2106,21 @@ index faab2d9..defa137 100644
 +			if (!strcmp(name, map[i].n) && parse_color(val, map[i].c) == 0)
 +				wl_list_for_each(bar, &bar_list, link)
 +					bar->redraw = true;
++	} else if (!strcmp(wordbeg, "lights")) {
++		bool on = !strncmp(wordend, "on", 2);
++		if (on != lights) {
++			lights = on;
++			lights_at = lights_bat_at = 0;
++			lights_still = false;
++			wl_list_for_each(bar, &bar_list, link) {
++				lights_drop(bar);
++				bar->redraw = true;
++			}
++		}
  	} else if (!strcmp(wordbeg, "show")) {
  		if (all) {
  			wl_list_for_each(bar, &bar_list, link)
-@@ -1556,42 +2281,20 @@ read_socket(void)
+@@ -1556,38 +2452,29 @@ read_socket(void)
  			else
  				hide_bar(bar);
  		}
@@ -1952,7 +2156,6 @@ index faab2d9..defa137 100644
 -				set_top(bar);
 -			else
 -				set_bottom(bar);
--		}
 +	} else if (!strcmp(wordbeg, "set-pos") || !strcmp(wordbeg, "set-top") || !strcmp(wordbeg, "set-bottom")
 +		   || !strcmp(wordbeg, "toggle-location")) {
 +		int pos = parse_position(!strcmp(wordbeg, "set-pos") ? wordend : wordbeg + 4);
@@ -1962,32 +2165,54 @@ index faab2d9..defa137 100644
 +		wl_list_for_each(it, &bar_list, link)
 +			if (all || it == bar)
 +				set_position(it, !toggle ? (enum position)pos : it->pos == PosBottom ? PosTop : PosBottom);
- 	}
- }
- 
++	}
++}
++
 +static void apply_scale(void);
 +
- static void
- event_loop(void)
- {
-@@ -1605,6 +2308,7 @@ event_loop(void)
++static void
++redraw_bars(void)
++{
++	Bar *bar;
++	wl_list_for_each(bar, &bar_list, link) {
++		if (bar->redraw) {
++			if (!bar->hidden && bar->configured)
++				draw_frame(bar);
++			bar->redraw = false;
+ 		}
+ 	}
+ }
+@@ -1605,9 +2492,12 @@ event_loop(void)
  		if (!ipc)
  			FD_SET(STDIN_FILENO, &rfds);
  
 +		apply_scale();
++		struct timeval tv, *wait = lights_tick(&tv);
++		redraw_bars();
  		wl_display_flush(display);
  
- 		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, NULL) == -1) {
-@@ -1625,7 +2329,7 @@ event_loop(void)
- 		Bar *bar;
- 		wl_list_for_each(bar, &bar_list, link) {
- 			if (bar->redraw) {
+-		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, NULL) == -1) {
++		if (select(MAX(sock_fd, wl_fd) + 1, &rfds, NULL, NULL, wait) == -1) {
+ 			if (errno == EINTR)
+ 				continue;
+ 			else
+@@ -1621,15 +2511,6 @@ event_loop(void)
+ 			read_socket();
+ 		if (!ipc && FD_ISSET(STDIN_FILENO, &rfds))
+ 			read_stdin();
+-		
+-		Bar *bar;
+-		wl_list_for_each(bar, &bar_list, link) {
+-			if (bar->redraw) {
 -				if (!bar->hidden)
-+				if (!bar->hidden && bar->configured)
- 					draw_frame(bar);
- 				bar->redraw = false;
- 			}
-@@ -1673,6 +2377,117 @@ client_send_command(struct sockaddr_un *sock_address, const char *output,
+-					draw_frame(bar);
+-				bar->redraw = false;
+-			}
+-		}
+ 	}
+ }
+ 
+@@ -1673,6 +2554,117 @@ client_send_command(struct sockaddr_un *sock_address, const char *output,
  	closedir(dir);
  }
  
@@ -2105,7 +2330,7 @@ index faab2d9..defa137 100644
  void
  sig_handler(int sig)
  {
-@@ -1718,7 +2533,7 @@ main(int argc, char **argv)
+@@ -1718,7 +2710,7 @@ main(int argc, char **argv)
  				DIE("Option -status-stdin requires an argument");
  			char *status = malloc(TEXT_MAX * sizeof(char));
  			while (fgets(status, TEXT_MAX-1, stdin)) {
@@ -2114,7 +2339,7 @@ index faab2d9..defa137 100644
  				client_send_command(&sock_address, argv[i], "status", status, target_socket);
  			}
  			free(status);
-@@ -1728,6 +2543,18 @@ main(int argc, char **argv)
+@@ -1728,6 +2720,25 @@ main(int argc, char **argv)
  				DIE("Option -title requires two arguments");
  			client_send_command(&sock_address, argv[i], "title", argv[i + 1], target_socket);
  			return 0;
@@ -2125,6 +2350,13 @@ index faab2d9..defa137 100644
 +			snprintf(data, sizeof data, "%s %s", argv[i + 2], argv[i + 3]);
 +			client_send_command(&sock_address, argv[i + 1], "color", data, target_socket);
 +			return 0;
++		} else if (!strcmp(argv[i], "-lights")) {
++			if (i + 2 >= argc)
++				DIE("Option -lights requires an output and on or off");
++			client_send_command(&sock_address, argv[i + 1], "lights", argv[i + 2], target_socket);
++			return 0;
++		} else if (!strcmp(argv[i], "-xmas-lights")) {
++			lights = true;
 +		} else if (!strcmp(argv[i], "-center")) {
 +			if (++i + 1 >= argc)
 +				DIE("Option -center requires two arguments");
@@ -2133,7 +2365,7 @@ index faab2d9..defa137 100644
  		} else if (!strcmp(argv[i], "-show")) {
  			if (++i >= argc)
  				DIE("Option -show requires an argument");
-@@ -1743,6 +2570,11 @@ main(int argc, char **argv)
+@@ -1743,6 +2754,11 @@ main(int argc, char **argv)
  				DIE("Option -toggle requires an argument");
  			client_send_command(&sock_address, argv[i], "toggle-visibility", NULL, target_socket);
  			return 0;
@@ -2145,7 +2377,7 @@ index faab2d9..defa137 100644
  		} else if (!strcmp(argv[i], "-set-top")) {
  			if (++i >= argc)
  				DIE("Option -set-top requires an argument");
-@@ -1762,14 +2594,26 @@ main(int argc, char **argv)
+@@ -1762,14 +2778,26 @@ main(int argc, char **argv)
  			ipc = true;
  		} else if (!strcmp(argv[i], "-no-ipc")) {
  			ipc = false;
@@ -2174,7 +2406,7 @@ index faab2d9..defa137 100644
  		} else if (!strcmp(argv[i], "-hidden")) {
  			hidden = true;
  		} else if (!strcmp(argv[i], "-no-hidden")) {
-@@ -1848,6 +2692,67 @@ main(int argc, char **argv)
+@@ -1848,6 +2876,67 @@ main(int argc, char **argv)
  				DIE("Option -middle-bg-color requires an argument");
  			if (parse_color(argv[i], &middle_bg_color) == -1)
  				DIE("malformed color string");
@@ -2242,7 +2474,7 @@ index faab2d9..defa137 100644
  		} else if (!strcmp(argv[i], "-tags")) {
  			if (++i >= argc)
  				DIE("Option -tags requires at least one argument");
-@@ -1869,7 +2774,7 @@ main(int argc, char **argv)
+@@ -1869,7 +2958,7 @@ main(int argc, char **argv)
  		} else if (!strcmp(argv[i], "-scale")) {
  			if (++i >= argc)
  				DIE("Option -scale requires an argument");
@@ -2251,7 +2483,7 @@ index faab2d9..defa137 100644
  		} else if (!strcmp(argv[i], "-v")) {
  			fprintf(stderr, PROGRAM " " VERSION "\n");
  			return 0;
-@@ -1895,17 +2800,19 @@ main(int argc, char **argv)
+@@ -1895,17 +2984,19 @@ main(int argc, char **argv)
  	if (!compositor || !shm || !layer_shell || !output_manager || (ipc && !dwl_wm))
  		DIE("Compositor does not support all needed protocols");
  
@@ -2277,7 +2509,7 @@ index faab2d9..defa137 100644
  
  	/* Configure tag names */
  	if (!ipc && !tags) {
-@@ -1989,12 +2896,19 @@ main(int argc, char **argv)
+@@ -1989,12 +3080,19 @@ main(int argc, char **argv)
  	wl_list_for_each_safe(seat, seat2, &seat_list, link)
  		teardown_seat(seat);
  	

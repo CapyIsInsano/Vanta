@@ -1,5 +1,6 @@
-/* vanta-popup calendar: "Horizonte". La silueta del día es la temperatura hora por
- * hora; abajo el calendario y la rueda de días (como el tambor de un revólver).
+/* vanta-popup calendar: "Horizonte". Cajas como las de Diagnóstico: la hora y el
+ * clima, la silueta del día (la temperatura hora por hora), el calendario y la rueda
+ * de días (como el tambor de un revólver).
  *
  * Los datos salen de ~/.cache/vanta/widgets/horas (lo escribe vanta-weather). Solo
  * redibuja con entrada, mientras gira la rueda, al cambiar el minuto o cuando
@@ -17,7 +18,6 @@
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define CLAMP(v, a, b) MAX(a, MIN(v, b))
-#define PAD 20
 #define NDAYS 12
 #define TURN 150		/* ms que tarda la rueda */
 #define STALE 1800		/* s: más viejo que esto, se pide de nuevo al abrir */
@@ -175,8 +175,8 @@ horizon_load(void)
 void
 horizon_size(int *w, int *hh)
 {
-	*w = h.city ? HORIZON_W : 320;
-	*hh = h.city ? HORIZON_H : 316;
+	*w = h.city ? HORIZON_W : 340;
+	*hh = h.city ? HORIZON_H : 400;
 }
 
 /* ------------------------------------------------------------------ */
@@ -267,36 +267,112 @@ put(Ui *ui, struct fcft_font *f, int x, int y, int hh, const char *s, uint32_t c
 	ui_text(ui, f, x, y + (hh - f->height) / 2, s, color, 0);
 }
 
+/* mayúsculas de un título, con las vocales acentuadas y la ñ */
+static void
+upper(char *s)
+{
+	for (unsigned char *c = (unsigned char *)s; *c; c++) {
+		if (*c >= 'a' && *c <= 'z') *c -= 32;
+		else if (*c == 0xc3 && c[1] >= 0xa0 && c[1] <= 0xbe && c[1] != 0xb7) *++c -= 32;
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* arriba: la hora y el tiempo                                         */
 
-static void
-clock_block(Ui *ui, const Now *n, int px)
+/* tema navidad: cuánto falta, por fecha de calendario (sin horas ni cambios de
+ * horario); NULL = no toca decir nada */
+static const char *
+xmas_left(const struct tm *t, char *out, size_t cap, bool brief)
 {
-	const Theme *t = &ui->th;
-	char hh[8], mm[8], date[96];
-	strftime(hh, sizeof hh, n->h12 ? "%I" : "%H", &n->tm);
-	strftime(mm, sizeof mm, "%M", &n->tm);
-	struct fcft_font *f = font(px, 'l');
-	int y = 18 + px * 73 / 100 - f->ascent, x = PAD;
-	x += ui_text(ui, f, x, y, hh, t->fg, 0);
-	x += ui_text(ui, f, x, y, ":", t->accent, 0);
-	x += ui_text(ui, f, x, y, mm, t->fg, 0);
-	if (n->h12) ui_text(ui, font(14, 'n'), x + 6, 18 + px * 73 / 100 - font(14, 'n')->ascent, n->tm.tm_hour < 12 ? "am" : "pm", t->dim, 0);
-	snprintf(date, sizeof date, "%s, %d de %s", days_long[n->tm.tm_wday], n->tm.tm_mday, months[n->tm.tm_mon]);
-	ui_text_in(ui, font(14, 'n'), R(PAD + 2, 18 + px * 73 / 100 + 6, h.city ? ui->w / 2 - PAD : ui->w - 2 * PAD, 22), date, t->fg, -1);
+	int y = t->tm_year + 1900;
+	bool leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+	int days = 358 + leap - t->tm_yday;	/* al 25 de diciembre */
+	if (days < 0 || days > 31) return NULL;
+	if (days == 0) return "¡feliz Navidad!";
+	if (days == 1) return "mañana es Navidad";
+	snprintf(out, cap, brief ? "Navidad en %d días" : "faltan %d días para Navidad", days);
+	return out;
+}
+
+/* foquito de 5 x 8 para el calendario */
+static void
+bulb(Ui *ui, int x, int y, uint32_t cap, uint32_t glass)
+{
+	ui_rect(ui, R(x + 1, y, 3, 2), 0, cap);
+	ui_rect(ui, R(x, y + 2, 5, 6), 2, glass);
 }
 
 static void
-weather_block(Ui *ui, const Now *n, int px)
+clock_box(Ui *ui, const Now *n, Rect r)
 {
 	const Theme *t = &ui->th;
-	int left = PAD + ui_text_width(font(px, 'l'), "00:00") + 36, right = ui->w - PAD;
-	int line = 18 + px * 73 / 100 + 6;
+	char left[48];
+	const char *side = NULL;
+	if (ui_xmas() && (side = xmas_left(&n->tm, left, sizeof left, false))) {
+		/* ui_text guarda sitio para "…" antes del final: se descuenta */
+		int room = r.w - 38 - ui_text_width(ui->font_small, "AHORA") - ui_text_width(ui->font_small, "…");
+		if (ui_text_width(ui->font_small, side) > room) side = xmas_left(&n->tm, left, sizeof left, true);
+	}
+	ui_panel(ui, r, "AHORA", false, side);
+	int hh = n->tm.tm_hour, mm = n->tm.tm_min;
+	if (n->h12) hh = hh % 12 ? hh % 12 : 12;
+	/* cuatro cifras, dos puntos y am/pm: manda el alto o el ancho, lo que falte primero */
+	int room = r.w - 24, ap = n->h12 ? 24 : 0, dh = r.h - UI_HEAD - 34;
+	int dw = MIN(dh * 52 / 100, (room - ap - (int)(dh * UI_SLANT)) * 10 / 54);
+	dh = MIN(dh, dw * 21 / 10);
+	int gap = MAX(3, dw / 5), colon = dw * 6 / 10;
+	int w = 4 * dw + colon + 4 * gap;
+	int x = r.x + (r.w - w - ap) / 2, y = r.y + UI_HEAD + (r.h - UI_HEAD - dh - 26) / 2 + 2;
+	uint32_t on = t->accent, off = alpha(t->accent, 0x14);
+	int d[4] = { hh / 10, hh % 10, mm / 10, mm % 10 };
+	for (int i = 0; i < 4; i++)
+		ui_digit(ui, R(x + i * (dw + gap) + (i > 1 ? colon + gap : 0), y, dw, dh), d[i], on, off);
+	float cx = x + 2 * (dw + gap) + colon / 2.0f, q = MAX(2.0f, dw * 0.1f);
+	for (int i = 0; i < 2; i++) {	/* dos puntos, inclinados como las cifras */
+		float py = y + dh * (i ? 0.68f : 0.32f), px = cx + (py - y - dh / 2.0f) * UI_SLANT, sk = q * UI_SLANT;
+		ui_poly(ui, (float[]){ px - q - sk, py - q, px + q - sk, py - q, px + q + sk, py + q, px - q + sk, py + q }, 4, on);
+	}
+	if (n->h12) ui_text(ui, font(13, 'n'), x + w + 8, y + dh - font(13, 'n')->height, n->tm.tm_hour < 12 ? "am" : "pm", t->dim, 0);
+	char date[96];
+	snprintf(date, sizeof date, "%s, %d de %s", days_long[n->tm.tm_wday], n->tm.tm_mday, months[n->tm.tm_mon]);
+	ui_text_in(ui, font(13, 'n'), R(r.x + 8, y + dh + 6, r.w - 16, 20), date, t->fg, 0);
+}
+
+/* los cuatro datos, una fila por cada uno que haya */
+static void
+details(Ui *ui, const Now *n, Rect r)
+{
+	int i = day_index(n->eff);
+	bool current = n->eff == n->today;
+	const Day *d = i < 0 ? NULL : &h.day[i];
+	struct { const char *label; char val[24]; } it[4] = { { "Viento", "" }, { "Humedad", "" }, { "Lluvia", "" }, { "Sensación", "" } };
+	float wind = current ? h.wind : d ? d->wind : NAN;
+	if (!isnan(wind)) snprintf(it[0].val, sizeof it[0].val, "%ld km/h", lroundf(wind));
+	if (current && !isnan(h.hum)) snprintf(it[1].val, sizeof it[1].val, "%ld %%", lroundf(h.hum));
+	if (d && !isnan(d->rain)) snprintf(it[2].val, sizeof it[2].val, "%ld %%", lroundf(d->rain));
+	if (current && !isnan(h.feels)) snprintf(it[3].val, sizeof it[3].val, "%ld°", lroundf(h.feels));
+	struct fcft_font *f = font(12, 'n');
+	int count = 0, k = 0;
+	for (int j = 0; j < 4; j++) count += *it[j].val != 0;
+	int rh = MIN(22, r.h / 4), y = r.y + (r.h - count * rh) / 2;
+	for (int j = 0; j < 4; j++) {
+		if (!*it[j].val) continue;
+		Rect c = R(r.x, y + k * rh, r.w, rh);
+		if (k++) ui_rect(ui, R(c.x, c.y, c.w, 1), 0, alpha(ui->th.accent, 0x26));
+		ui_text_in(ui, f, c, it[j].label, ui->th.dim, -1);
+		ui_text_in(ui, f, c, it[j].val, ui->th.fg, 1);
+	}
+}
+
+static void
+weather_box(Ui *ui, const Now *n, Rect r)
+{
+	const Theme *t = &ui->th;
 	int i = day_index(n->eff), code = -1;
 	bool current = n->eff == n->today, day = true;
 	const Day *d = i < 0 ? NULL : &h.day[i];
-	char big[32] = "", name[200] = "";
+	char big[32] = "", name[240] = "", title[64] = "CLIMA";
 	if (current) {
 		if (d) {
 			int min = (int)(n->hour * 60);
@@ -306,32 +382,48 @@ weather_block(Ui *ui, const Now *n, int px)
 			code = isnan(c) ? d->code : (int)c;
 		}
 		if (!isnan(h.temp)) snprintf(big, sizeof big, "%ld°", lroundf(h.temp));
-		ui_utf8_copy(name, sizeof name, h.place, false);
-		long age = (long)time(NULL) - h.at;
-		size_t l = strlen(name);
-		if (h.n && h.at && age > 3 * 3600) {
-			if (age < 48 * 3600) snprintf(name + l, sizeof name - l, "  ·  hace %ld h", age / 3600);
-			else snprintf(name + l, sizeof name - l, "  ·  hace %ld días", age / 86400);
-		}
 	} else {
 		struct tm tm = tm_of(n->eff);
-		snprintf(name, sizeof name, "%s, %d de %s", days_long[tm.tm_wday], tm.tm_mday, months[tm.tm_mon]);
+		snprintf(title, sizeof title, "%s %d", days_long[tm.tm_wday], tm.tm_mday);
+		upper(title);
 		if (d && !isnan(d->hi) && !isnan(d->lo)) snprintf(big, sizeof big, "%ld° / %ld°", lroundf(d->hi), lroundf(d->lo));
 		if (d) code = d->code;
 	}
-	ui_text_in(ui, font(14, 'n'), R(left, line, right - left, 22), name, t->dim, 1);
-	if (!*big) return;
-	int cy = 18 + px * 73 / 200;
-	struct fcft_font *fb = font(current ? px * 2 / 3 : px / 2, 'l'), *ft = font(14, 'n');
+	/* la ciudad se recorta antes que el "hace N h" */
+	char age[32] = "";
+	long old = (long)time(NULL) - h.at;
+	if (h.n && h.at && old > 3 * 3600) {
+		if (old < 48 * 3600) snprintf(age, sizeof age, "  ·  hace %ld h", old / 3600);
+		else snprintf(age, sizeof age, "  ·  hace %ld días", old / 86400);
+	}
+	/* ui_text guarda sitio para "…" antes del final: se descuenta */
+	int room = r.w - 38 - ui_text_width(ui->font_small, title) - ui_text_width(ui->font_small, "…");
+	for (size_t cap = strlen(h.place) + 1; ; cap--) {
+		ui_utf8_copy(name, sizeof name - sizeof age, h.place, false);
+		if (cap <= strlen(h.place)) ui_utf8_copy(name, cap + 3, h.place, true);
+		strcat(name, age);
+		if (cap < 5 || ui_text_width(ui->font_small, name) <= room) break;
+	}
+	ui_panel(ui, r, title, false, name);
+
+	Rect in = R(r.x + 14, r.y + UI_HEAD + 6, r.w - 28, r.h - UI_HEAD - 12);
+	int rw = MIN(150, in.w * 2 / 5), lw = in.w - rw - 14;
+	if (!*big) {
+		ui_text_in(ui, font(12, 'n'), in, "Sin datos", t->dim, 0);
+		return;
+	}
+	details(ui, n, R(in.x + in.w - rw, in.y, rw, in.h));
+	ui_rect(ui, R(in.x + in.w - rw - 8, in.y + 4, 1, in.h - 8), 0, alpha(t->accent, 0x30));
+	/* la temperatura se encoge hasta que quepa junto al icono */
+	int icon = code < 0 ? 0 : 50, px = CLAMP(in.h * (current ? 52 : 38) / 100, 22, current ? 52 : 36);
+	while (px > 18 && ui_text_width(font(px, 'l'), big) + icon > lw) px -= 2;
+	struct fcft_font *fb = font(px, 'l'), *ft = font(13, 'n');
 	const char *text = code < 0 ? "" : weather_text(code);
-	int bw = ui_text_width(fb, big), tw = ui_text_width(ft, text), icon = code < 0 ? 0 : 52;
-	/* si no cabe la descripción, se queda sin ella */
-	if (bw + icon + 14 + tw > right - left) tw = 0;
-	int x = right - tw;
-	if (tw) put(ui, ft, x, cy - 10, 22, text, t->fg);
-	x -= bw + (tw ? 14 : 0);
-	put(ui, fb, x, cy - fb->height / 2, fb->height, big, t->fg);
-	if (code >= 0) weather_icon(ui, x - icon, cy - 20, 100, code, day);
+	int th = MAX(fb->height, 40), y = in.y + (in.h - th - (*text ? 20 : 0)) / 2;
+	int x = in.x + MAX(0, (lw - icon - ui_text_width(fb, big)) / 2);
+	if (code >= 0) weather_icon(ui, x, y + (th - 40) / 2, 100, code, day);
+	put(ui, fb, x + icon, y, th, big, t->fg);
+	if (*text) ui_text_in(ui, ft, R(in.x, y + th, lw, 20), text, t->dim, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -367,7 +459,7 @@ tag(Ui *ui, struct fcft_font *f, Rect in, float cx, int y, const char *s, uint32
 {
 	int w = ui_text_width(f, s);
 	int x = CLAMP((int)(cx - w / 2.0f), in.x + 4, in.x + in.w - w - 4);
-	if (back) ui_rect(ui, R(x - 4, y, w + 8, 16), 5, alpha(ui->th.bg, 0xc0));
+	if (back) ui_rect(ui, R(x - 4, y, w + 8, 16), 2, alpha(ui->th.bg, 0xc0));
 	put(ui, f, x, y, 16, s, color);
 }
 
@@ -395,7 +487,7 @@ static void
 strip(Ui *ui, const Now *n, Rect r)
 {
 	const Theme *t = &ui->th;
-	ui_rect(ui, r, 12, alpha(t->fg, n->light ? 0x05 : 0x04));
+	ui_rect(ui, r, 0, alpha(t->bg, 0x90));
 	int di = day_index(n->eff), a = -1, b = -1;
 	const Day *d = di < 0 ? NULL : &h.day[di];
 	float v[25], m[25];
@@ -416,7 +508,7 @@ strip(Ui *ui, const Now *n, Rect r)
 		const char *s = h.n ? "Sin pronóstico para ese día" : h.running || h.want ? "Buscando el clima…"
 				: *h.err ? h.err : "Sin datos del clima todavía";
 		ui_text_in(ui, font(13, 'n'), R(r.x + 12, r.y, r.w - 24, r.h), s, t->dim, 0);
-		ui_border(ui, r, 12, alpha(t->accent, 0x30));
+		ui_border(ui, r, 0, alpha(t->accent, 0xc0));
 		return;
 	}
 	for (int i = a + 1, last = a; i <= b; i++) {	/* huecos en medio: en línea recta */
@@ -426,7 +518,7 @@ strip(Ui *ui, const Now *n, Rect r)
 	}
 
 	float x0 = r.x + 14, w = r.w - 28;
-	int top = r.y + (r.h < 100 ? 20 : 24), base = r.y + r.h - (r.h < 100 ? 20 : 22);
+	int top = r.y + (r.h < 80 ? 16 : r.h < 100 ? 20 : 24), base = r.y + r.h - (r.h < 80 ? 18 : r.h < 100 ? 20 : 22);
 	/* de noche, el fondo más apagado (en tema claro, más oscuro) */
 	if (d->rise >= 0 && d->set > d->rise) {
 		int xr = (int)(x0 + w * d->rise / 1440), xs = (int)(x0 + w * d->set / 1440);
@@ -434,10 +526,11 @@ strip(Ui *ui, const Now *n, Rect r)
 				 n->light ? R(xs, r.y, r.x + r.w - xs, r.h) : R(0, 0, 0, 0) };
 		for (int i = 0; i < 2; i++) {
 			ui_clip(ui, &part[i]);
-			ui_rect(ui, r, 12, alpha(t->fg, n->light ? 0x10 : 0x0a));
+			ui_rect(ui, r, 0, alpha(t->fg, n->light ? 0x10 : 0x0a));
 			ui_clip(ui, NULL);
 		}
 	}
+	for (int i = 1; i < 4; i++) ui_rect(ui, R(r.x + 1, r.y + r.h * i / 4, r.w - 2, 1), 0, alpha(t->accent, 0x26));
 
 	float lo = v[a], hi = v[a];
 	int ilo = a, ihi = a;
@@ -519,12 +612,12 @@ strip(Ui *ui, const Now *n, Rect r)
 			struct fcft_font *f = font(12, 'n');
 			int tw = ui_text_width(f, s) + 20;
 			Rect p = R(CLAMP((int)x - tw / 2, r.x + 4, r.x + r.w - tw - 4), r.y + 4, tw, 22);
-			ui_rect(ui, p, 7, t->bg | 0xff);
-			ui_border(ui, p, 7, alpha(t->accent, 0x90));
+			ui_rect(ui, p, 0, t->bg | 0xff);
+			ui_border(ui, p, 0, alpha(t->accent, 0x90));
 			ui_text_in(ui, f, p, s, t->fg, 0);
 		}
 	}
-	ui_border(ui, r, 12, alpha(t->accent, 0x30));
+	ui_border(ui, r, 0, alpha(t->accent, 0xc0));
 #undef XOF
 #undef YOF
 }
@@ -536,7 +629,7 @@ static bool
 arrow(Ui *ui, Rect r, const char *s)
 {
 	bool hot = ui_hover(ui, r);
-	if (hot) ui_rect(ui, r, 7, ui->th.card);
+	if (hot) ui_rect(ui, r, 2, ui->th.card);
 	ui_text_in(ui, font(17, 'n'), r, s, hot ? ui->th.accent : ui->th.dim, 0);
 	return hot && ui->clicked;
 }
@@ -545,25 +638,30 @@ static void
 calendar(Ui *ui, Now *n, Rect r)
 {
 	const Theme *t = &ui->th;
-	int th = r.h < 150 ? 20 : 24, wh = r.h < 150 ? 14 : 18;	/* título y fila L M X… */
-	int rows = th + wh + 2;
-	int cw = r.w / 7, rh = CLAMP((r.h - rows) / 6, 11, 23), x0 = r.x + (r.w - cw * 7) / 2;
+	ui_panel(ui, r, "CALENDARIO", false, "");
+	int wh = r.h < 150 ? 14 : 18;		/* fila L M X… */
+	int rows = UI_HEAD + 4 + wh;
+	int cw = (r.w - 12) / 7, rh = CLAMP((r.h - rows - 4) / 6, 11, 26), x0 = r.x + (r.w - cw * 7) / 2;
 	int px = rh >= 20 ? 13 : rh >= 16 ? 12 : 10;
-	Rect title = R(r.x + 34, r.y, r.w - 68, th);
-	if (arrow(ui, R(x0 + (cw - 26) / 2, r.y, 26, th), "‹")) { month_step(-1); ui->dirty = true; }
-	if (arrow(ui, R(x0 + cw * 6 + (cw - 26) / 2, r.y, 26, th), "›")) { month_step(1); ui->dirty = true; }
-	if (ui_hover(ui, title) && ui->clicked) { go_today(n); ui->dirty = true; }
+	/* el mes y sus flechas, en la franja del título */
 	char s[64];
 	snprintf(s, sizeof s, "%s %d", months[h.cm], h.cy);
-	s[0] = (char)(s[0] - 'a' + 'A');
-	ui_text_in(ui, font(14, 'b'), title, s, t->accent, 0);
+	upper(s);
+	struct fcft_font *fm = font(12, 'b');
+	int mw = MIN(ui_text_width(fm, s) + 8, r.w - 156);
+	Rect next = R(r.x + r.w - 28, r.y + 2, 24, UI_HEAD - 4), title = R(next.x - mw, r.y, mw, UI_HEAD);
+	if (arrow(ui, R(title.x - 24, r.y + 2, 24, UI_HEAD - 4), "‹")) { month_step(-1); ui->dirty = true; }
+	if (arrow(ui, next, "›")) { month_step(1); ui->dirty = true; }
+	if (ui_hover(ui, title) && ui->clicked) { go_today(n); ui->dirty = true; }
+	ui_text_in(ui, fm, title, s, t->accent, 0);
 	static const char *wd[] = { "L", "M", "X", "J", "V", "S", "D" };
-	for (int i = 0; i < 7; i++) ui_text_in(ui, font(11, 'n'), R(x0 + i * cw, r.y + th + 2, cw, wh), wd[i], t->dim, 0);
+	for (int i = 0; i < 7; i++) ui_text_in(ui, font(11, 'n'), R(x0 + i * cw, r.y + UI_HEAD + 4, cw, wh), wd[i], t->dim, 0);
 
 	struct tm first = tm_of(h.cy * 10000 + (h.cm + 1) * 100 + 1);
 	struct tm last = { .tm_year = h.cy - 1900, .tm_mon = h.cm + 1, .tm_mday = 0, .tm_hour = 12, .tm_isdst = -1 };
 	mktime(&last);
 	int off = (first.tm_wday + 6) % 7;
+	bool xmas = h.cm == 11 && ui_xmas();
 	for (int d = 1; d <= last.tm_mday; d++) {
 		int c = off + d - 1, date = h.cy * 10000 + (h.cm + 1) * 100 + d;
 		Rect q = R(x0 + (c % 7) * cw, r.y + rows + (c / 7) * rh, cw, rh);
@@ -571,11 +669,20 @@ calendar(Ui *ui, Now *n, Rect r)
 		Rect mark = R(q.x + (cw - bw) / 2, q.y, bw, rh - 1);
 		bool today = date == n->sys_today, hot = ui_hover(ui, q);
 		if (hot && ui->clicked) { choose(date, n); ui->dirty = true; }
-		if (today) ui_rect(ui, mark, 6, t->accent);
-		else if (hot) ui_rect(ui, mark, 6, t->card);
-		if (h.sel == date) ui_border(ui, mark, 6, today ? t->fg : t->accent);
+		if (today) ui_rect(ui, mark, 2, t->accent);
+		else if (hot) ui_rect(ui, mark, 2, t->card);
+		if (h.sel == date) ui_border(ui, mark, 2, today ? t->fg : t->accent);
 		snprintf(s, sizeof s, "%d", d);
-		ui_text_in(ui, font(px, today ? 'b' : 'n'), q, s, today ? t->accent_fg : c % 7 >= 5 ? t->dim : t->fg, 0);
+		struct fcft_font *f = font(px, today ? 'b' : 'n');
+		ui_text_in(ui, f, q, s, today ? t->accent_fg : c % 7 >= 5 ? t->dim : t->fg, 0);
+		if (xmas && (d == 24 || d == 25)) {
+			/* junto al número, dentro del marco; si no cabe, justo afuera */
+			int tw = ui_text_width(f, s), x = q.x + (q.w - tw) / 2 + tw + 2;
+			if (x + 5 > mark.x + mark.w - 1) x = mark.x + mark.w + 1;
+			/* sobre el relleno rojo de hoy, el vidrio va dorado */
+			bool on_red = today && x < mark.x + mark.w;
+			bulb(ui, x, q.y + 2, on_red ? t->accent_fg : t->warn, on_red ? t->warn : t->accent);
+		}
 	}
 }
 
@@ -620,7 +727,7 @@ wheel(Ui *ui, Now *n, Rect r)
 		ui_text_in(ui, font(12, 'n'), r, h.running || h.want ? "Buscando los días…" : "Sin días que mostrar", t->dim, 0);
 		return;
 	}
-	float z = fminf(1.0f, r.h / 128.0f), cy = r.y + r.h / 2.0f;
+	float z = fminf(1.3f, r.h / 128.0f), cy = r.y + r.h / 2.0f;
 	float h0 = 32 * z, h1 = 25 * z, h2 = 21 * z;
 	float mn = 200, mx = -200;
 	for (int i = 0; i < h.n; i++) {
@@ -630,8 +737,8 @@ wheel(Ui *ui, Now *n, Rect r)
 	bool mine = day_index(n->eff) >= 0;
 	/* la recámara: fija al centro, lo que gira son los días */
 	Rect mid = R(r.x, (int)(cy - h0 / 2), r.w, (int)h0);
-	ui_rect(ui, mid, 9, mine ? alpha(t->accent, 0x18) : t->panel);
-	ui_border(ui, mid, 9, alpha(t->accent, mine ? 0x60 : 0x28));
+	ui_rect(ui, mid, 2, mine ? alpha(t->accent, 0x18) : t->panel);
+	ui_border(ui, mid, 2, alpha(t->accent, mine ? 0x60 : 0x28));
 
 	int clicked = -1;
 	for (int i = 0; i < h.n; i++) {
@@ -643,7 +750,7 @@ wheel(Ui *ui, Now *n, Rect r)
 		Rect q = R(r.x, (int)lroundf(y - rh / 2), r.w, (int)lroundf(rh));
 		bool hot = ui_hover(ui, q) && ui_hover(ui, r);
 		if (hot && ui->clicked) clicked = i;
-		if (hot && a > 0.5f) ui_rect(ui, q, 8, t->card);
+		if (hot && a > 0.5f) ui_rect(ui, q, 2, t->card);
 		int al = (int)by_distance(a, 255, 180, 115);
 		if (a > 2) al = (int)(115 * (2.6f - a) / 0.6f);
 		bool sel = mine && h.day[i].date == n->eff;
@@ -669,30 +776,6 @@ wheel(Ui *ui, Now *n, Rect r)
 	if (clicked >= 0) { choose(h.day[clicked].date, n); ui->dirty = true; }
 }
 
-static void
-details(Ui *ui, const Now *n, Rect r)
-{
-	int i = day_index(n->eff);
-	bool current = n->eff == n->today;
-	const Day *d = i < 0 ? NULL : &h.day[i];
-	struct { const char *label; char val[24]; } it[4] = { { "Viento", "" }, { "Humedad", "" }, { "Lluvia", "" }, { "Sensación", "" } };
-	float wind = current ? h.wind : d ? d->wind : NAN;
-	if (!isnan(wind)) snprintf(it[0].val, sizeof it[0].val, "%ld km/h", lroundf(wind));
-	if (current && !isnan(h.hum)) snprintf(it[1].val, sizeof it[1].val, "%ld %%", lroundf(h.hum));
-	if (d && !isnan(d->rain)) snprintf(it[2].val, sizeof it[2].val, "%ld %%", lroundf(d->rain));
-	if (current && !isnan(h.feels)) snprintf(it[3].val, sizeof it[3].val, "%ld°", lroundf(h.feels));
-	struct fcft_font *f = font(12, 'n');
-	int k = 0;
-	for (int j = 0; j < 4; j++) {
-		if (!*it[j].val) continue;
-		Rect c = R(r.x + 12 + (k % 2) * (r.w / 2), r.y + (k / 2) * (r.h / 2), r.w / 2 - 12, r.h / 2);
-		int lw = ui_text_width(f, it[j].label) + 7;
-		ui_text_in(ui, f, c, it[j].label, ui->th.dim, -1);
-		ui_text_in(ui, f, R(c.x + lw, c.y, c.w - lw, c.h), it[j].val, ui->th.fg, -1);
-		k++;
-	}
-}
-
 /* ------------------------------------------------------------------ */
 
 void
@@ -708,30 +791,31 @@ horizon_frame(Ui *ui)
 	if (ui->key == XKB_KEY_Right) month_step(1);
 	int step = ui->key == XKB_KEY_Up ? -1 : ui->key == XKB_KEY_Down ? 1 : 0;
 
-	int px = !h.city ? (ui->h >= 300 ? 52 : 38) : ui->h >= 440 ? 60 : ui->h >= 360 ? 48 : 38;
-	int head = 18 + px * 73 / 100 + 6 + 22 + 8;
+	/* en pantallas chicas los márgenes se juntan y las cajas se reparten lo que hay */
+	int m = ui->h >= 500 ? 14 : 8, g = ui->h >= 500 ? 10 : 6, w = ui->w - 2 * m;
+	int top = ui->h >= 560 ? 142 : ui->h >= 480 ? 126 : 104;
 	n = now_read(ui);
 
 	if (!h.city) {
-		clock_block(ui, &n, px);
-		ui_rect(ui, R(PAD, head, ui->w - 2 * PAD, 1), 0, alpha(t->accent, 0x30));
-		calendar(ui, &n, R(PAD, head + 8, ui->w - 2 * PAD, ui->h - head - 8 - 36));
-		ui_text_in(ui, font(11, 'n'), R(10, ui->h - 30, ui->w - 20, 18), "Clima: elige tu ciudad en Ajustes > Complementos", t->dim, 0);
+		top = ui->h >= 360 ? 128 : 100;
+		int y = m + top + g;
+		calendar(ui, &n, R(m, y, w, ui->h - y - 34));
+		n = now_read(ui);
+		clock_box(ui, &n, R(m, m, w, top));
+		ui_text_in(ui, font(11, 'n'), R(10, ui->h - 28, ui->w - 20, 18), "Clima: elige tu ciudad en Ajustes > Complementos", t->dim, 0);
 		return;
 	}
 
-	/* en pantallas chicas la franja cede primero y los márgenes se juntan */
-	int gap = ui->h >= 360 ? 12 : 8, foot = ui->h >= 360 ? 14 : 8;
-	int sh = CLAMP(ui->h - head - gap - foot - 186, 68, 150);
-	Rect s = R(PAD, head, ui->w - 2 * PAD, sh);
-	Rect low = R(PAD, s.y + s.h + gap, ui->w - 2 * PAD, ui->h - s.y - s.h - gap - foot);
-	int calw = MIN(280, (low.w - 25) / 2);
-	Rect right = R(low.x + calw + 25, low.y, low.w - calw - 25, low.h);
-	int dh = low.h >= 150 ? 36 : 30;
-	Rect wh = R(right.x, right.y, right.w, right.h - dh - 6);
+	int rest = ui->h - 2 * m - 2 * g - top;
+	int sh = CLAMP(rest * 44 / 100, 82, 190);
+	Rect s = R(m, m + top + g, w, sh);
+	Rect low = R(m, s.y + s.h + g, w, ui->h - s.y - s.h - g - m);
+	int calw = MIN(300, (w - g) * 47 / 100), aw = MIN(260, (w - g) * 40 / 100);
+	Rect days = R(low.x + calw + g, low.y, w - calw - g, low.h);
+	Rect wh = R(days.x + 8, days.y + UI_HEAD + 6, days.w - 16, days.h - UI_HEAD - 12);
 
 	/* rueda del ratón, touchpad (ui->scroll ya junta sus pasos) y flechas */
-	if (ui_hover(ui, wh)) step += ui->scroll;
+	if (ui_hover(ui, days)) step += ui->scroll;
 	if (step && h.n) {
 		int i = day_index(n.eff);
 		if (i < 0) i = h.to;
@@ -741,15 +825,16 @@ horizon_frame(Ui *ui)
 	}
 	calendar(ui, &n, R(low.x, low.y, calw, low.h));
 	n = now_read(ui);	/* el clic del calendario ya cuenta en lo demás */
-	ui_rect(ui, R(low.x + calw + 12, low.y + 6, 1, low.h - 12), 0, alpha(t->accent, 0x30));
+	ui_panel(ui, days, "DÍAS", false, NULL);
 	wheel_aim(&n);
 	wheel(ui, &n, wh);
 	n = now_read(ui);
 	wheel_aim(&n);
-	clock_block(ui, &n, px);
-	weather_block(ui, &n, px);
-	strip(ui, &n, s);
-	details(ui, &n, R(right.x, wh.y + wh.h + 6, right.w, dh));
+	clock_box(ui, &n, R(m, m, aw, top));
+	weather_box(ui, &n, R(m + aw + g, m, w - aw - g, top));
+	ui_panel(ui, s, "EL DÍA", false, NULL);
+	int pad = s.h < 120 ? 6 : 10;
+	strip(ui, &n, R(s.x + pad, s.y + UI_HEAD + pad, s.w - 2 * pad, s.h - UI_HEAD - 2 * pad));
 }
 
 int

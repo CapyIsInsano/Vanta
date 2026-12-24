@@ -7,6 +7,7 @@
  *       --index         imprime la posición (0 = primera) en vez del texto
  *       --glyph         la primera palabra de cada línea es su icono
  * Primero pinta la ventana y después carga los iconos, y solo los que se ven. */
+#include <math.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -354,6 +355,12 @@ frame(Ui *ui, void *data)
 	else if (ui->clicked && over >= 0) { accept(ui, over); n = total(); }
 
 	ui_border(ui, R(0, 0, ui->w, ui->h), 16, alpha(t->accent, 0x90));
+	if (ui_xmas())	/* nieve amontonada en el borde de arriba */
+		for (int k = 14; k < ui->w - 14; k++) {
+			double edge = MIN(1.0, MIN(k - 14, ui->w - 14 - k) / 40.0);	/* se afina en las puntas */
+			int h = 1 + (int)(edge * (5 + 2.5 * sin(k * 0.045) + 1.5 * sin(k * 0.13 + 1)));
+			ui_rect(ui, R(k, 0, 1, h), 0, 0xf4f7fbf0);
+		}
 
 	/* búsqueda */
 	Rect s = R(x, PAD, w, SEARCH_H);

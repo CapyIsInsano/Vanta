@@ -2,7 +2,21 @@
 
 Cada versión tiene nombre. Esta misma lista sale en Ajustes > Créditos.
 
-## 0.9 · Horizonte (sin publicar)
+## 0.9.1 · Nochebuena (2026-12-24)
+
+- **Brillo sin filas repetidas:** la pantalla del portátil ya no sale dos veces y el monitor externo vuelve a tener su barra (y sus teclas).
+- **Energía** con cajas como las de Diagnóstico: batería en números grandes y una barra de bloques por monitor.
+- **Perfiles de energía** con botones y solo los que tu equipo tiene. Se pueden quitar en Ajustes > Complementos.
+- **Horizonte** rediseñado: hora en números de segmentos y el clima, el día, el calendario y los días cada uno en su caja.
+- **Programas en segundo plano** (Steam, Discord, Spotify…) en la barra. Clic para abrirlos, clic derecho para su menú. Se quita en Ajustes > Complementos.
+- **Tema navidad:** se pone solo en diciembre y luego vuelve el tuyo. Si eliges otro, se respeta. También lo puedes poner cuando quieras en Ajustes > Apariencia.
+- **Solo con el tema navidad:** foquitos en la barra, nieve en el escritorio y sobre el lanzador, y en Horizonte la cuenta atrás para Navidad con foquitos en el 24 y el 25. Con batería la nieve se detiene y los foquitos quedan fijos.
+- El icono de Telegram en la barra ya es el suyo.
+- **Fondos nuevos** de Vanta en varios colores; el de fábrica es el rojo. Si ya tenías fondo, no se te cambia.
+- **Logo de Vanta** en Ajustes > Créditos y como icono de Ajustes en el lanzador.
+- El tema navidad de diciembre **trae su fondo**, y luego vuelve el tuyo.
+
+## 0.9 · Horizonte (2026-12-24)
 
 - **Horizonte:** clic en la hora abre un panel nuevo con el día en 24 horas, el calendario y el clima. La silueta es la temperatura; pasa el puntero para ver cada hora.
 - **Días que giran:** elige un día en la lista o en el calendario y todo el panel cambia a ese día. Trae los dos anteriores, hoy y los seis que siguen.

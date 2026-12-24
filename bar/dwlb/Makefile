@@ -54,6 +54,7 @@ image.o: $(UI)/image.c $(UI)/image.h $(UI)/stb_image.h $(UI)/nanosvg.h $(UI)/nan
 stb.o: $(UI)/stb_image.h
 	$(CC) $(CFLAGS) -DSTB_IMAGE_IMPLEMENTATION -DSTBI_ONLY_PNG -Wno-unused-function -x c -c -o $@ $<
 dwlb: apps.o image.o stb.o
+dwlb.o: $(UI)/glyphs.h
 
 # Protocol dependencies
 dwlb: xdg-shell-protocol.o xdg-output-unstable-v1-protocol.o wlr-layer-shell-unstable-v1-protocol.o dwl-ipc-unstable-v2-protocol.o

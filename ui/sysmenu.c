@@ -20,7 +20,7 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #define PAD 20
 #define GAP 14
-#define HEAD 28			/* franja del título de cada panel */
+#define HEAD UI_HEAD		/* franja del título de cada panel */
 #define TICK 500		/* ms entre muestras */
 #define BLINK 350		/* ms encendidos y ms apagados al llegar a 100 */
 #define NS 60			/* muestras en las gráficas: 30 s */
@@ -59,55 +59,18 @@ sysmenu_load(void)
 /* piezas                                                              */
 
 static void
-panel(Ui *ui, Rect r, const char *title, bool hot)
-{
-	const Theme *t = &ui->th;
-	ui_rect(ui, r, 0, alpha(t->accent, hot ? 0x14 : 0x08));
-	ui_rect(ui, R(r.x, r.y, r.w, HEAD), 0, alpha(t->accent, hot ? 0x30 : 0x1a));
-	ui_rect(ui, R(r.x, r.y, 1, r.h), 0, alpha(t->accent, 0x30));
-	ui_rect(ui, R(r.x + r.w - 1, r.y, 1, r.h), 0, alpha(t->accent, 0x30));
-	ui_rect(ui, R(r.x, r.y + HEAD, r.w, 2), 0, alpha(t->accent, 0xa0));
-	ui_rect(ui, R(r.x, r.y + r.h - 1, r.w, 1), 0, alpha(t->accent, 0xa0));
-	ui_text_in(ui, ui->font_small, R(r.x + 14, r.y, r.w - 40, HEAD), title, t->accent, -1);
-	if (!strcmp(title, "DIAGNÓSTICO")) return;	/* ahí va el engranaje */
-	float cx = r.x + r.w - 16, cy = r.y + HEAD / 2.0f;
-	ui_poly(ui, (float[]){ cx - 4, cy, cx, cy - 4, cx + 4, cy, cx, cy + 4 }, 4, alpha(t->accent, 0xc0));
-}
-
-#define SLANT 0.16f		/* inclinación "\\": arriba a la izquierda, la base a la derecha */
-
-/* número de 7 segmentos inclinado; apagados se adivinan, como en un display de verdad */
-static void
-digit(Ui *ui, Rect r, int v, uint32_t on, uint32_t off)
-{
-	static const unsigned char seg[] = { 0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f };
-	unsigned bits = v < 0 ? 0 : seg[v % 10];
-	float t = r.w * 0.17f, h = t / 2, x0 = r.x + h, x1 = r.x + r.w - h, y0 = r.y + h, y1 = r.y + r.h / 2.0f, y2 = r.y + r.h - h;
-	const float s[7][4] = { { x0, y0, x1, y0 }, { x1, y0, x1, y1 }, { x1, y1, x1, y2 }, { x0, y2, x1, y2 },
-				{ x0, y1, x0, y2 }, { x0, y0, x0, y1 }, { x0, y1, x1, y1 } };
-	for (int i = 0; i < 7; i++) {
-		float ax = s[i][0], ay = s[i][1], bx = s[i][2], by = s[i][3], g = 1.2f;	/* hueco entre segmentos */
-		float flat[] = { ax + g, ay, ax + g + h, ay - h, bx - g - h, ay - h, bx - g, ay, bx - g - h, ay + h, ax + g + h, ay + h };
-		float tall[] = { ax, ay + g, ax + h, ay + g + h, ax + h, by - g - h, ax, by - g, ax - h, by - g - h, ax - h, ay + g + h };
-		float *p = ay == by ? flat : tall;
-		for (int j = 0; j < 12; j += 2) p[j] += (p[j + 1] - y1) * SLANT;
-		ui_poly(ui, p, 6, bits >> i & 1 ? on : off);
-	}
-}
-
-static void
 gauge(Ui *ui, Rect r, const char *label, int v)
 {
 	const Theme *t = &ui->th;
 	ui_rect(ui, r, 10, alpha(t->bg, 0x90));
 	ui_border(ui, r, 10, alpha(t->accent, 0x60));
 	ui_border(ui, R(r.x + 1, r.y + 1, r.w - 2, r.h - 2), 9, alpha(t->accent, 0x60));
-	int dh = r.h - 100, dw = MIN(dh * 45 / 100, (r.w - 24 - (int)(dh * SLANT)) * 5 / 21);
+	int dh = r.h - 100, dw = MIN(dh * 45 / 100, (r.w - 24 - (int)(dh * UI_SLANT)) * 5 / 21);
 	dh = MIN(dh, dw * 24 / 10);
 	int gap = dw * 3 / 5, x = r.x + (r.w - 3 * dw - 2 * gap) / 2, y = r.y + 24;
 	uint32_t on = v >= 90 ? t->warn : t->accent, off = alpha(t->accent, 0x14);
 	int d[3] = { v >= 100 ? 1 : -1, v >= 10 ? v / 10 % 10 : -1, v < 0 ? -1 : v % 10 };
-	for (int i = 0; i < 3; i++) digit(ui, R(x + i * (dw + gap), y, dw, dh), v >= 100 && m.blink ? -1 : d[i], on, off);
+	for (int i = 0; i < 3; i++) ui_digit(ui, R(x + i * (dw + gap), y, dw, dh), v >= 100 && m.blink ? -1 : d[i], on, off);
 	Rect bar = R(r.x + 20, r.y + r.h - 58, r.w - 40, 8);
 	ui_rect(ui, bar, 4, alpha(t->accent, 0x20));
 	if (v > 0) { bar.w = MAX(8, bar.w * MIN(v, 100) / 100); ui_rect(ui, bar, 4, on); }
@@ -179,7 +142,7 @@ static void
 diagnostics(Ui *ui, Rect r)
 {
 	const Theme *t = &ui->th;
-	panel(ui, r, "DIAGNÓSTICO", false);
+	ui_panel(ui, r, "DIAGNÓSTICO", false, "");	/* a la derecha va el engranaje */
 	Rect gear = R(r.x + r.w - 32, r.y, 32, HEAD);
 	bool gh = ui_hover(ui, gear);
 	if (gh) ui_rect(ui, gear, 0, alpha(t->accent, 0x40));
@@ -256,7 +219,7 @@ dashboard(Ui *ui)
 	int top = (H - GAP) * 45 / 100, bot = H - GAP - top, lw = (W - GAP) * 42 / 100, dh = 98;
 
 	Rect r = R(PAD, PAD, lw, top - GAP - dh);
-	panel(ui, r, "GPU", false);
+	ui_panel(ui, r, "GPU", false, NULL);
 	Rect in = R(r.x + 12, r.y + HEAD + 12, r.w - 24, r.h - HEAD - 24);
 	graph(ui, in, m.gpu, true, t->dim, sys.gpu_load >= 90 ? t->warn : t->accent);
 	if (sys.gpu_load < 0) ui_text_in(ui, ui->font_small, in, "Esta GPU no dice su carga", t->dim, 0);
@@ -264,7 +227,7 @@ dashboard(Ui *ui)
 	/* la distro: abre el mapa */
 	r = R(PAD, PAD + top - dh, lw, dh);
 	bool hot = ui_hover(ui, r);
-	panel(ui, r, "DISTRO", hot);
+	ui_panel(ui, r, "DISTRO", hot, NULL);
 	int cy = r.y + HEAD + (dh - HEAD) / 2 + 1;
 	map_my_logo(ui, r.x + 40, cy, 42, t->accent);
 	char fam[256];
@@ -276,7 +239,7 @@ dashboard(Ui *ui)
 	if ((hot && ui->clicked) || ui->key == XKB_KEY_Return || ui->key == XKB_KEY_m) { open_map(ui); return; }
 
 	r = R(PAD + lw + GAP, PAD, W - lw - GAP, top);
-	panel(ui, r, "SISTEMA", false);
+	ui_panel(ui, r, "SISTEMA", false, NULL);
 	int gw = (r.w - 3 * 18) / 2;
 	gauge(ui, R(r.x + 18, r.y + HEAD + 20, gw, r.h - HEAD - 38), "CPU", sys.cpu_load);
 	gauge(ui, R(r.x + 36 + gw, r.y + HEAD + 20, gw, r.h - HEAD - 38), "GPU", sys.gpu_load);
@@ -285,7 +248,7 @@ dashboard(Ui *ui)
 	diagnostics(ui, R(PAD, PAD + top + GAP, bl, bot));
 
 	r = R(PAD + bl + GAP, PAD + top + GAP, W - bl - GAP, bot);
-	panel(ui, r, "SEÑAL DEL CPU", false);
+	ui_panel(ui, r, "SEÑAL DEL CPU", false, NULL);
 	graph(ui, R(r.x + 14, r.y + HEAD + 14, r.w - 28, r.h - HEAD - 28 - 74), m.cpu, false, mix(t->bg, t->accent, 0.45), mix(t->accent, t->warn, 0.6));
 	static const char *wd[] = { "DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB" };
 	time_t now = time(NULL);

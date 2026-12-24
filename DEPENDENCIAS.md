@@ -44,6 +44,7 @@ que `install.sh` usa para bajar la Symbols Nerd Font si no la tienes, y `git`, q
 | Programa | Qué activa |
 |---|---|
 | wtype | Cambiar de tag con clic en la barra |
+| D-Bus (libdbus y su cabecera, al compilar) | Bandeja del sistema: Steam, Spotify, Discord… en la barra |
 | NetworkManager (`nmcli`) | Menú de Wi-Fi |
 | bluez (`bluetoothctl`) | Menú de Bluetooth |
 | mako + libnotify (`notify-send`) | Notificaciones y no molestar |
@@ -101,7 +102,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
    ```sh
    sudo apt update
    sudo apt install build-essential pkgconf libwayland-dev libwayland-bin wayland-protocols \
-     libxkbcommon-dev libpixman-1-dev libfcft-dev fontconfig curl git
+     libxkbcommon-dev libpixman-1-dev libfcft-dev libdbus-1-dev fontconfig curl git
    ```
 2. dwl (ver [Paso 0](#paso-0-dwl-y-los-atajos)):
    ```sh
@@ -125,7 +126,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 1. Compilar:
    ```sh
    sudo dnf install gcc make pkgconf-pkg-config wayland-devel wayland-protocols-devel \
-     libxkbcommon-devel pixman-devel fcft-devel fontconfig curl git
+     libxkbcommon-devel pixman-devel fcft-devel dbus-devel fontconfig curl git
    ```
 2. dwl: `sudo dnf install wlroots-devel libinput-devel xorg-x11-server-Xwayland`. Fíjate en la versión de wlroots, que puede ser 0.19 (en ese caso compila dwl desde `main`).
 3. Para usarlo: `sudo dnf install wireplumber swaybg wl-clipboard`
@@ -143,7 +144,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 
 1. Compilar:
    ```sh
-   sudo pacman -S --needed base-devel wayland wayland-protocols libxkbcommon pixman fcft fontconfig curl git
+   sudo pacman -S --needed base-devel wayland wayland-protocols libxkbcommon pixman fcft dbus fontconfig curl git
    ```
 2. dwl: `sudo pacman -S --needed wlroots0.18 libinput xorg-xwayland` (o `dwl` desde el AUR, que ya se compila por ti; ahí edita el `config.h` del PKGBUILD).
 3. Para usarlo: `sudo pacman -S --needed wireplumber pipewire-pulse swaybg wl-clipboard`
@@ -160,7 +161,7 @@ Funciona en Debian 13 (trixie) o más nuevo, y en Ubuntu 24.04 o más nuevo. Las
 1. Compilar:
    ```sh
    sudo zypper in gcc make pkgconf wayland-devel wayland-protocols-devel libxkbcommon-devel \
-     pixman-devel fcft-devel fontconfig curl git
+     pixman-devel fcft-devel dbus-1-devel fontconfig curl git
    ```
 2. dwl: `sudo zypper in wlroots-devel libinput-devel xwayland` (revisa la versión de wlroots, igual que en Fedora).
 3. Para usarlo: `sudo zypper in wireplumber swaybg wl-clipboard`
@@ -184,7 +185,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
 1. Compilar:
    ```sh
    sudo emerge -av dev-libs/wayland dev-util/wayland-scanner dev-libs/wayland-protocols \
-     media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon media-libs/fontconfig net-misc/curl dev-vcs/git
+     media-libs/fcft x11-libs/pixman x11-libs/libxkbcommon sys-apps/dbus media-libs/fontconfig net-misc/curl dev-vcs/git
    ```
 2. dwl con savedconfig (`vanta-dwl apply` hace el resto solo):
    ```sh
@@ -212,7 +213,7 @@ sudo eselect repository enable guru && sudo emaint sync -r guru
 1. Compilar:
    ```sh
    sudo xbps-install -S base-devel pkg-config wayland-devel wayland-protocols libxkbcommon-devel \
-     pixman-devel fcft-devel fontconfig curl git
+     pixman-devel fcft-devel dbus-devel fontconfig curl git
    ```
 2. dwl: `sudo xbps-install wlroots0.18-devel libinput-devel xorg-server-xwayland` (si no aparece con ese nombre, `xbps-query -Rs wlroots`).
 3. Para usarlo:
@@ -234,7 +235,7 @@ Alpine usa musl y BusyBox, así que la info del sistema va a decir "Alpine BusyB
 
 1. Compilar:
    ```sh
-   doas apk add build-base pkgconf wayland-dev wayland-protocols libxkbcommon-dev pixman-dev fcft-dev \
+   doas apk add build-base pkgconf wayland-dev wayland-protocols libxkbcommon-dev pixman-dev fcft-dev dbus-dev \
      fontconfig curl git doas-sudo-shim
    ```
    (Vanta usa `doas` si no hay `sudo`. `doas-sudo-shim` sirve para los comandos de la guía que usan `sudo`.)
@@ -274,7 +275,7 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
    y `sudo nixos-rebuild switch`.
 2. Compilar Vanta dentro de un shell con las librerías, instalándolo en tu home:
    ```sh
-   nix-shell -p gcc gnumake pkg-config wayland wayland-scanner wayland-protocols libxkbcommon pixman fcft fontconfig curl \
+   nix-shell -p gcc gnumake pkg-config wayland wayland-scanner wayland-protocols libxkbcommon pixman fcft dbus fontconfig curl \
      --run 'PREFIX=$HOME/.local ./install.sh'
    ```
    Agrega `~/.local/bin` a tu PATH. Repite esto después de cada Actualizar.
@@ -290,7 +291,7 @@ En NixOS nada vive en `/usr`, así que se hace en dos partes.
    (Si `font-nerd-fonts` no aparece, install.sh baja la Symbols Nerd Font sola.)
 2. Compilar Vanta en un entorno con las librerías:
    ```sh
-   guix shell gcc-toolchain make pkg-config wayland wayland-protocols libxkbcommon pixman fcft fontconfig curl \
+   guix shell gcc-toolchain make pkg-config wayland wayland-protocols libxkbcommon pixman fcft dbus fontconfig curl \
      -- sh -c 'PREFIX=$HOME/.local ./install.sh'
    ```
 3. En tu `config.scm` del sistema: `network-manager-service-type`, `bluetooth-service-type`, `elogind-service-type`, y para que
@@ -305,7 +306,7 @@ Exherbo tiene pocos paquetes de Wayland, así que vas a compilar varios. Los nom
 
 1. Compilar:
    ```sh
-   cave resolve -x sys-libs/wayland sys-libs/wayland-protocols x11-libs/libxkbcommon x11-libs/pixman \
+   cave resolve -x sys-libs/wayland sys-libs/wayland-protocols x11-libs/libxkbcommon x11-libs/pixman sys-apps/dbus \
      media-libs/fontconfig net-misc/curl dev-scm/git
    ```
    - fcft **(✗)**: [compílalo](#compilar-desde-el-código) (necesita `tllist`, freetype y fontconfig).
@@ -319,7 +320,7 @@ En CRUX `pkgadd` instala paquetes ya hechos y `prt-get` compila los ports y resu
 
 1. Compilar:
    ```sh
-   sudo prt-get depinst wayland wayland-protocols libxkbcommon pixman fontconfig curl git
+   sudo prt-get depinst wayland wayland-protocols libxkbcommon pixman dbus fontconfig curl git
    sudo prt-get depinst fcft          # si no existe el port: compílalo (abajo)
    ```
 2. Para usarlo: `sudo prt-get depinst pipewire wireplumber swaybg wl-clipboard` y también `elogind` o `seatd` (CRUX no trae logind).

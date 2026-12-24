@@ -8,10 +8,12 @@
 #      vanta-theme custom FONDO TEXTO TENUE ACENTO [TEXTO_ACENTO] [AVISO]
 #      vanta-theme apply             (reaplica lo que diga vanta.conf)
 #      vanta-theme mako              (solo regenera ~/.config/vanta/mako.conf)
+#      vanta-theme season [start]    (tema navidad en diciembre; NAVIDAD_AUTO=1.
+#                                     start: el fondo lo pinta el restore de después)
 CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/vanta
 CONF=$CONF_DIR/vanta.conf
 BAR_BG=0d0a0be6 BAR_FG=f3e9e7 BAR_DIM=a88b89 BAR_ACCENT=d9303a BAR_ACCENT_FG=ffffff
-BAR_WARN=f2a65a BAR_LINE= BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_POSITION= BAR_BOTTOM=0
+BAR_WARN=f2a65a BAR_LINE= THEME=vanta NAVIDAD_AUTO=1 BORDER_COLOR= UI_FONT=sans BAR_MARGIN_TOP=8 BAR_POSITION= BAR_BOTTOM=0 WALLPAPER=
 [ -r "$CONF" ] && . "$CONF"
 
 # nombre  fondo(+alfa)  texto  tenue  acento  texto-sobre-acento  aviso  [líneas]
@@ -24,7 +26,8 @@ nord      2e3440e6 eceff4 8890a0 88c0d0 2e3440 bf616a
 gruvbox   1d2021e6 ebdbb2 928374 d79921 1d2021 fb4934
 rosa      191724e6 e0def4 908caa ebbcba 191724 eb6f92
 bosque    141a16e6 e3eadf 87978a 8fc89a 101612 e8a07a
-claro     f4f2f8ee 26222f 7a7590 7c5cd6 ffffff d6456b'
+claro     f4f2f8ee 26222f 7a7590 7c5cd6 ffffff d6456b
+navidad   0b1a12e6 f5ecd9 93a897 d42f3c fff6e6 f2c14e 2a5a3c'
 
 hex() { # valida RRGGBB o RRGGBBAA (acepta #)
 	h=${1#\#}
@@ -99,6 +102,11 @@ apply() {
 			dwlb -color all "$1" "$2" >/dev/null 2>&1
 		done
 	fi
+	# Navidad: foquitos en la barra y nieve (vanta-snow se cierra solo si no toca)
+	lights=off; [ "$THEME" = navidad ] && lights=on
+	command -v dwlb >/dev/null 2>&1 && dwlb -lights all $lights >/dev/null 2>&1
+	[ $lights = on ] && [ -n "${WAYLAND_DISPLAY:-}" ] && command -v vanta-snow >/dev/null 2>&1 &&
+		{ vanta-snow </dev/null >/dev/null 2>&1 & }
 	mako_conf
 	if pgrep -x -u "$(id -u)" mako >/dev/null 2>&1; then
 		makoctl reload 2>/dev/null || { pkill -x -u "$(id -u)" mako; vanta-notify daemon; }
@@ -107,17 +115,147 @@ apply() {
 	vanta-status -r 2>/dev/null
 }
 
+# --- Navidad en diciembre -----------------------------------------------
+# estado, un dato por línea: año ya hecho, 1 = lo puso el automático, colores
+# que puso, el tema de antes (THEME BG FG DIM ACCENT ACCENT_FG WARN LINE),
+# el fondo de antes y el que puso (vacío = no lo tocó)
+at_start=
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}/vanta
+SF=$STATE/navidad
+
+hoy() {
+	d=${VANTA_DATE:-$(date +%Y-%m-%d)}	# VANTA_DATE: para las pruebas
+	year=${d%%-*} month=${d#*-}; month=${month%%-*}
+}
+
+lock_state() { # autostart, la barra y Ajustes pueden coincidir
+	mkdir -p "$STATE" && exec 8< "$STATE" || return 1
+	command -v flock >/dev/null 2>&1 && flock -w 10 8
+	return 0
+}
+
+load_state() {
+	s_year= s_auto=0 s_sig= p_theme= p_bg= p_fg= p_dim= p_accent= p_afg= p_warn= p_line= w_prev= w_set=
+	[ -r "$SF" ] || return 0
+	{ read -r s_year; read -r s_auto; read -r s_sig; read -r p_theme; read -r p_bg; read -r p_fg
+	  read -r p_dim; read -r p_accent; read -r p_afg; read -r p_warn; read -r p_line
+	  IFS= read -r w_prev; IFS= read -r w_set; } < "$SF"
+}
+
+save_state() {
+	( umask 077
+	  printf '%s\n' "$s_year" "$s_auto" "$s_sig" "$p_theme" "$p_bg" "$p_fg" "$p_dim" \
+		"$p_accent" "$p_afg" "$p_warn" "$p_line" "$w_prev" "$w_set" > "$SF.tmp.$$" ) && mv -f "$SF.tmp.$$" "$SF"
+}
+
+# para saber si sigue lo que puso el automático (la opacidad no cuenta)
+sig() { echo "$THEME $(rgb "$BAR_BG") $BAR_FG $BAR_DIM $BAR_ACCENT $BAR_ACCENT_FG $BAR_WARN $BAR_LINE"; }
+
+save_theme() { # NOMBRE: escribe los colores actuales en vanta.conf
+	vanta-conf set BAR_BG "$BAR_BG" BAR_FG "$BAR_FG" BAR_DIM "$BAR_DIM" BAR_ACCENT "$BAR_ACCENT" \
+		BAR_ACCENT_FG "$BAR_ACCENT_FG" BAR_WARN "$BAR_WARN" BAR_LINE "$BAR_LINE" THEME "$1"
+}
+
+preset() { # carga los colores de un preset
+	row=$(printf '%s\n' "$PRESETS" | awk -v n="$1" '$1 == n')
+	[ -n "$row" ] || return 1
+	set -- $row
+	THEME=$1 BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7 BAR_LINE=${8:-}
+}
+
+# un fondo de Vanta en tu carpeta (vanta-vanta-… si hubo choque de nombre)
+wall_file() {
+	d=$(vanta-wallpaper dir 2>/dev/null)
+	[ -n "$d" ] || return 0
+	for f in "$d/vanta-$1" "$d/$1"; do
+		[ -r "$f" ] && { printf '%s' "$f"; return; }
+	done
+}
+
+# sin sesión, o al entrar (restore viene justo después), solo se anota.
+# 8<&-: swaybg y mpvpaper no deben quedarse con el candado
+put_wall() {
+	if [ -z "$at_start" ] && [ -n "${WAYLAND_DISPLAY:-}" ]; then
+		vanta-wallpaper set "$1" </dev/null >/dev/null 2>&1 8<&-
+	else
+		vanta-conf set WALLPAPER "$1"
+	fi
+}
+
+# fuera navidad: vuelve tu fondo, solo si sigue el que puso el automático
+back_wall() {
+	[ -n "$w_set" ] || return 0
+	if [ "$WALLPAPER" = "$w_set" ]; then
+		if [ -z "$w_prev" ]; then
+			vanta-conf set WALLPAPER ""
+		elif [ -r "$w_prev" ]; then
+			put_wall "$w_prev"
+		else	# el tuyo ya no existe: el de Vanta, o se queda el que está
+			f=$(wall_file vanta-rojo.png)
+			[ -n "$f" ] && put_wall "$f"
+		fi
+	fi
+	w_prev= w_set=
+}
+
+# elegido a mano: ya no se quita solo, y en diciembre no se repone ese año
+manual() {
+	hoy
+	lock_state || return 0
+	[ -r "$CONF" ] && . "$CONF"
+	load_state
+	s_auto=0
+	# navidad a mano: el fondo se queda. Otro tema: vuelve el tuyo
+	if [ "$THEME" = navidad ]; then w_prev= w_set=; else back_wall; fi
+	[ "$month" = 12 ] && s_year=$year
+	save_state
+	exec 8<&-
+}
+
+# deja changed=1 si cambió el tema
+season() {
+	changed=
+	hoy
+	lock_state || return 1
+	[ -r "$CONF" ] && . "$CONF"	# otro pudo cambiarlo mientras esperábamos
+	load_state
+	old="$s_year $s_auto $w_set"
+	[ "$s_auto" = 1 ] && [ "$(sig)" != "$s_sig" ] && s_auto=0	# cambiado a mano
+	if [ "$month" != 12 ]; then
+		if [ "$s_auto" = 1 ]; then
+			THEME=$p_theme BAR_BG=$p_bg BAR_FG=$p_fg BAR_DIM=$p_dim BAR_ACCENT=$p_accent
+			BAR_ACCENT_FG=$p_afg BAR_WARN=$p_warn BAR_LINE=$p_line
+			save_theme "$THEME" || return 1
+			s_auto=0 changed=1
+		fi
+	elif [ "$NAVIDAD_AUTO" != 0 ] && [ "$s_year" != "$year" ]; then
+		s_year=$year
+		if [ "$THEME" != navidad ]; then
+			p_theme=$THEME p_bg=$BAR_BG p_fg=$BAR_FG p_dim=$BAR_DIM p_accent=$BAR_ACCENT
+			p_afg=$BAR_ACCENT_FG p_warn=$BAR_WARN p_line=$BAR_LINE
+			preset navidad
+			s_auto=1 s_sig=$(sig)
+			w_prev=$WALLPAPER w_set=$(wall_file vanta-navidad2.png)
+			[ "$w_set" != "$WALLPAPER" ] || w_set=	# ya era tuyo
+			save_state || return 1	# antes de tocar el conf: nunca se pierde el tema
+			save_theme navidad || { rm -f "$SF"; return 1; }
+			[ -z "$w_set" ] || put_wall "$w_set"
+			changed=1
+		fi
+	fi
+	[ "$THEME" = navidad ] || back_wall
+	[ "$old" = "$s_year $s_auto $w_set" ] || save_state
+	exec 8<&-
+}
+
 case $1 in
 	list)
 		[ "$2" = -v ] && { printf "%s\n" "$PRESETS"; exit 0; }
 		printf '%s\n' "$PRESETS" | while read -r n _; do echo "$n"; done ;;
 	set)
-		row=$(printf '%s\n' "$PRESETS" | awk -v n="$2" '$1 == n')
-		[ -n "$row" ] || { echo "vanta-theme: no conozco el tema '$2' (prueba: vanta-theme list)" >&2; exit 1; }
-		set -- $row
-		BAR_BG=$2 BAR_FG=$3 BAR_DIM=$4 BAR_ACCENT=$5 BAR_ACCENT_FG=$6 BAR_WARN=$7 BAR_LINE=${8:-}
-		vanta-conf set BAR_BG "$BAR_BG" BAR_FG "$BAR_FG" BAR_DIM "$BAR_DIM" BAR_ACCENT "$BAR_ACCENT" \
-			BAR_ACCENT_FG "$BAR_ACCENT_FG" BAR_WARN "$BAR_WARN" BAR_LINE "$BAR_LINE" THEME "$1" || exit 1
+		preset "$2" || { echo "vanta-theme: no conozco el tema '$2' (prueba: vanta-theme list)" >&2; exit 1; }
+		save_theme "$THEME" || exit 1
+		manual
 		apply ;;
 	custom)
 		shift
@@ -130,14 +268,23 @@ case $1 in
 			eval "$k=\$v"
 			shift
 		done
-		BAR_LINE=
-		vanta-conf set BAR_BG "$BAR_BG" BAR_FG "$BAR_FG" BAR_DIM "$BAR_DIM" BAR_ACCENT "$BAR_ACCENT" \
-			BAR_ACCENT_FG "$BAR_ACCENT_FG" BAR_WARN "$BAR_WARN" BAR_LINE '' THEME custom || exit 1
+		BAR_LINE= THEME=custom
+		save_theme custom || exit 1
+		manual
 		apply ;;
 	apply|'')
 		apply ;;
 	mako)
 		mako_conf ;;
+	season)
+		[ "$2" != start ] || at_start=1
+		season || exit 1
+		[ -n "$changed" ] || exit 0
+		apply
+		# un solo aviso, cuando mako ya esté arriba (al entrar arranca después)
+		[ "$THEME" = navidad ] && { ( sleep 3; exec vanta-notify "¡Feliz Navidad!" \
+			"Puse el tema navideño. Puedes cambiarlo en Ajustes > Apariencia." ) </dev/null >/dev/null 2>&1 & }
+		exit 0 ;;
 	*)
-		sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
+		sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 1 ;;
 esac

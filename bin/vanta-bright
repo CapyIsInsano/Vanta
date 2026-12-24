@@ -38,12 +38,18 @@ detect() {
 	t=$DDC.tmp.$$
 	: > "$t"
 	if has ddcutil; then
+		# toda línea sin sangría cierra el bloque ("Invalid display" también) y solo
+		# "Display N" abre uno; la pantalla interna ya sale como "panel"
 		ddcutil detect --brief 2>/dev/null | awk '
-			/^Display [0-9]+/ { if (n != "") print n "\t" out "\t" model; n = $2; out = ""; model = "" }
+			function put() { if (n != "" && out !~ /^(eDP|LVDS|DSI)/) print n "\t" out "\t" model; n = "" }
+			/^[^ \t]/ { put() }
+			/^Display [0-9]+/ { n = $2; out = ""; model = "" }
 			/DRM connector:/ { out = $3; sub(/^card[0-9]+-/, "", out) }
-			/Monitor:/ { split($2, m, ":"); model = m[2]; if (model == "") model = $2 }
-			END { if (n != "") print n "\t" out "\t" model }' > "$t"
+			/Monitor:/ { v = $0; sub(/^[^:]*Monitor:[ \t]*/, "", v); split(v, m, ":"); model = m[2]; if (model == "") model = m[1] }
+			END { put() }' > "$t"
 	fi
+	# los valores van por número de monitor: si la lista cambió, se leen de nuevo
+	cmp -s "$t" "$DDC" || { lock; rm -f "$VALS"; unlock; }
 	mv "$t" "$DDC"
 }
 
@@ -135,6 +141,9 @@ set_id() { # ID porcentaje
 		*) echo "vanta-bright: monitor desconocido: $1" >&2; return 1 ;;
 	esac
 }
+
+# una caché de antes de la 0.9.1 podía anotar la pantalla interna como externa: se descarta
+grep -Eq "$(printf '\t')(eDP|LVDS|DSI)" "$DDC" 2>/dev/null && rm -f "$DDC"
 
 case $1 in
 	detect) detect; cat "$DDC" ;;

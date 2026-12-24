@@ -201,6 +201,12 @@ conf_set(const char *key, const char *val)
 	conf_load();
 }
 
+bool
+ui_xmas(void)
+{
+	return !strcmp(conf_get("THEME", "vanta"), "navidad");
+}
+
 int
 ui_bar_edge(void)
 {
